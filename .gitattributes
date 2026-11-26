@@ -7,6 +7,9 @@
 # Binários — sem conversão
 *.ico  binary
 *.docx binary
+*.odt  binary
+*.ods  binary
+*.xlsx binary
 *.db   binary
 *.exe  binary
 *.png  binary

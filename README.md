@@ -15,8 +15,8 @@ Sistema corporativo de **gestão, agendamento, geração documental e confirmaç
 - **Agendamento & Gestão de Entregas**
   - Fluxo completo de entregas agendadas e concluídas, controle de horários, chassis, propostas (`SR`/`VD`), acessórios, revisões e pendências financeiras/oficina.
   - **Extração Inteligente de PDF (`pdfplumber`)**: leitura automática de DANFE e propostas comerciais com filtro anti-ruído de CNPJs/domínios da própria concessionária.
-- **Geração Documental (`.docx` → `.zip` / `.pdf`)**
-  - Preenchimento automatizado de templates Word por **Loja / Modelo** (`{{ nome }}`, `{{ chassi }}`, `{{ ch1 }}..{{ ch17 }}`, datas por extenso).
+- **Geração Documental (`.docx`, `.odt`, `.ods`, `.xlsx` → `.zip` / `.pdf`)**
+  - Preenchimento automatizado de templates Word (`.docx`), LibreOffice Writer (`.odt`) e LibreOffice Calc (`.ods` / `.xlsx`) por **Loja / Modelo** (`{{ nome }}`, `{{ chassi }}`, `{{ ch1 }}..{{ ch17 }}`, datas por extenso), preservando fórmulas, células mescladas, quebras de linha, caixas de texto, cabeçalhos e rodapés.
   - Download unitário, pacote `.zip` com todos os documentos da entrega ou impressão direta em PDF via **LibreOffice Headless**.
 - **Integração Automática com Google Forms Multi-Loja**
   - Envio unitário ou em lote diretamente pela aba **Entregues**, com `forms_url` e `forms_mapping` (JSON) independentes por filial, suporte a formulários multipágina (`fvv`, `pageHistory`), valores fixos por loja e controle visual `forms_enviado`.
@@ -53,7 +53,7 @@ autodocs-ultimate/
 ├── templates/               # Interfaces HTML5 (Tailwind + Alpine.js + HTMX)
 ├── static/                  # CSS e scripts JS modulares
 ├── tests/                   # Suíte automatizada (unittest)
-├── lojas/                   # Diretório local de templates .docx e config.json por filial
+├── lojas/                   # Diretório local de templates (.docx/.odt/.ods/.xlsx) e config.json por filial
 ├── wsgi.py                  # Entrypoint WSGI para produção
 ├── gunicorn.conf.py         # Workers gthread e tuning Linux
 ├── env.example              # Modelo de variáveis de ambiente
@@ -92,7 +92,7 @@ Consulte [LINUX_SETUP.md](LINUX_SETUP.md) para instalação completa de **LibreO
 
 ## Configuração por Loja (Multi-Filial)
 
-Cada filial criada em **Configurações → Lojas & Documentos** armazena seus templates `.docx` em `lojas/<LOJA>/<MODELO>/` e seus parâmetros locais em `lojas/<LOJA>/config.json` (não versionados no Git):
+Cada filial criada em **Configurações → Lojas & Documentos** armazena seus templates `.docx`, `.odt` (LibreOffice Writer), `.ods` (Calc) e `.xlsx` em `lojas/<LOJA>/<MODELO>/` e seus parâmetros locais em `lojas/<LOJA>/config.json` (não versionados no Git):
 
 ```json
 {

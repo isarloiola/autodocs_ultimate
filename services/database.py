@@ -771,8 +771,9 @@ def get_lojas_disponiveis() -> list[str]:
         try:
             for entry in os.scandir(PASTA_ARQUIVOS):
                 if entry.is_dir():
+                    from services.word_generator import eh_template_suportado
                     tem_docx = any(
-                        f.is_file() and f.name.endswith(".docx")
+                        f.is_file() and eh_template_suportado(f.name)
                         for f in os.scandir(entry.path)
                     )
                     if not tem_docx:
@@ -1411,8 +1412,9 @@ def get_modelos_disponiveis(loja: str = None) -> list[str]:
             modelos_detectados = set()
             for f in os.scandir(PASTA_ARQUIVOS):
                 if f.is_dir() and f.name.strip():
-                    # Se for uma subpasta direta com .docx, ela mesma é um veículo (legado)
-                    tem_docx = any(sf.is_file() and sf.name.endswith(".docx") for sf in os.scandir(f.path))
+                    # Se for uma subpasta direta com templates (.docx/.odt/.ods/.xlsx), ela mesma é um veículo (legado)
+                    from services.word_generator import eh_template_suportado
+                    tem_docx = any(sf.is_file() and eh_template_suportado(sf.name) for sf in os.scandir(f.path))
                     if tem_docx:
                         modelos_detectados.add(f.name)
                     else:

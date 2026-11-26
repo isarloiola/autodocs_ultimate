@@ -4,9 +4,15 @@ import shutil
 from flask import Blueprint, request, jsonify, render_template, session, send_file
 from blueprints.auth_bp import login_required, perm_required
 from core.paths import PASTA_ARQUIVOS as PASTA_ARQ, validar_nome_segmento as _validar_nome, caminho_seguro
+from core.security import get_current_user
 from services.database import (
     get_config, set_config, get_lojas_disponiveis,
     carregar_configs_lojas, salvar_config_loja,
+)
+from services.word_generator import (
+    eh_template_suportado,
+    extensao_valida_upload,
+    mimetype_template,
 )
 
 configuracoes_bp = Blueprint("configuracoes", __name__, url_prefix="/configuracoes")
@@ -25,11 +31,11 @@ def _pasta_loja(loja: str) -> str:
 
 
 def _tem_docx_diretos(pasta: str) -> bool:
-    """True se a pasta contém .docx diretamente (pasta de veículo legado, não loja)."""
+    """True se a pasta contém templates diretamente (pasta de veículo legado, não loja)."""
     if not os.path.isdir(pasta):
         return False
     return any(
-        f.is_file() and f.name.endswith(".docx")
+        f.is_file() and eh_template_suportado(f.name)
         for f in os.scandir(pasta)
     )
 
@@ -41,12 +47,17 @@ def _caminho_seguro(*partes: str) -> str | None:
 
 def _autorizar_loja_templates(loja: str) -> bool:
     """Admin acessa qualquer loja; entrega-tecnica acessa apenas a própria loja."""
-    nivel = session.get("nivel", "")
+    user = get_current_user() or {}
+    nivel = user.get("nivel") or session.get("nivel", "")
     if nivel == "admin":
         return True
     if nivel == "entrega-tecnica":
-        loja_user = (session.get("loja") or "").strip().upper()
-        return bool(loja_user) and loja_user == (loja or "").strip().upper()
+        alvo = (loja or "").strip().upper()
+        lojas_user = [l.strip().upper() for l in (user.get("lojas") or []) if l]
+        if lojas_user:
+            return alvo in lojas_user
+        loja_user = (user.get("loja") or session.get("loja") or "").strip().upper()
+        return bool(loja_user) and loja_user == alvo
     return False
 
 
@@ -184,7 +195,7 @@ def veiculos_excluir(loja, veiculo):
     return jsonify({"ok": True})
 
 
-# ── Gestão de Templates (.docx por modelo) ────────────────────────────────────
+# ── Gestão de Templates (.docx / .odt / .ods / .xlsx por modelo) ──────────────
 
 @configuracoes_bp.get("/lojas/api/<loja>/templates/<veiculo>")
 @perm_required("gerenciar_templates")
@@ -198,7 +209,7 @@ def templates_listar(loja, veiculo):
         return jsonify([])
     files = sorted([
         f.name for f in os.scandir(pasta)
-        if f.is_file() and f.name.endswith(".docx") and not f.name.startswith("~$")
+        if f.is_file() and eh_template_suportado(f.name)
     ])
     return jsonify(files)
 
@@ -211,10 +222,12 @@ def templates_upload(loja, veiculo):
     if not _validar_nome(loja) or not _validar_nome(veiculo):
         return jsonify({"ok": False, "msg": "Nome inválido."}), 400
     arquivo = request.files.get("template")
-    if not arquivo or not arquivo.filename.endswith(".docx"):
-        return jsonify({"ok": False, "msg": "Envie um arquivo .docx"}), 400
+    if not arquivo or not extensao_valida_upload(arquivo.filename):
+        return jsonify({"ok": False, "msg": "Envie um arquivo .docx, .odt, .ods ou .xlsx"}), 400
     from werkzeug.utils import secure_filename
     nome  = secure_filename(arquivo.filename)   # secure_filename só para o ARQUIVO
+    if not nome or not extensao_valida_upload(nome):
+        return jsonify({"ok": False, "msg": "Nome de arquivo inválido."}), 400
     pasta = _caminho_seguro(_pasta_loja(loja), veiculo)
     if pasta is None:
         return jsonify({"ok": False, "msg": "Caminho inválido."}), 400
@@ -251,7 +264,7 @@ def templates_download(loja, veiculo, nome):
         caminho,
         as_attachment=True,
         download_name=nome,
-        mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        mimetype=mimetype_template(nome),
     )
 
 

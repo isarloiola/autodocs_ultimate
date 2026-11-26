@@ -13,6 +13,7 @@ from services.database import (
     excluir_entrega, mudar_status_entrega,
     get_config, buscar_campos_extras_entregas, buscar_contato_vendedor,
 )
+from services.word_generator import eh_template_suportado
 import os as _os, logging
 
 entregas_bp = Blueprint("entregas", __name__, url_prefix="/entregas")
@@ -87,7 +88,7 @@ def api_veiculos():
             if not entrada.is_dir():
                 continue
             tem_docx = any(
-                f.is_file() and f.name.endswith(".docx")
+                f.is_file() and eh_template_suportado(f.name)
                 for f in _os.scandir(entrada.path)
             )
             if tem_docx:

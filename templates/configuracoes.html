@@ -7,13 +7,13 @@
   <!-- Cabeçalho + Abas -->
   <div class="flex flex-wrap items-center gap-4 mb-4">
     <h1 class="text-gold font-bold" style="font-size:16px;">
-      {% if 'configurar_sistema' in session_perms %}⚙️ Administração{% else %}📄 Modelos &amp; Templates (.docx){% endif %}
+      {% if 'configurar_sistema' in session_perms %}⚙️ Administração{% else %}📄 Modelos &amp; Templates (.docx / LibreOffice){% endif %}
     </h1>
     <div style="margin-left:auto; display:flex; gap:8px; flex-wrap:wrap;">
       <button type="button"
               x-show="aba === 'lojas'"
               @click="ajudaTemplatesAberto = true"
-              class="btn btn-gold btn-sm">❓ Ajuda (.docx &amp; Chaves)</button>
+              class="btn btn-gold btn-sm">❓ Ajuda (Templates &amp; Chaves)</button>
       {% if 'configurar_sistema' in session_perms %}
       <button @click="aba='config'"
               :class="aba==='config' ? 'btn-primary' : 'btn-neutral'"
@@ -233,12 +233,12 @@
                       x-text="veiculo.templates.length > 0 ? veiculo.templates.length + ' template(s)' : ''"></span>
                 <div style="margin-left:auto; display:flex; gap:6px;">
                   <!-- Upload oculto por modelo -->
-                  <input type="file" accept=".docx" style="display:none"
+                  <input type="file" accept=".docx,.odt,.ods,.xlsx" style="display:none"
                          :id="'upl-' + loja.nome + '-' + veiculo.nome"
                          @change="uploadTemplate(loja, veiculo, $event)">
                   <button type="button"
                           @click="document.getElementById('upl-' + loja.nome + '-' + veiculo.nome).click()"
-                          class="btn btn-neutral btn-xs" title="Upload de template .docx">📎 Upload</button>
+                          class="btn btn-neutral btn-xs" title="Upload de template (.docx, .odt, .ods, .xlsx)">📎 Upload</button>
                   <button @click="excluirVeiculo(loja, veiculo)"
                           class="btn btn-danger btn-xs" title="Excluir modelo e todos os templates">🗑️</button>
                 </div>
@@ -247,7 +247,7 @@
               <!-- Templates do modelo -->
               <div x-show="veiculo.aberto" style="padding:0 12px 12px 48px;">
                 <template x-if="veiculo.templates.length === 0">
-                  <p class="text-muted text-xs">Nenhum template cadastrado. Faça upload de um arquivo .docx.</p>
+                  <p class="text-muted text-xs">Nenhum template cadastrado. Faça upload de um arquivo .docx, .odt, .ods ou .xlsx.</p>
                 </template>
                 <template x-for="tmpl in veiculo.templates" :key="tmpl">
                   <div class="flex items-center gap-3 mb-2 p-2"
@@ -270,7 +270,7 @@
 
   </div>
 
-  <!-- ══ MODAL: Ajuda (.docx & Chaves) ══════════════════════════════ -->
+  <!-- ══ MODAL: Ajuda (Templates & Chaves) ═══════════════════════════ -->
   <div x-show="ajudaTemplatesAberto"
        x-cloak
        @keydown.escape.window="ajudaTemplatesAberto = false"
@@ -281,20 +281,21 @@
        aria-labelledby="titulo-ajuda-templates">
     <div class="modal-box" style="max-width:780px; max-height:90vh; overflow-y:auto;">
       <div class="modal-title" id="titulo-ajuda-templates">
-        <span>❓ Guia de Edição de Templates (.docx) &amp; Chaves</span>
+        <span>❓ Guia de Edição de Templates (.docx / LibreOffice) &amp; Chaves</span>
         <button type="button" @click="ajudaTemplatesAberto = false"
                 class="btn btn-neutral btn-xs" aria-label="Fechar ajuda">✕</button>
       </div>
 
       <div class="text-xs space-y-4" style="line-height:1.6;">
         <div class="p-3 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
-          <div class="font-bold text-gold mb-1">📝 Como editar ou criar um template .docx</div>
+          <div class="font-bold text-gold mb-1">📝 Como editar ou criar um template (Word ou LibreOffice Writer/Calc)</div>
           <ul style="list-style:disc; padding-left:18px;">
-            <li><strong>Baixe o modelo atual</strong> clicando em <strong>⬇️</strong> ou crie um novo arquivo no Microsoft Word / LibreOffice Writer (formato <code>.docx</code>).</li>
+            <li><strong>Baixe o modelo atual</strong> clicando em <strong>⬇️</strong> ou crie um novo arquivo no <strong>Microsoft Word / LibreOffice Writer</strong> (<code>.docx</code> ou <code>.odt</code> nativo) ou no <strong>LibreOffice Calc / Excel</strong> (<code>.ods</code> nativo ou <code>.xlsx</code>).</li>
             <li><strong>Escreva as chaves entre chaves duplas</strong>, por exemplo: <code>{% raw %}{{ nome }}{% endraw %}</code>. O sistema aceita com ou sem espaços e ignora maiúsculas/minúsculas (<code>{% raw %}{{nome}}{% endraw %}</code>, <code>{% raw %}{{ NOME }}{% endraw %}</code>).</li>
+            <li><strong>Documentos LibreOffice Writer (.odt) e Calc (.ods / .xlsx):</strong> insira as chaves em parágrafos, títulos, tabelas, células mescladas, caixas de texto, cabeçalhos ou rodapés — estilos e fórmulas existentes são preservados.</li>
             <li><strong>Dica de formatação:</strong> digite a chave inteira de uma vez só (sem mudar cor, negrito ou fonte no meio da tag). Se copiar e colar, use <em>Colar sem formatação</em>.</li>
-            <li><strong>Onde funciona:</strong> parágrafos normais, células de tabela, cabeçalho e rodapé.</li>
-            <li><strong>Envio:</strong> clique em <strong>📎 Upload</strong> no modelo do veículo desejado. Não use nomes iniciados por <code>PREENCHIDO_</code> ou <code>~$</code>.</li>
+            <li><strong>Onde funciona:</strong> no Word/Writer (<code>.docx</code> / <code>.odt</code>), parágrafos, títulos, tabelas, caixas de texto, cabeçalho e rodapé; no Calc (<code>.ods</code> / <code>.xlsx</code>), todas as abas, células, quebras de linha, cabeçalhos/rodapés e conversão automática para PDF.</li>
+            <li><strong>Envio:</strong> clique em <strong>📎 Upload</strong> no modelo do veículo desejado. Não use nomes iniciados por <code>PREENCHIDO_</code>, <code>~$</code> ou <code>.~lock.</code>.</li>
           </ul>
         </div>
 

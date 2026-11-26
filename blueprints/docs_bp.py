@@ -14,7 +14,13 @@ from core.paths import (
 )
 from core.text_utils import converter_data_iso_para_br
 from services.database  import buscar_registro_completo
-from services.word_generator import preparar_dados_word, preencher_template
+from services.word_generator import (
+    preparar_dados_word,
+    preencher_template,
+    eh_template_suportado,
+    extensao_valida_upload,
+    mimetype_template,
+)
 from services.html_report    import _montar_html
 
 docs_bp    = Blueprint("docs", __name__, url_prefix="/docs")
@@ -55,7 +61,7 @@ def _arquivos_docx(pasta: str) -> list[str]:
     return [
         os.path.join(pasta, f)
         for f in sorted(os.listdir(pasta))
-        if f.endswith(".docx") and not f.startswith(("PREENCHIDO_", "~$"))
+        if eh_template_suportado(f)
     ]
 
 
@@ -160,7 +166,7 @@ def gerar_um(id_entrega, nome_template):
         buf,
         as_attachment=True,
         download_name=nome_download,
-        mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        mimetype=mimetype_template(nome_template),
     )
 
 
@@ -216,27 +222,51 @@ def _soffice_exe() -> str | None:
     return None
 
 
-def _docx_para_pdf(doc, nome_base: str) -> io.BytesIO:
-    """Salva Document preenchido em temp, converte para PDF via LibreOffice, retorna BytesIO."""
-    import tempfile, subprocess
+def _converter_arquivo_para_pdf(exe: str, arquivo_path: str, out_dir: str, profile_dir: str) -> str:
+    """Converte arquivo (.docx, .odt, .ods, .xlsx) para PDF via LibreOffice com perfil isolado."""
+    from pathlib import Path
+    import subprocess
+    profile_uri = Path(profile_dir).resolve().as_uri()
+    subprocess.run(
+        [
+            exe, "--headless", "--norestore",
+            f"-env:UserInstallation={profile_uri}",
+            "--convert-to", "pdf",
+            "--outdir", out_dir,
+            arquivo_path,
+        ],
+        capture_output=True, timeout=60, check=True,
+    )
+    base_stem = os.path.splitext(os.path.basename(arquivo_path))[0]
+    return os.path.join(out_dir, base_stem + ".pdf")
+
+
+def _documento_para_pdf(doc, nome_base: str, extensao: str = ".docx") -> io.BytesIO:
+    """Salva documento/planilha preenchida em temp, converte para PDF via LibreOffice, retorna BytesIO."""
+    import tempfile
     exe = _soffice_exe()
     if not exe:
         raise RuntimeError(
             "LibreOffice não encontrado. Instale em https://www.libreoffice.org/download/ "
             "e reinicie o servidor."
         )
+    ext = (extensao or ".docx").lower()
+    if not ext.startswith("."):
+        ext = "." + ext
     # nome_base may contain chars invalid for filenames — sanitize lightly
-    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in nome_base)
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in nome_base) or "doc"
     with tempfile.TemporaryDirectory() as tmp:
-        docx_path = os.path.join(tmp, safe + ".docx")
-        doc.save(docx_path)
-        subprocess.run(
-            [exe, "--headless", "--convert-to", "pdf", "--outdir", tmp, docx_path],
-            capture_output=True, timeout=60, check=True,
-        )
-        pdf_path = os.path.join(tmp, safe + ".pdf")
+        profile_dir = os.path.join(tmp, "lo_profile")
+        os.makedirs(profile_dir, exist_ok=True)
+        tmpl_path = os.path.join(tmp, safe + ext)
+        doc.save(tmpl_path)
+        pdf_path = _converter_arquivo_para_pdf(exe, tmpl_path, tmp, profile_dir)
         with open(pdf_path, "rb") as f:
             return io.BytesIO(f.read())
+
+
+def _docx_para_pdf(doc, nome_base: str) -> io.BytesIO:
+    return _documento_para_pdf(doc, nome_base, ".docx")
 
 
 @docs_bp.get("/imprimir/<int:id_entrega>/<nome_template>")
@@ -245,6 +275,8 @@ def imprimir_um(id_entrega, nome_template):
     dados = buscar_registro_completo(id_entrega)
     if not dados:
         return "Registro não encontrado", 404
+    if not autorizar_acesso_entrega(dados, get_current_user()):
+        return "Acesso negado a esta entrega", 403
 
     loja    = dados.get("loja", "") or session.get("loja", "")
     veiculo = dados.get("veiculo", "")
@@ -255,10 +287,11 @@ def imprimir_um(id_entrega, nome_template):
     try:
         tags    = preparar_dados_word(dados)
         doc     = preencher_template(caminho, tags)
-        pdf_buf = _docx_para_pdf(doc, f"{id_entrega}")
+        ext     = os.path.splitext(caminho)[1].lower() or ".docx"
+        pdf_buf = _documento_para_pdf(doc, f"{id_entrega}", ext)
         pdf_buf.seek(0)
-        return send_file(pdf_buf, mimetype="application/pdf",
-                         download_name=nome_template.replace(".docx", ".pdf"))
+        nome_pdf = os.path.splitext(sanitizar_nome_arquivo(nome_template, "template"))[0] + ".pdf"
+        return send_file(pdf_buf, mimetype="application/pdf", download_name=nome_pdf)
     except RuntimeError as e:
         return str(e), 503
 
@@ -269,6 +302,8 @@ def imprimir_todos(id_entrega):
     dados = buscar_registro_completo(id_entrega)
     if not dados:
         return "Registro não encontrado", 404
+    if not autorizar_acesso_entrega(dados, get_current_user()):
+        return "Acesso negado a esta entrega", 403
 
     loja      = dados.get("loja", "") or session.get("loja", "")
     veiculo   = dados.get("veiculo", "")
@@ -277,7 +312,7 @@ def imprimir_todos(id_entrega):
         return "Nenhum template encontrado", 404
 
     from pypdf import PdfWriter, PdfReader
-    import tempfile, subprocess
+    import tempfile
 
     exe = _soffice_exe()
     if not exe:
@@ -288,15 +323,14 @@ def imprimir_todos(id_entrega):
     writer = PdfWriter()
 
     with tempfile.TemporaryDirectory() as tmp:
+        profile_dir = os.path.join(tmp, "lo_profile")
+        os.makedirs(profile_dir, exist_ok=True)
         for i, tmpl_path in enumerate(templates):
-            doc       = preencher_template(tmpl_path, tags)
-            docx_path = os.path.join(tmp, f"doc_{i}.docx")
-            doc.save(docx_path)
-            subprocess.run(
-                [exe, "--headless", "--convert-to", "pdf", "--outdir", tmp, docx_path],
-                capture_output=True, timeout=60, check=True,
-            )
-            pdf_path = os.path.join(tmp, f"doc_{i}.pdf")
+            ext      = os.path.splitext(tmpl_path)[1].lower() or ".docx"
+            doc      = preencher_template(tmpl_path, tags)
+            doc_path = os.path.join(tmp, f"doc_{i}{ext}")
+            doc.save(doc_path)
+            pdf_path = _converter_arquivo_para_pdf(exe, doc_path, tmp, profile_dir)
             for page in PdfReader(pdf_path).pages:
                 writer.add_page(page)
 
@@ -333,12 +367,14 @@ def relatorio_html():
 @perm_required("gerenciar_templates")
 def upload_template(veiculo):
     arquivo = request.files.get("template")
-    if not arquivo or not arquivo.filename.endswith(".docx"):
-        return jsonify({"ok": False, "msg": "Envie um arquivo .docx"}), 400
+    if not arquivo or not extensao_valida_upload(arquivo.filename):
+        return jsonify({"ok": False, "msg": "Envie um arquivo .docx, .odt, .ods ou .xlsx"}), 400
 
     from werkzeug.utils import secure_filename
     loja  = request.form.get("loja", session.get("loja", ""))
     nome  = secure_filename(arquivo.filename)
+    if not nome or not extensao_valida_upload(nome):
+        return jsonify({"ok": False, "msg": "Nome de arquivo inválido."}), 400
     pasta = _pasta_veiculo(loja, veiculo)
     os.makedirs(pasta, exist_ok=True)
     arquivo.save(os.path.join(pasta, nome))
@@ -348,7 +384,7 @@ def upload_template(veiculo):
 @docs_bp.delete("/template/<veiculo>/<nome>")
 @perm_required("gerenciar_templates")
 def excluir_template(veiculo, nome):
-    if not nome.endswith(".docx"):
+    if not eh_template_suportado(nome):
         return jsonify({"ok": False, "msg": "Arquivo inválido."}), 400
     loja = request.args.get("loja", session.get("loja", ""))
     # Valida que o caminho final fica dentro de PASTA_ARQ (anti path-traversal)

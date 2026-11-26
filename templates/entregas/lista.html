@@ -655,13 +655,15 @@
           </div>
 
           <!-- Lista de templates individuais -->
-          <div class="section-title mb-2">Imprimir individualmente</div>
+          <div class="section-title mb-2">Baixar / Imprimir individualmente</div>
           <template x-for="tmpl in docs.templates" :key="tmpl">
             <div class="flex items-center gap-2 mb-2 p-2"
                  style="background:var(--bg-card); border:1px solid var(--border); border-radius:6px;">
               <span class="flex-1 font-mono text-xs" x-text="tmpl"></span>
+              <a :href="'/docs/gerar/' + docs.id + '/' + encodeURIComponent(tmpl)"
+                 class="btn btn-neutral btn-xs" title="Baixar preenchido (.docx / .odt / .ods / .xlsx)">⬇️</a>
               <a :href="'/docs/imprimir/' + docs.id + '/' + encodeURIComponent(tmpl)" target="_blank"
-                 class="btn btn-blue btn-xs" title="Imprimir este documento">🖨️</a>
+                 class="btn btn-blue btn-xs" title="Imprimir este documento (PDF)">🖨️</a>
               {% if 'gerenciar_templates' in session_perms %}
               <button @click="excluirTemplate(tmpl)" class="btn btn-danger btn-xs" title="Excluir template">🗑️</button>
               {% endif %}
@@ -674,11 +676,11 @@
       <hr class="divider" style="margin:12px 0;">
       <div class="section-title mb-2">Upload de Template</div>
       <div class="flex gap-2 items-center">
-        <input type="file" accept=".docx" id="upload-docx" style="display:none"
+        <input type="file" accept=".docx,.odt,.ods,.xlsx" id="upload-docx" style="display:none"
                @change="uploadTemplate($event)">
         <button type="button" @click="document.getElementById('upload-docx').click()"
-                class="btn btn-neutral btn-sm">📎 Enviar .docx</button>
-        <span class="text-muted text-xs">Apenas arquivos .docx</span>
+                class="btn btn-neutral btn-sm">📎 Enviar Template</button>
+        <span class="text-muted text-xs">Formatos: .docx, .odt (LibreOffice Writer), .ods (Calc) ou .xlsx</span>
       </div>
       {% endif %}
 
