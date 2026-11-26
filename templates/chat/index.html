@@ -230,7 +230,7 @@
         </button>
       </template>
       <button @click="enviarRapido('voltar')" class="btn btn-neutral btn-sm"
-              :disabled="enviando || ['nome', 'escolher_loja', 'aguardando', 'nova_apos_resultado'].includes(step)"
+              :disabled="enviando || (step === 'nome' && lojas.length <= 1) || ['escolher_loja', 'aguardando', 'nova_apos_resultado', 'bloqueado'].includes(step)"
               title="Voltar para a pergunta anterior">
         ↩️ Voltar
       </button>
@@ -394,6 +394,7 @@ function chat() {
         const data = await res.json();
         this.messages    = data.messages || [];
         this.step        = data.step     || '';
+        if (Array.isArray(data.lojas)) this.lojas = data.lojas;
         this.sessaoAtual = 0;
         this._loadCache(0, this.messages, this.step);
         await this._recarregarSessoes();
@@ -441,6 +442,7 @@ function chat() {
           const data   = await res.json();
           this.messages    = data.messages || [];
           this.step        = data.step     || '';
+          if (Array.isArray(data.lojas)) this.lojas = data.lojas;
           this.sessaoAtual = id;
           this._loadCache(id, this.messages, this.step);
         } catch(e) { toast('Erro ao carregar sessão.', 'error'); return; }
@@ -458,6 +460,7 @@ function chat() {
         this._saveCache();
         this.messages    = data.messages || [];
         this.step        = data.step     || 'nome';
+        if (Array.isArray(data.lojas)) this.lojas = data.lojas;
         this.sessaoAtual = data.sessao_id;
         this._loadCache(data.sessao_id, this.messages, this.step);
         await this._recarregarSessoes();
@@ -490,6 +493,7 @@ function chat() {
           const dataI = await resI.json();
           this.messages = dataI.messages || [];
           this.step     = dataI.step     || '';
+          if (Array.isArray(dataI.lojas)) this.lojas = dataI.lojas;
           this._loadCache(this.sessaoAtual, this.messages, this.step);
           this.$nextTick(() => { this._scrollBottom(); this._focusInput(); });
         }
@@ -508,6 +512,7 @@ function chat() {
         const data = await res.json();
         this.messages = data.messages || [];
         this.step     = data.step     || 'nome';
+        if (Array.isArray(data.lojas)) this.lojas = data.lojas;
         this._loadCache(this.sessaoAtual, this.messages, this.step);
         await this._recarregarSessoes();
         this.$nextTick(() => { this._scrollBottom(); this._focusInput(); });
@@ -594,6 +599,7 @@ function chat() {
           const dataI = await resI.json();
           this.messages = dataI.messages || [];
           this.step     = dataI.step     || '';
+          if (Array.isArray(dataI.lojas)) this.lojas = dataI.lojas;
           this._loadCache(this.sessaoAtual, this.messages, this.step);
         } else {
           toast('Ainda aguardando resposta da entrega técnica.', 'info');

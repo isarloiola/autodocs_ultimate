@@ -154,7 +154,7 @@ def api_vendedores_temporarios():
 @perm_required("criar_vendedor")
 def api_migrar_vendedores_temporarios():
     """Migra entregas de vendedores temporários para uma conta de usuário oficial."""
-    from services.auth import buscar_usuario, _usuario_pertence_a_loja
+    from services.auth import buscar_usuario, usuario_pertence_a_loja_id
     from services.database import mesclar_vendedor
 
     body = request.get_json(silent=True) or {}
@@ -179,7 +179,9 @@ def api_migrar_vendedores_temporarios():
         loja_escopo = (user.get("loja") or "").strip().upper()
         if not loja_escopo:
             return jsonify({"ok": False, "msg": "Usuário sem loja vinculada."}), 403
-        if not _usuario_pertence_a_loja(destino.get("nivel", ""), destino.get("loja", ""), loja_escopo):
+        if not usuario_pertence_a_loja_id(
+            destino["id"], destino.get("nivel", ""), destino.get("loja", ""), loja_escopo
+        ):
             return jsonify({"ok": False, "msg": "Acesso negado: conta de destino pertence a outra loja."}), 403
     elif nivel == "admin":
         loja_escopo = (body.get("loja") or "").strip().upper() or None

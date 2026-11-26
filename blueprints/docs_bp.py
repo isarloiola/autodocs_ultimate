@@ -125,15 +125,16 @@ def _encontrar_template(veiculo: str, loja: str, nome: str) -> str | None:
 @docs_bp.get("/templates/<veiculo>")
 @login_required
 def listar_templates(veiculo):
-    nivel = session.get("nivel", "vendedor")
+    user = get_current_user() or {}
+    nivel = user.get("nivel") or session.get("nivel", "vendedor")
     loja_req = (request.args.get("loja") or "").strip()
-    user_lojas = session.get("lojas") or []
+    user_lojas = user.get("lojas") if user.get("lojas") is not None else (session.get("lojas") or [])
     if nivel == "admin" or not user_lojas or (
         loja_req and loja_req.upper() in [l.upper() for l in user_lojas]
     ):
         loja = loja_req or (user_lojas[0] if user_lojas else "")
     else:
-        loja = user_lojas[0] if user_lojas else session.get("loja", "")
+        loja = user_lojas[0] if user_lojas else (user.get("loja") or session.get("loja", ""))
     templates = [os.path.basename(t) for t in _listar_templates(veiculo, loja)]
     return jsonify(templates)
 

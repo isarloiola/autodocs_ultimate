@@ -848,9 +848,14 @@ def listar_gerentes() -> list[dict]:
     with _conn() as conn:
         cur = conn.cursor()
         cur.execute(
-            "SELECT id, nome FROM usuarios WHERE nivel IN ('entrega-tecnica','admin') AND ativo=1 ORDER BY nome"
+            "SELECT id, nome, loja, nivel FROM usuarios "
+            "WHERE nivel IN ('entrega-tecnica','admin') AND ativo=1 "
+            "ORDER BY UPPER(TRIM(COALESCE(loja, ''))), nome"
         )
-        return [{"id": r[0], "nome": r[1]} for r in cur.fetchall()]
+        return [
+            {"id": r[0], "nome": r[1], "loja": r[2] or "", "nivel": r[3] or ""}
+            for r in cur.fetchall()
+        ]
 
 
 def sincronizar_gerentes_do_vendedor(vendedor_id: int, gerente_ids: list):
@@ -896,11 +901,38 @@ def get_gerentes_do_vendedor(vendedor_nome: str) -> list[str]:
         return [r[0] for r in cur.fetchall()]
 
 
+def get_lojas_efetivas_usuario(usuario_id: int | None, nivel: str, loja_coluna: str) -> list[str] | None:
+    """Retorna None para '*', ou lista deduplicada em UPPER com lojas próprias + vínculos."""
+    lojas_base = parse_lojas_usuario(loja_coluna)
+    if lojas_base is None:
+        return None
+    if nivel != "vendedor" or not usuario_id:
+        return sorted(set(lojas_base))
+    conjunto = set(lojas_base)
+    for loja_g in get_lojas_do_vendedor(int(usuario_id)):
+        limpa = str(loja_g or "").strip().upper()
+        if limpa and limpa not in ("*", "TODAS"):
+            conjunto.add(limpa)
+    return sorted(conjunto)
+
+
 def _usuario_pertence_a_loja(nivel_usuario: str, loja_usuario: str, loja_alvo_up: str) -> bool:
     """Verifica se o usuário tem vínculo com a loja especificada."""
     if not loja_alvo_up:
         return True
     lojas_u = parse_lojas_usuario(loja_usuario)
+    if nivel_usuario == "consultor" and lojas_u is None:
+        return True
+    return bool(lojas_u) and loja_alvo_up in lojas_u
+
+
+def usuario_pertence_a_loja_id(
+    usuario_id: int | None, nivel_usuario: str, loja_usuario: str, loja_alvo_up: str
+) -> bool:
+    """Verifica vínculo com a loja considerando também gerentes associados ao vendedor."""
+    if not loja_alvo_up:
+        return True
+    lojas_u = get_lojas_efetivas_usuario(usuario_id, nivel_usuario, loja_usuario)
     if nivel_usuario == "consultor" and lojas_u is None:
         return True
     return bool(lojas_u) and loja_alvo_up in lojas_u
@@ -925,11 +957,11 @@ def get_vendedores_disponiveis_para(nivel: str, nome: str, loja: str = "") -> li
         cur = conn.cursor()
         if nivel in ("admin", "consultor"):
             cur.execute(
-                "SELECT nome, nivel, loja FROM usuarios "
+                "SELECT id, nome, nivel, loja FROM usuarios "
                 "WHERE ativo=1 AND nivel IN ('vendedor','consultor','entrega-tecnica') ORDER BY nome"
             )
-            for r_nome, r_nivel, r_loja in cur.fetchall():
-                if not loja_up or _usuario_pertence_a_loja(r_nivel, r_loja or "", loja_up):
+            for r_id, r_nome, r_nivel, r_loja in cur.fetchall():
+                if not loja_up or usuario_pertence_a_loja_id(r_id, r_nivel, r_loja or "", loja_up):
                     _add(r_nome)
         elif nivel == "entrega-tecnica":
             _add(nome)
@@ -946,6 +978,16 @@ def get_vendedores_disponiveis_para(nivel: str, nome: str, loja: str = "") -> li
                 cur.execute(
                     "SELECT nome FROM usuarios "
                     "WHERE ativo=1 AND nivel='vendedor' AND UPPER(TRIM(loja))=UPPER(?) ORDER BY nome",
+                    (loja_up,),
+                )
+                for (r_nome,) in cur.fetchall():
+                    _add(r_nome)
+                cur.execute(
+                    "SELECT DISTINCT v.nome FROM usuarios v "
+                    "JOIN vendedor_gerentes vg ON vg.vendedor_id = v.id "
+                    "JOIN usuarios g ON g.id = vg.gerente_id "
+                    "WHERE v.ativo=1 AND v.nivel='vendedor' AND g.ativo=1 AND UPPER(TRIM(g.loja))=UPPER(?) "
+                    "ORDER BY v.nome",
                     (loja_up,),
                 )
                 for (r_nome,) in cur.fetchall():
@@ -992,7 +1034,7 @@ def listar_contas_vendedores(loja_filtro: str | None = None) -> list[dict]:
         )
         contas = []
         for uid, u_nome, u_login, u_nivel, u_loja in cur.fetchall():
-            if loja_up and not _usuario_pertence_a_loja(u_nivel, u_loja or "", loja_up):
+            if loja_up and not usuario_pertence_a_loja_id(uid, u_nivel, u_loja or "", loja_up):
                 continue
             contas.append({
                 "id": uid,

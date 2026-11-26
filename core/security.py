@@ -76,7 +76,7 @@ def carregar_usuario_zero_trust() -> dict | None:
         buscar_usuario_para_zero_trust,
         _perms_do_nivel,
         get_gerentes_do_vendedor,
-        parse_lojas_usuario,
+        get_lojas_efetivas_usuario,
     )
 
     bearer = extrair_bearer_token()
@@ -107,7 +107,7 @@ def carregar_usuario_zero_trust() -> dict | None:
         return None
 
     perms = sorted(_perms_do_nivel(user_db["nivel"]))
-    lojas = parse_lojas_usuario(user_db["loja"])
+    lojas = get_lojas_efetivas_usuario(user_db["id"], user_db["nivel"], user_db["loja"])
     gerente_nomes = (
         get_gerentes_do_vendedor(user_db["nome"])
         if user_db["nivel"] == "vendedor"

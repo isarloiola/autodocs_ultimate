@@ -207,7 +207,8 @@
                   <input type="checkbox"
                          :checked="(modal.form.gerente_ids || []).includes(g.id)"
                          @change="toggleGerente(g.id, $event.target.checked)">
-                  <span class="text-sm" x-text="g.nome"></span>
+                  <span class="text-sm"
+                        x-text="g.nome + (g.loja ? ' (' + g.loja + ')' : (g.nivel === 'admin' ? ' (Admin)' : ''))"></span>
                 </label>
               </template>
             </div>

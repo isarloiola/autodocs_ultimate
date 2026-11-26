@@ -39,8 +39,18 @@ def _usr(text: str) -> dict:
     return {"role": "user", "text": text, "ts": _ts()}
 
 
+def _lojas_disponiveis_chat(uid: int | None, nivel: str = "") -> list[str]:
+    """Retorna lojas habilitadas para agendamento via chat."""
+    from services.auth import get_lojas_do_vendedor, get_todas_lojas_gerentes
+    lojas = sorted(set(get_lojas_do_vendedor(uid))) if uid else []
+    if not lojas and nivel != "vendedor":
+        lojas = sorted(set(get_todas_lojas_gerentes()))
+    return lojas
+
+
 def _resumo(dados: dict) -> str:
     linhas = ["📋 <b>Resumo do agendamento:</b>"]
+    if dados.get("loja"):     linhas.append(f"• Loja:     <b>{dados['loja']}</b>")
     linhas.append(f"• Cliente:  <b>{dados.get('nome','')}</b>")
     if dados.get("cpfcnpj"):  linhas.append(f"• CPF/CNPJ: {dados['cpfcnpj']}")
     if dados.get("telefone"): linhas.append(f"• Telefone: {dados['telefone']}")
@@ -64,6 +74,7 @@ def _resumo(dados: dict) -> str:
 # ── Helpers de edição ─────────────────────────────────────────────────────────
 
 _MAPA_CAMPOS_EDICAO = [
+    ("loja",        "Loja"),
     ("nome",        "Nome do cliente"),
     ("cpfcnpj",     "CPF/CNPJ"),
     ("telefone",    "Telefone"),
@@ -84,9 +95,11 @@ _CAMPOS_OPCIONAIS_SET = {
 }
 
 
-def _campos_preenchidos(dados: dict) -> list:
+def _campos_preenchidos(dados: dict, incluir_loja: bool = True) -> list:
     result = []
     for key, label in _MAPA_CAMPOS_EDICAO:
+        if key == "loja" and not incluir_loja:
+            continue
         val = dados.get(key)
         if key == "emplacamento" and key in dados:
             result.append((key, label, "Sim (por conta da loja)" if val else "Não"))
@@ -102,8 +115,8 @@ def _campos_vazios_opcionais(dados: dict) -> list:
     ]
 
 
-def _msg_editar_escolha(dados: dict) -> str:
-    campos = _campos_preenchidos(dados)
+def _msg_editar_escolha(dados: dict, incluir_loja: bool = True) -> str:
+    campos = _campos_preenchidos(dados, incluir_loja=incluir_loja)
     linhas = ["Qual item deseja <b>editar</b>?\n"]
     for i, (key, label, val) in enumerate(campos, 1):
         linhas.append(f"{i}. <b>{label}</b>: {val}")
@@ -120,13 +133,15 @@ def _msg_adicionar_escolha(dados: dict):
     return "\n".join(linhas) + "\n\nDigite o <b>número</b> ou <b>não</b> para confirmar o envio:"
 
 
-def _next_or_edit(sess: dict, dados: dict, normal_step: str, uid: int = None) -> str:
+def _next_or_edit(sess: dict, dados: dict, normal_step: str, uid: int = None, nivel: str = "") -> str:
     """Avança para o próximo step normal, ou retorna ao fluxo de edição."""
     if not uid:
         try:
             from flask import session, has_request_context
             if has_request_context():
                 uid = session.get("usuario_id")
+                if not nivel:
+                    nivel = session.get("nivel", "")
         except ImportError:
             pass
 
@@ -138,7 +153,7 @@ def _next_or_edit(sess: dict, dados: dict, normal_step: str, uid: int = None) ->
             if msg_add:
                 return msg_add
             sess["step"] = "resumo"
-            return _msg_do_step("resumo", dados)
+            return _msg_do_step("resumo", dados, uid, nivel)
         sess["step"] = "editar_confirmado"
         return _resumo(dados) + "\n\n✅ Alterado! Agora está correto? (<b>sim / não</b>)"
     
@@ -147,9 +162,9 @@ def _next_or_edit(sess: dict, dados: dict, normal_step: str, uid: int = None) ->
     if sess["step"] not in sess["step_history"] and sess["step"] not in ("conferir_pdf", "resumo", "aguardando"):
         sess["step_history"].append(sess["step"])
 
-    next_step = _proximo_step(dados, uid)
+    next_step = _proximo_step(dados, uid, nivel)
     sess["step"] = next_step
-    return _msg_do_step(next_step, dados)
+    return _msg_do_step(next_step, dados, uid, nivel)
 
 
 def _mesma_pessoa(dados_atual: dict, dados_novo: dict) -> bool:
@@ -168,21 +183,19 @@ def _mesma_pessoa(dados_atual: dict, dados_novo: dict) -> bool:
 
 
 def _nova_sessao(user: dict) -> dict:
-    from services.auth import get_lojas_do_vendedor, get_todas_lojas_gerentes
     uid = user.get("id")
-    lojas = get_lojas_do_vendedor(uid) if uid else []
-    
-    if not lojas:
-        if user.get("nivel") == "vendedor":
-            return {
-                "step": "bloqueado", "dados": {}, "agendamento_id": None, "step_history": [],
-                "messages": [
-                    _bot(f"Olá, <b>{user['nome']}</b>! 👋 Sou o assistente de agendamento."),
-                    _bot("⚠️ Você ainda não possui permissão para realizar agendamentos em nenhuma loja. Solicite à Entrega Técnica de sua loja que realize a importação do seu usuário."),
-                ]
-            }
-        lojas = get_todas_lojas_gerentes()
-        
+    nivel = user.get("nivel", "")
+    lojas = _lojas_disponiveis_chat(uid, nivel)
+
+    if not lojas and nivel == "vendedor":
+        return {
+            "step": "bloqueado", "dados": {}, "agendamento_id": None, "step_history": [],
+            "messages": [
+                _bot(f"Olá, <b>{user['nome']}</b>! 👋 Sou o assistente de agendamento."),
+                _bot("⚠️ Você ainda não possui permissão para realizar agendamentos em nenhuma loja. Solicite à Entrega Técnica de sua loja que realize a importação do seu usuário."),
+            ]
+        }
+
     dados = {}
     if len(lojas) == 1:
         dados["loja"] = lojas[0]
@@ -213,20 +226,19 @@ def _perguntar_veiculo(loja: str = None) -> str:
     return "Qual o <b>veículo</b>? (ex: Ranger XLS, Maverick Lariat...)"
 
 
-def _proximo_step(dados: dict, uid: int = None) -> str:
+def _proximo_step(dados: dict, uid: int = None, nivel: str = "") -> str:
     if not uid:
         try:
             from flask import session, has_request_context
             if has_request_context():
                 uid = session.get("usuario_id")
+                if not nivel:
+                    nivel = session.get("nivel", "")
         except ImportError:
             pass
 
     if uid:
-        from services.auth import get_lojas_do_vendedor, get_todas_lojas_gerentes
-        lojas = get_lojas_do_vendedor(uid)
-        if not lojas:
-            lojas = get_todas_lojas_gerentes()
+        lojas = _lojas_disponiveis_chat(uid, nivel)
         if not dados.get("loja"):
             if len(lojas) == 1:
                 dados["loja"] = lojas[0]
@@ -261,7 +273,7 @@ def _proximo_step(dados: dict, uid: int = None) -> str:
     return "resumo"
 
 
-def _msg_do_step(step: str, dados: dict) -> str:
+def _msg_do_step(step: str, dados: dict, uid: int = None, nivel: str = "") -> str:
     msgs = {
         "conferir_pdf":  "Os dados estão corretos? (<b>sim</b> / <b>não</b> para preencher manualmente)",
         "nome":          "Qual é o <b>nome do cliente</b>?\n💡 <i>Dica: Enviar o PDF da Nota Fiscal ou Proposta Comercial pelo botão acima é mais rápido e eficiente, pois o sistema preenche tudo automaticamente!</i>",
@@ -274,6 +286,10 @@ def _msg_do_step(step: str, dados: dict) -> str:
         "acessorios":    "Deseja registrar <b>acessórios</b>? (ex: Insulfilme, Santo Antônio...) — ou <i>não</i> para pular",
         "obs":           "Alguma <b>observação</b> para a entrega técnica? (ou <i>não</i> para pular)",
     }
+    if step == "escolher_loja":
+        lojas = _lojas_disponiveis_chat(uid, nivel)
+        lista_lojas = "\n".join(f"  <b>{i}</b>. <b>{l}</b>" for i, l in enumerate(lojas, 1))
+        return f"Por favor, selecione o número da <b>loja</b> para este agendamento:\n\n{lista_lojas}"
     if step == "veiculo": return _perguntar_veiculo(dados.get("loja"))
     if step == "tipo_proposta":
         from services.database import obter_tipos_proposta_existentes
@@ -330,8 +346,23 @@ def _inicializar(uid: int, user: dict, sessao_id: int = 0) -> dict:
 
     if sessao_id in user_sessions:
         sess = user_sessions[sessao_id]
+        lojas_atuais = _lojas_disponiveis_chat(uid, user.get("nivel", ""))
         if sess["step"] == "aguardando" and ult and ult["status"] != "pendente":
             _aplicar_resultado(sess, ult)
+            _salvar_sessao(uid, sessao_id, sess)
+        elif sess["step"] == "bloqueado" and lojas_atuais:
+            sess = _nova_sessao(user)
+            _salvar_sessao(uid, sessao_id, sess)
+        elif (
+            sess["step"] in ("nome", "escolher_loja")
+            and not (sess.get("dados") or {}).get("nome")
+            and not sess.get("step_history")
+            and (
+                (sess["step"] == "nome" and len(lojas_atuais) > 1)
+                or (sess["step"] == "escolher_loja" and len(lojas_atuais) <= 1)
+            )
+        ):
+            sess = _nova_sessao(user)
             _salvar_sessao(uid, sessao_id, sess)
         return sess
 
@@ -383,6 +414,30 @@ def _processar(uid: int, user: dict, texto: str, sessao_id: int = 0) -> str:
     return resposta
 
 
+def _reiniciar_mantendo_loja(sess: dict, dados: dict, uid: int, user: dict) -> str:
+    """Apaga dados do cliente preservando a loja selecionada (ou volta para escolher_loja)."""
+    nivel = user.get("nivel", "")
+    lojas = _lojas_disponiveis_chat(uid, nivel)
+    loja_atual = dados.get("loja")
+    if loja_atual:
+        sess["dados"] = {"loja": loja_atual}
+        sess["step"] = "nome"
+        sess["step_history"] = ["escolher_loja"] if len(lojas) > 1 else []
+        return (
+            f"🗑️ Dados apagados (loja mantida: <b>{loja_atual}</b>). Vamos recomeçar. Qual é o <b>nome do cliente</b>?\n"
+            "💡 <i>Dica: Enviar o PDF da Nota Fiscal ou Proposta Comercial pelo botão acima é mais rápido e eficiente, pois o sistema preenche tudo automaticamente!</i>"
+        )
+    sess["dados"] = {}
+    sess["step_history"] = []
+    if len(lojas) > 1:
+        sess["step"] = "escolher_loja"
+        return "🗑️ Dados apagados. Vamos recomeçar.\n\n" + _msg_do_step("escolher_loja", sess["dados"], uid, nivel)
+    if len(lojas) == 1:
+        sess["dados"]["loja"] = lojas[0]
+    sess["step"] = "nome"
+    return "🗑️ Dados apagados. Vamos recomeçar. Qual é o <b>nome do cliente</b>?\n💡 <i>Dica: Enviar o PDF da Nota Fiscal ou Proposta Comercial pelo botão acima é mais rápido e eficiente, pois o sistema preenche tudo automaticamente!</i>"
+
+
 def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
     from services.database import (buscar_cliente_por_cpfcnpj, criar_agendamento_chat,
                                     get_agendamento_chat)
@@ -390,6 +445,9 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
     step  = sess["step"]
     dados = sess["dados"]
     txt   = texto.strip()
+    nivel = user.get("nivel", "")
+    lojas_vendedor = _lojas_disponiveis_chat(uid, nivel)
+    incluir_loja_edicao = len(lojas_vendedor) > 1
 
     if step == "bloqueado":
         return "⚠️ Você não está autorizado a realizar agendamentos. Entre em contato com a Entrega Técnica."
@@ -398,6 +456,10 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
     if txt.lower() in ("voltar", "desfazer", "/voltar", "/desfazer"):
         history = sess.get("step_history", [])
         if not history:
+            if len(lojas_vendedor) > 1:
+                dados.pop("loja", None)
+                sess["step"] = "escolher_loja"
+                return "↩️ Voltamos à seleção de loja.\n\n" + _msg_do_step("escolher_loja", dados, uid, nivel)
             return "Não há etapas anteriores para voltar. Qual é o <b>nome do cliente</b>?"
         
         # Remove a última etapa real
@@ -406,6 +468,7 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
         
         # Limpa os dados inseridos correspondentes a essa etapa
         mapa_limpeza = {
+            "escolher_loja": ["loja"],
             "nome": ["nome"],
             "cpfcnpj": ["cpfcnpj", "cliente_existente"],
             "confirmar_cadastro": ["telefone", "email"],
@@ -422,14 +485,10 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
         for campo in mapa_limpeza.get(prev_step, []):
             dados.pop(campo, None)
             
-        return "↩️ Voltamos à etapa anterior.\n\n" + _msg_do_step(prev_step, dados)
+        return "↩️ Voltamos à etapa anterior.\n\n" + _msg_do_step(prev_step, dados, uid, nivel)
 
     if step == "escolher_loja":
-        from services.auth import get_lojas_do_vendedor, get_todas_lojas_gerentes
-        lojas = get_lojas_do_vendedor(uid)
-        if not lojas:
-            lojas = get_todas_lojas_gerentes()
-            
+        lojas = lojas_vendedor
         txt_upper = txt.upper().strip()
         lojas_upper = [l.upper().strip() for l in lojas]
         
@@ -452,19 +511,30 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
                 lista_lojas = "\n".join(f"  <b>{i}</b>. <b>{l}</b>" for i, l in enumerate(lojas, 1))
                 return f"❗ Loja inválida. Por favor, selecione o número de uma das lojas abaixo:\n\n{lista_lojas}"
                 
+        loja_antiga = dados.get("loja")
         dados["loja"] = loja_selecionada
+        if loja_antiga and loja_antiga.upper().strip() != loja_selecionada.upper().strip():
+            dados.pop("veiculo_confirmado_sistema", None)
         msg_loja = f"Loja selecionada: <b>{loja_selecionada}</b>\n\n"
-        res_prox = _next_or_edit(sess, dados, "nome", uid)
+        res_prox = _next_or_edit(sess, dados, "nome", uid, nivel)
         return msg_loja + res_prox
 
     if step == "conferir_pdf":
         if txt.lower() in ("sim","s","yes","ok","confirmar","correto"):
-            prox = _proximo_step(dados, uid)
+            prox = _proximo_step(dados, uid, nivel)
             sess["step"] = prox
-            return _msg_do_step(prox, dados)
-        sess["dados"] = {}
-        sess["step"]  = "nome"
-        return "Ok, vamos preencher manualmente. Qual é o <b>nome do cliente</b>?\n💡 <i>Dica: Enviar o PDF da Nota Fiscal ou Proposta Comercial pelo botão acima é mais rápido e eficiente, pois o sistema preenche tudo automaticamente!</i>"
+            return _msg_do_step(prox, dados, uid, nivel)
+        loja_atual = dados.get("loja")
+        sess["dados"] = {"loja": loja_atual} if loja_atual else {}
+        if loja_atual or len(lojas_vendedor) <= 1:
+            if not loja_atual and len(lojas_vendedor) == 1:
+                sess["dados"]["loja"] = lojas_vendedor[0]
+            sess["step"] = "nome"
+            sess["step_history"] = ["escolher_loja"] if (loja_atual and len(lojas_vendedor) > 1) else []
+            return "Ok, vamos preencher manualmente. Qual é o <b>nome do cliente</b>?\n💡 <i>Dica: Enviar o PDF da Nota Fiscal ou Proposta Comercial pelo botão acima é mais rápido e eficiente, pois o sistema preenche tudo automaticamente!</i>"
+        sess["step"] = "escolher_loja"
+        sess["step_history"] = []
+        return "Ok, vamos preencher manualmente.\n\n" + _msg_do_step("escolher_loja", sess["dados"], uid, nivel)
 
     if step == "nome":
         if len(txt) < 2:
@@ -552,21 +622,17 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
 
     if step == "email":
         if txt.lower() in ("cancelar", "cancel", "apagar", "limpar"):
-            sess["dados"] = {}
-            sess["step"]  = "nome"
-            return "🗑️ Dados apagados. Vamos recomeçar. Qual é o <b>nome do cliente</b>?\n💡 <i>Dica: Enviar o PDF da Nota Fiscal ou Proposta Comercial pelo botão acima é mais rápido e eficiente, pois o sistema preenche tudo automaticamente!</i>"
+            return _reiniciar_mantendo_loja(sess, dados, uid, user)
         if txt.lower() in _PULAR or not txt:
             return "📧 O e-mail é <b>obrigatório</b> para concluir o agendamento. Por favor, forneça o e-mail ou envie o PDF da Proposta Comercial pelo botão acima."
         if not re.match(r'[^@\s]+@[^@\s]+\.[^@\s]+', txt):
             return "❗ E-mail inválido. Por favor, informe no formato <b>nome@dominio.com</b>."
         dados["email"] = txt.strip().lower()
-        return _next_or_edit(sess, dados, "veiculo")
+        return _next_or_edit(sess, dados, "veiculo", uid, nivel)
 
     if step == "tipo_proposta":
         if txt.lower() in ("cancelar", "cancel", "apagar", "limpar"):
-            sess["dados"] = {}
-            sess["step"]  = "nome"
-            return "🗑️ Dados apagados. Vamos recomeçar. Qual é o <b>nome do cliente</b>?\n💡 <i>Dica: Enviar o PDF da Nota Fiscal ou Proposta Comercial pelo botão acima é mais rápido e eficiente, pois o sistema preenche tudo automaticamente!</i>"
+            return _reiniciar_mantendo_loja(sess, dados, uid, user)
         
         from services.database import obter_tipos_proposta_existentes
         tipos_validos = obter_tipos_proposta_existentes()
@@ -610,22 +676,23 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
             sess["nova_sessao_id"] = nova_sid
             return "✅ Solicitação enviada! Aguardando confirmação da entrega técnica."
         sess["step"] = "editar_escolha"
-        return _msg_editar_escolha(dados)
+        return _msg_editar_escolha(dados, incluir_loja=incluir_loja_edicao)
 
     if step == "editar_escolha":
         try:
             n = int(txt)
         except ValueError:
-            return _msg_editar_escolha(dados) + "\n\n❗ Digite o número do item."
-        campos = _campos_preenchidos(dados)
+            return _msg_editar_escolha(dados, incluir_loja=incluir_loja_edicao) + "\n\n❗ Digite o número do item."
+        campos = _campos_preenchidos(dados, incluir_loja=incluir_loja_edicao)
         if n < 1 or n > len(campos):
-            return _msg_editar_escolha(dados) + f"\n\n❗ Número inválido. Escolha entre 1 e {len(campos)}."
+            return _msg_editar_escolha(dados, incluir_loja=incluir_loja_edicao) + f"\n\n❗ Número inválido. Escolha entre 1 e {len(campos)}."
         key, label, _ = campos[n - 1]
-        _COMPLEX_STEPS = {"veiculo", "data", "hora", "emplacamento"}
+        _COMPLEX_STEPS = {"loja", "veiculo", "data", "hora", "emplacamento"}
         if key in _COMPLEX_STEPS:
             sess["editando"] = True
-            sess["step"] = key
-            return _msg_do_step(key, dados)
+            target_step = "escolher_loja" if key == "loja" else key
+            sess["step"] = target_step
+            return _msg_do_step(target_step, dados, uid, nivel)
         sess["campo_edicao"] = key
         sess["step"] = "editar_valor"
         return f"Digite o novo valor para <b>{label}</b>:"
@@ -641,7 +708,7 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
             if msg_add:
                 return msg_add
             sess["step"] = "resumo"
-            return _msg_do_step("resumo", dados)
+            return _msg_do_step("resumo", dados, uid, nivel)
         sess["step"] = "editar_confirmado"
         return _resumo(dados) + "\n\n✅ Alterado! Agora está correto? (<b>sim / não</b>)"
 
@@ -656,30 +723,30 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
                 sess["step"] = "adicionar_escolha"
                 return msg_add
             sess["step"] = "resumo"
-            return _msg_do_step("resumo", dados)
+            return _msg_do_step("resumo", dados, uid, nivel)
         sess["step"] = "editar_escolha"
-        return _msg_editar_escolha(dados)
+        return _msg_editar_escolha(dados, incluir_loja=incluir_loja_edicao)
 
     if step == "adicionar_escolha":
         if txt.lower() in ("não","nao","n","nenhuma","nenhum","pular","skip","nope"):
             sess["step"] = "resumo"
-            return _msg_do_step("resumo", dados)
+            return _msg_do_step("resumo", dados, uid, nivel)
         try:
             n = int(txt)
         except ValueError:
             msg_add = _msg_adicionar_escolha(dados)
-            return (msg_add or _msg_do_step("resumo", dados)) + "\n\n❗ Digite o número ou <b>não</b>."
+            return (msg_add or _msg_do_step("resumo", dados, uid, nivel)) + "\n\n❗ Digite o número ou <b>não</b>."
         vazios = _campos_vazios_opcionais(dados)
         if n < 1 or n > len(vazios):
             msg_add = _msg_adicionar_escolha(dados)
-            return (msg_add or _msg_do_step("resumo", dados)) + f"\n\n❗ Número inválido. Escolha entre 1 e {len(vazios)}."
+            return (msg_add or _msg_do_step("resumo", dados, uid, nivel)) + f"\n\n❗ Número inválido. Escolha entre 1 e {len(vazios)}."
         key, label = vazios[n - 1]
         _COMPLEX_STEPS = {"veiculo", "data", "hora", "emplacamento"}
         if key in _COMPLEX_STEPS:
             sess["editando"] = True
             sess["retorno_apos_edicao"] = "adicionar_escolha"
             sess["step"] = key
-            return _msg_do_step(key, dados)
+            return _msg_do_step(key, dados, uid, nivel)
         sess["campo_edicao"] = key
         sess["retorno_apos"] = "adicionar_escolha"
         sess["step"] = "editar_valor"
@@ -687,14 +754,17 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
 
     if step == "confirmar_sobrescrever":
         if txt.lower() in ("sim","s","yes","ok"):
+            loja_atual = dados.get("loja")
             sess["dados"] = sess.pop("dados_pendentes", {})
             dados = sess["dados"]
+            if loja_atual and not dados.get("loja"):
+                dados["loja"] = loja_atual
             sess["step"] = "conferir_pdf"
-            return _msg_do_step("conferir_pdf", dados)
+            return _msg_do_step("conferir_pdf", dados, uid, nivel)
         sess.pop("dados_pendentes", None)
-        passo = sess.pop("step_antes_upload", None) or _proximo_step(sess["dados"], uid)
+        passo = sess.pop("step_antes_upload", None) or _proximo_step(sess["dados"], uid, nivel)
         sess["step"] = passo
-        return _msg_do_step(passo, sess["dados"])
+        return _msg_do_step(passo, sess["dados"], uid, nivel)
 
     if step == "aguardando":
         agt = get_agendamento_chat(sess["agendamento_id"]) if sess["agendamento_id"] else None
@@ -752,12 +822,9 @@ def _extrair_dados_pdf(conteudo: bytes) -> dict:
 @chat_bp.get("/")
 @login_required
 def index():
-    from services.auth import get_lojas_do_vendedor, get_todas_lojas_gerentes
     from services.database import obter_tipos_proposta_existentes
     uid = session["usuario_id"]
-    lojas = get_lojas_do_vendedor(uid)
-    if not lojas:
-        lojas = get_todas_lojas_gerentes()
+    lojas = _lojas_disponiveis_chat(uid, session.get("nivel", ""))
     return render_template("chat/index.html", lojas_vendedor=lojas, tipos_proposta=obter_tipos_proposta_existentes())
 
 
@@ -770,7 +837,11 @@ def api_iniciar():
     sid      = int(dados_req.get("sessao_id", 0))
     sess     = _inicializar(uid, user, sid)
     _salvar_sessao(uid, sid, sess)
-    return jsonify({"messages": sess["messages"], "step": sess["step"]})
+    return jsonify({
+        "messages": sess["messages"],
+        "step": sess["step"],
+        "lojas": _lojas_disponiveis_chat(uid, user["nivel"]),
+    })
 
 
 @chat_bp.post("/api/resetar")
@@ -782,7 +853,11 @@ def api_resetar():
     sid       = int(dados_req.get("sessao_id", 0))
     sess      = _nova_sessao(user)
     _salvar_sessao(uid, sid, sess)
-    return jsonify({"messages": sess["messages"], "step": sess["step"]})
+    return jsonify({
+        "messages": sess["messages"],
+        "step": sess["step"],
+        "lojas": _lojas_disponiveis_chat(uid, user["nivel"]),
+    })
 
 
 @chat_bp.post("/api/mensagem")
@@ -969,7 +1044,12 @@ def api_nova_sessao():
     nova_sid = _next_sessao_id(uid)
     sess = _nova_sessao(user)
     _salvar_sessao(uid, nova_sid, sess)
-    return jsonify({"sessao_id": nova_sid, "messages": sess["messages"], "step": sess["step"]})
+    return jsonify({
+        "sessao_id": nova_sid,
+        "messages": sess["messages"],
+        "step": sess["step"],
+        "lojas": _lojas_disponiveis_chat(uid, user["nivel"]),
+    })
 
 
 @chat_bp.post("/api/deletar-sessao")
