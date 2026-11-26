@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}Login — AutoDocs{% endblock %}
+
+{% block content %}
+<div class="flex-center" style="min-height: 75vh;">
+  <div class="card" style="width: 380px;">
+
+    <div class="text-center mb-6">
+      <div style="font-size: 52px; margin-bottom: 8px;">🚙</div>
+      <h1 class="font-bold" style="font-size: 20px; color: var(--jeep-gold);">AutoDocs</h1>
+      <p class="text-muted text-sm mt-1">Sistema de Gestão de Entregas</p>
+    </div>
+
+    <div x-data="loginForm()">
+      <div class="form-row mb-4">
+        <label>Login</label>
+        <input type="text" x-model="form.login" @keyup.enter="submit()"
+               placeholder="Seu login" autofocus>
+      </div>
+
+      <div class="form-row mb-6">
+        <label>Senha</label>
+        <input type="password" x-model="form.senha" @keyup.enter="submit()"
+               placeholder="••••••••">
+      </div>
+
+      <div x-show="erro" x-cloak class="text-danger text-center mb-4 text-sm" x-text="erro"></div>
+
+      <button @click="submit()" :disabled="carregando" class="btn btn-primary btn-full">
+        <span x-show="carregando" class="spinner"></span>
+        <span x-text="carregando ? 'Entrando...' : 'Entrar'"></span>
+      </button>
+
+      <div class="text-center mt-4 flex flex-col gap-2 items-center">
+        <div>
+          <span class="text-muted text-xs">Não possui uma conta?</span>
+          <a href="{{ url_for('auth.cadastrar_page') }}" class="text-[#D4AF37] hover:underline text-xs font-bold ml-1">Solicitar Acesso</a>
+        </div>
+        <button type="button" @click="copiarConvite()" class="text-xs text-muted hover:text-white flex items-center gap-1 cursor-pointer mt-2" style="background:transparent; border:none;">
+          <span x-text="conviteCopiado ? '✓ Link de Convite Copiado!' : '📋 Copiar Link de Convite'"></span>
+        </button>
+      </div>
+    </div>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function loginForm() {
+  return {
+    form: { login: '', senha: '' },
+    erro: '',
+    carregando: false,
+    conviteCopiado: false,
+
+    async copiarConvite() {
+      const link = window.location.origin + '/auth/cadastrar';
+      let ok = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(link);
+          ok = true;
+        } catch (e) {}
+      }
+      if (!ok) {
+        const input = document.createElement('textarea');
+        input.value = link;
+        input.style.position = 'fixed';
+        input.style.left = '-9999px';
+        document.body.appendChild(input);
+        input.select();
+        try { ok = document.execCommand('copy'); } catch (e) {}
+        document.body.removeChild(input);
+      }
+      if (ok) {
+        this.conviteCopiado = true;
+        setTimeout(() => { this.conviteCopiado = false; }, 2500);
+      } else {
+        alert('Copie o link de convite:\n' + link);
+      }
+    },
+
+    async submit() {
+      if (!this.form.login.trim() || !this.form.senha) {
+        this.erro = 'Preencha login e senha.';
+        return;
+      }
+      this.carregando = true;
+      this.erro = '';
+      try {
+        const res = await fetch('/auth/login', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrfToken(),
+          },
+          body: JSON.stringify(this.form),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          window.location.href = data.redirect || '/entregas/';
+        } else {
+          this.erro = data.msg || 'Credenciais inválidas.';
+        }
+      } catch(e) {
+        this.erro = 'Erro de conexão. Tente novamente.';
+      } finally {
+        this.carregando = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

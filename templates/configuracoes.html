@@ -1,0 +1,600 @@
+{% extends "base.html" %}
+{% block title %}Configurações — AutoDocs{% endblock %}
+
+{% block content %}
+<div x-data="configPage()" x-init="init()">
+
+  <!-- Cabeçalho + Abas -->
+  <div class="flex flex-wrap items-center gap-4 mb-4">
+    <h1 class="text-gold font-bold" style="font-size:16px;">
+      {% if 'configurar_sistema' in session_perms %}⚙️ Administração{% else %}📄 Modelos &amp; Templates (.docx){% endif %}
+    </h1>
+    <div style="margin-left:auto; display:flex; gap:8px; flex-wrap:wrap;">
+      <button type="button"
+              x-show="aba === 'lojas'"
+              @click="ajudaTemplatesAberto = true"
+              class="btn btn-gold btn-sm">❓ Ajuda (.docx &amp; Chaves)</button>
+      {% if 'configurar_sistema' in session_perms %}
+      <button @click="aba='config'"
+              :class="aba==='config' ? 'btn-primary' : 'btn-neutral'"
+              class="btn btn-sm">⚙️ Configurações</button>
+      <button @click="aba='lojas'; carregarLojas()"
+              :class="aba==='lojas' ? 'btn-primary' : 'btn-neutral'"
+              class="btn btn-sm">🏢 Lojas &amp; Documentos</button>
+      {% endif %}
+    </div>
+  </div>
+
+
+  <!-- ══ ABA: Configurações ═════════════════════════════════════ -->
+  <div x-show="aba === 'config'">
+
+    <!-- Formulários -->
+    <div class="card mb-4">
+      <div class="section-title">📋 Formulário de Satisfação (Google Forms)</div>
+      <p class="text-muted text-xs mb-3">
+        URL com variáveis no formato
+        <code style="background:var(--bg-card);padding:2px 4px;border-radius:3px;">{campo}</code>.
+        Exemplo:
+        <code style="background:var(--bg-card);padding:2px 4px;border-radius:3px;font-size:10px;">...?entry.123={nome}&amp;entry.456={chassi}</code>
+        <br>Campos disponíveis:
+        <code style="font-size:10px;">nome, chassi, cpfcnpj, telefone, email, veiculo, cor, proposta, vendedor, data_entrega, endereco, cidade, estado</code>
+      </p>
+      <div class="form-row" style="max-width:800px;">
+        <label>URL do Formulário</label>
+        <input type="url" x-model="form.forms_url"
+               placeholder="https://docs.google.com/forms/d/FORM_ID/viewform?usp=pp_url&entry.123={nome}...">
+      </div>
+    </div>
+
+    <!-- SMTP -->
+    <div class="card mb-4">
+      <div class="section-title">📧 Configuração de E-mail (SMTP)</div>
+      <div class="form-grid" style="max-width:700px;">
+        <div class="form-row">
+          <label>Servidor SMTP</label>
+          <input type="text" x-model="form.smtp_host" placeholder="smtp.gmail.com">
+        </div>
+        <div class="form-row">
+          <label>Porta</label>
+          <input type="number" x-model="form.smtp_port" placeholder="587">
+        </div>
+        <div class="form-row">
+          <label>Usuário / E-mail remetente</label>
+          <input type="email" x-model="form.smtp_user" placeholder="noreply@empresa.com">
+        </div>
+        <div class="form-row">
+          <label>Senha do SMTP</label>
+          <input type="password" x-model="form.smtp_pass" placeholder="••••••••">
+        </div>
+        <div class="form-row col-span-2">
+          <label>Nome do remetente (From)</label>
+          <input type="text" x-model="form.smtp_from" placeholder="AutoDocs">
+        </div>
+      </div>
+    </div>
+
+    <div class="flex gap-3">
+      <button @click="salvar()" :disabled="salvando" class="btn btn-primary">
+        <span x-show="salvando" class="spinner"></span>
+        <span x-text="salvando ? 'Salvando...' : '✔ Salvar Configurações'"></span>
+      </button>
+      <button @click="init()" class="btn btn-neutral">↺ Recarregar</button>
+    </div>
+
+  </div>
+
+
+  <!-- ══ ABA: Lojas & Documentos ════════════════════════════════ -->
+  <div x-show="aba === 'lojas'">
+
+    {% if 'configurar_sistema' in session_perms %}
+    <!-- Criar nova loja -->
+    <div class="card mb-4">
+      <div class="section-title">🏢 Nova Loja</div>
+      <div class="flex gap-2 items-end" style="max-width:500px;">
+        <div class="form-row" style="flex:1; margin-bottom:0;">
+          <label>Nome da Loja / Filial</label>
+          <input type="text" x-model="novaLoja" @keyup.enter="criarLoja()"
+                 placeholder="Ex: LOJA CENTRO, FILIAL NORTE...">
+        </div>
+        <button @click="criarLoja()" class="btn btn-primary btn-sm">＋ Criar Loja</button>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Lista de lojas -->
+    <template x-if="lojas.length === 0 && lojasCarregadas">
+      <div class="card text-center text-muted" style="padding:32px;">
+        Nenhuma loja cadastrada. Crie a primeira acima.
+      </div>
+    </template>
+
+    <template x-for="loja in lojas" :key="loja.nome">
+      <div class="card mb-3">
+
+        <!-- Cabeçalho da loja -->
+        <div class="flex items-center gap-3">
+          <button @click="toggleLoja(loja)"
+                  class="btn btn-neutral btn-xs" style="min-width:28px;">
+            <span x-text="loja.aberto ? '▼' : '▶'"></span>
+          </button>
+          <span class="font-bold text-gold" x-text="loja.nome"></span>
+          <span class="text-muted text-xs"
+                x-text="loja.veiculos.length > 0 ? loja.veiculos.length + ' modelo(s)' : ''"></span>
+          {% if 'configurar_sistema' in session_perms %}
+          <div style="margin-left:auto;">
+            <button @click="excluirLoja(loja)" class="btn btn-danger btn-xs"
+                    title="Excluir loja e todos os seus arquivos">🗑️ Excluir Loja</button>
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- Conteúdo expandido da loja -->
+        <div x-show="loja.aberto" class="mt-4" style="padding-left:20px; border-left:2px solid var(--border);">
+
+          {% if 'configurar_sistema' in session_perms %}
+          <!-- Parâmetros de Loja (CNPJ, Domínio, Google Forms e SMTP Customizados) -->
+          <div class="mb-4 p-4 rounded-lg border border-slate-700 bg-slate-900/40">
+            <div class="flex items-center justify-between mb-3">
+              <div class="section-title" style="font-size: 13px; color: var(--jeep-gold); margin-bottom:0;">⚙️ Parâmetros Dinâmicos da Filial</div>
+              <div class="flex items-center gap-2">
+                <span x-show="!loja.editavel" class="text-xs px-2 py-0.5 rounded font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">🔒 Protegido contra alterações</span>
+                <button type="button" @click="loja.editavel = !loja.editavel" class="btn btn-xs" :class="loja.editavel ? 'btn-danger' : 'btn-neutral'">
+                  <span x-text="loja.editavel ? '🔓 Travar Edição' : '🔒 Desbloquear para Edição'"></span>
+                </button>
+              </div>
+            </div>
+            <div class="form-grid mb-3">
+              <div class="form-row">
+                <label>CNPJ da Concessionária (exclusão do extrator)</label>
+                <input type="text" x-model="loja.cnpj" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="00.000.000/0000-00" @change="loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>Domínio de E-mail (exclusão do extrator)</label>
+                <input type="text" x-model="loja.dominio" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="exemplo.com.br" @change="loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row col-span-2">
+                <label>Nome do Aplicativo da Loja (ex: FordPass, VW Play, My Uconnect)</label>
+                <input type="text" x-model="loja.app_name" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="Ex: FordPass" @change="loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row col-span-2">
+                <label>Google Forms Submission URL</label>
+                <input type="url" x-model="loja.forms_url" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="https://docs.google.com/forms/d/e/.../formResponse" @change="loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row col-span-2">
+                <label>Google Forms Custom Mapping (JSON Opcional)</label>
+                <textarea x-model="loja.forms_mapping" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" rows="2" style="font-family: monospace; font-size: 11px;" placeholder='{"nome": "entry.123", "chassi": "entry.456"}' @change="loja.editavel && salvarLojaParams(loja)"></textarea>
+              </div>
+            </div>
+            
+            <div class="section-title mb-3 mt-4" style="font-size: 13px; color: var(--jeep-gold);">📧 Configurações SMTP Próprias da Loja (Opcional)</div>
+            <div class="form-grid">
+              <div class="form-row">
+                <label>SMTP Host</label>
+                <input type="text" x-model="loja.smtp_host" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="smtp.gmail.com" @change="loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>SMTP Porta</label>
+                <input type="text" x-model="loja.smtp_port" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="587" @change="loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>SMTP Usuário / E-mail</label>
+                <input type="text" x-model="loja.smtp_user" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="filial@empresa.com" @change="loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>SMTP Senha</label>
+                <input type="password" x-model="loja.smtp_pass" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="••••••••" @change="loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>Nome de Exibição (From Name)</label>
+                <input type="text" x-model="loja.smtp_nome" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="AutoDocs Ford" @change="loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>E-mail Remetente (From Address)</label>
+                <input type="text" x-model="loja.smtp_from" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="ford@empresa.com" @change="loja.editavel && salvarLojaParams(loja)">
+              </div>
+            </div>
+            <div class="text-right mt-3">
+              <span class="text-muted text-xs" x-show="loja.editavel">💾 Alterações salvas automaticamente ao sair do campo.</span>
+              <span class="text-muted text-xs text-amber-400/90" x-show="!loja.editavel">🔒 Edição desativada por segurança. Clique em "Desbloquear para Edição" se precisar alterar.</span>
+            </div>
+          </div>
+          <hr class="divider mb-4" style="border-color: var(--border);">
+          {% endif %}
+
+          <!-- Adicionar modelo de veículo -->
+          <div class="flex gap-2 items-end mb-4" style="max-width:440px;">
+            <div class="form-row" style="flex:1; margin-bottom:0;">
+              <label>Novo Modelo de Veículo</label>
+              <input type="text" x-model="loja.novoVeiculo" @keyup.enter="criarVeiculo(loja)"
+                     placeholder="Ex: COMPASS, RENEGADE...">
+            </div>
+            <button @click="criarVeiculo(loja)" class="btn btn-neutral btn-sm">＋ Adicionar</button>
+          </div>
+
+          <!-- Sem modelos -->
+          <template x-if="loja.veiculos.length === 0">
+            <p class="text-muted text-xs mb-2">Nenhum modelo cadastrado para esta loja.</p>
+          </template>
+
+          <!-- Lista de modelos -->
+          <template x-for="veiculo in loja.veiculos" :key="veiculo.nome">
+            <div class="mb-2" style="border:1px solid var(--border); border-radius:var(--radius);">
+
+              <!-- Cabeçalho do modelo -->
+              <div class="flex items-center gap-3 p-3">
+                <button @click="toggleVeiculo(loja, veiculo)"
+                        class="btn btn-neutral btn-xs" style="min-width:28px;">
+                  <span x-text="veiculo.aberto ? '▼' : '▶'"></span>
+                </button>
+                <span class="font-mono text-sm" x-text="veiculo.nome"></span>
+                <span class="text-muted text-xs"
+                      x-text="veiculo.templates.length > 0 ? veiculo.templates.length + ' template(s)' : ''"></span>
+                <div style="margin-left:auto; display:flex; gap:6px;">
+                  <!-- Upload oculto por modelo -->
+                  <input type="file" accept=".docx" style="display:none"
+                         :id="'upl-' + loja.nome + '-' + veiculo.nome"
+                         @change="uploadTemplate(loja, veiculo, $event)">
+                  <button type="button"
+                          @click="document.getElementById('upl-' + loja.nome + '-' + veiculo.nome).click()"
+                          class="btn btn-neutral btn-xs" title="Upload de template .docx">📎 Upload</button>
+                  <button @click="excluirVeiculo(loja, veiculo)"
+                          class="btn btn-danger btn-xs" title="Excluir modelo e todos os templates">🗑️</button>
+                </div>
+              </div>
+
+              <!-- Templates do modelo -->
+              <div x-show="veiculo.aberto" style="padding:0 12px 12px 48px;">
+                <template x-if="veiculo.templates.length === 0">
+                  <p class="text-muted text-xs">Nenhum template cadastrado. Faça upload de um arquivo .docx.</p>
+                </template>
+                <template x-for="tmpl in veiculo.templates" :key="tmpl">
+                  <div class="flex items-center gap-3 mb-2 p-2"
+                       style="background:var(--bg-card); border:1px solid var(--border); border-radius:4px;">
+                    <span class="font-mono text-xs flex-1" x-text="tmpl"></span>
+                    <a :href="'/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/templates/' + encodeURIComponent(veiculo.nome) + '/' + encodeURIComponent(tmpl)"
+                       class="btn btn-blue btn-xs" title="Download">⬇️</a>
+                    <button @click="excluirTemplate(loja, veiculo, tmpl)"
+                            class="btn btn-danger btn-xs" title="Excluir template">🗑️</button>
+                  </div>
+                </template>
+              </div>
+
+            </div>
+          </template>
+
+        </div>
+      </div>
+    </template>
+
+  </div>
+
+  <!-- ══ MODAL: Ajuda (.docx & Chaves) ══════════════════════════════ -->
+  <div x-show="ajudaTemplatesAberto"
+       x-cloak
+       @keydown.escape.window="ajudaTemplatesAberto = false"
+       @click.self="ajudaTemplatesAberto = false"
+       class="modal-overlay"
+       role="dialog"
+       aria-modal="true"
+       aria-labelledby="titulo-ajuda-templates">
+    <div class="modal-box" style="max-width:780px; max-height:90vh; overflow-y:auto;">
+      <div class="modal-title" id="titulo-ajuda-templates">
+        <span>❓ Guia de Edição de Templates (.docx) &amp; Chaves</span>
+        <button type="button" @click="ajudaTemplatesAberto = false"
+                class="btn btn-neutral btn-xs" aria-label="Fechar ajuda">✕</button>
+      </div>
+
+      <div class="text-xs space-y-4" style="line-height:1.6;">
+        <div class="p-3 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+          <div class="font-bold text-gold mb-1">📝 Como editar ou criar um template .docx</div>
+          <ul style="list-style:disc; padding-left:18px;">
+            <li><strong>Baixe o modelo atual</strong> clicando em <strong>⬇️</strong> ou crie um novo arquivo no Microsoft Word / LibreOffice Writer (formato <code>.docx</code>).</li>
+            <li><strong>Escreva as chaves entre chaves duplas</strong>, por exemplo: <code>{% raw %}{{ nome }}{% endraw %}</code>. O sistema aceita com ou sem espaços e ignora maiúsculas/minúsculas (<code>{% raw %}{{nome}}{% endraw %}</code>, <code>{% raw %}{{ NOME }}{% endraw %}</code>).</li>
+            <li><strong>Dica de formatação:</strong> digite a chave inteira de uma vez só (sem mudar cor, negrito ou fonte no meio da tag). Se copiar e colar, use <em>Colar sem formatação</em>.</li>
+            <li><strong>Onde funciona:</strong> parágrafos normais, células de tabela, cabeçalho e rodapé.</li>
+            <li><strong>Envio:</strong> clique em <strong>📎 Upload</strong> no modelo do veículo desejado. Não use nomes iniciados por <code>PREENCHIDO_</code> ou <code>~$</code>.</li>
+          </ul>
+        </div>
+
+        <div>
+          <div class="font-bold text-gold mb-2">👤 Dados do Cliente</div>
+          <div class="grid gap-2" style="grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));">
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ nome }}{% endraw %}</code> / <code>{% raw %}{{ cliente }}{% endraw %}</code><br><span class="text-muted">Nome completo do cliente</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ cpfcnpj }}{% endraw %}</code> / <code>{% raw %}{{ cpf }}{% endraw %}</code><br><span class="text-muted">CPF ou CNPJ</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ telefone }}{% endraw %}</code><br><span class="text-muted">Telefone / WhatsApp</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ email }}{% endraw %}</code><br><span class="text-muted">E-mail do cliente</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ endereco }}{% endraw %}</code><br><span class="text-muted">Endereço completo</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ cep }}{% endraw %}</code>, <code>{% raw %}{{ cidade }}{% endraw %}</code>, <code>{% raw %}{{ estado }}{% endraw %}</code><br><span class="text-muted">CEP, Cidade e UF</span></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="font-bold text-gold mb-2">🚗 Dados do Veículo</div>
+          <div class="grid gap-2" style="grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));">
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ veiculo }}{% endraw %}</code> / <code>{% raw %}{{ modelo }}{% endraw %}</code> / <code>{% raw %}{{ carro }}{% endraw %}</code><br><span class="text-muted">Modelo do veículo</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ cor }}{% endraw %}</code> / <code>{% raw %}{{ cor_veiculo }}{% endraw %}</code><br><span class="text-muted">Cor do veículo</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ chassi }}{% endraw %}</code><br><span class="text-muted">Chassi completo (17 caracteres)</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ ch1 }}{% endraw %}</code> até <code>{% raw %}{{ ch17 }}{% endraw %}</code><br><span class="text-muted">Cada letra/dígito do chassi separado (ideal para quadrinhos)</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ placa }}{% endraw %}</code> / <code>{% raw %}{{ vu }}{% endraw %}</code><br><span class="text-muted">Placa / VU</span></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="font-bold text-gold mb-2">📅 Entrega, Venda &amp; Datas</div>
+          <div class="grid gap-2" style="grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));">
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ data_entrega }}{% endraw %}</code> / <code>{% raw %}{{ data }}{% endraw %}</code><br><span class="text-muted">Data completa (DD/MM/AAAA)</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ dia }}{% endraw %}</code>, <code>{% raw %}{{ mes }}{% endraw %}</code>, <code>{% raw %}{{ ano }}{% endraw %}</code><br><span class="text-muted">Dia, mês por extenso (ex: NOVEMBRO) e ano da entrega</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ ano_atual }}{% endraw %}</code> / <code>{% raw %}{{ hora }}{% endraw %}</code><br><span class="text-muted">Ano corrente e horário agendado</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ vendedor }}{% endraw %}</code> / <code>{% raw %}{{ loja }}{% endraw %}</code><br><span class="text-muted">Consultor de vendas e filial</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ proposta }}{% endraw %}</code> / <code>{% raw %}{{ tipo_proposta }}{% endraw %}</code><br><span class="text-muted">Número e tipo da proposta</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ acessorios }}{% endraw %}</code> / <code>{% raw %}{{ obs }}{% endraw %}</code><br><span class="text-muted">Acessórios e observações (<code>{% raw %}{{ observacoes }}{% endraw %}</code>)</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer mt-4">
+        <button type="button" @click="ajudaTemplatesAberto = false" class="btn btn-primary btn-sm">Entendi</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function configPage() {
+  const isAdmin = {{ 'true' if 'configurar_sistema' in session_perms else 'false' }};
+  return {
+    aba:    isAdmin ? 'config' : 'lojas',
+    salvando: false,
+    ajudaTemplatesAberto: false,
+    form: {
+      forms_url: '', smtp_host: '', smtp_port: '',
+      smtp_user: '', smtp_pass: '', smtp_from: '',
+    },
+
+    // Lojas
+    lojas: [],
+    novaLoja: '',
+
+    // ── Init ──────────────────────────────────────────────────
+    async init() {
+      if (isAdmin) {
+        await this.carregarConfig();
+      } else {
+        await this.carregarLojas();
+      }
+    },
+
+    // ── Config tab ────────────────────────────────────────────
+    async carregarConfig() {
+      try {
+        const res  = await fetch('/configuracoes/api/');
+        const data = await res.json();
+        this.form  = { ...this.form, ...data };
+      } catch(e) {
+        toast('Erro ao carregar configurações.', 'error');
+      }
+    },
+
+    async salvar() {
+      this.salvando = true;
+      try {
+        const res  = await fetch('/configuracoes/api/', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify(this.form),
+        });
+        const data = await res.json();
+        if (data.ok) toast('Configurações salvas.', 'success');
+        else toast(data.msg || 'Erro ao salvar.', 'error');
+      } finally {
+        this.salvando = false;
+      }
+    },
+
+    // ── Lojas tab ─────────────────────────────────────────────
+    async carregarLojas() {
+      try {
+        const [lojasRes, paramsRes] = await Promise.all([
+          fetch('/configuracoes/lojas/api/'),
+          fetch('/configuracoes/lojas/api/params')
+        ]);
+        const nomes = await lojasRes.json();
+        const paramsMap = await paramsRes.json();
+        this.lojas  = nomes.map(nome => {
+          const cfg = paramsMap[nome.toUpperCase()] || {};
+          return {
+            nome,
+            aberto: false,
+            veiculos: [],
+            novoVeiculo: '',
+            cnpj: cfg.cnpj || '',
+            dominio: cfg.dominio || '',
+            forms_url: cfg.forms_url || '',
+            forms_mapping: cfg.forms_mapping || '',
+            smtp_host: cfg.smtp_host || '',
+            smtp_port: cfg.smtp_port || '',
+            smtp_user: cfg.smtp_user || '',
+            smtp_pass: cfg.smtp_pass || '',
+            smtp_from: cfg.smtp_from || '',
+            smtp_nome: cfg.smtp_nome || '',
+            app_name: cfg.app_name || '',
+            editavel: false,
+          };
+        });
+      } catch(e) {
+        toast('Erro ao carregar lojas.', 'error');
+      }
+    },
+
+    async salvarLojaParams(loja) {
+      try {
+        const res = await fetch('/configuracoes/lojas/api/params', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            loja: loja.nome,
+            cnpj: loja.cnpj,
+            dominio: loja.dominio,
+            forms_url: loja.forms_url,
+            forms_mapping: loja.forms_mapping,
+            smtp_host: loja.smtp_host,
+            smtp_port: loja.smtp_port,
+            smtp_user: loja.smtp_user,
+            smtp_pass: loja.smtp_pass,
+            smtp_from: loja.smtp_from,
+            smtp_nome: loja.smtp_nome,
+            app_name: loja.app_name
+          })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast('Parâmetros salvos para ' + loja.nome, 'success');
+        } else {
+          toast('Erro ao salvar parâmetros da loja.', 'error');
+        }
+      } catch(e) {
+        toast('Erro de rede ao salvar configurações.', 'error');
+      }
+    },
+
+    async criarLoja() {
+      const nome = this.novaLoja.trim().toUpperCase();
+      if (!nome) { toast('Informe o nome da loja.', 'error'); return; }
+      const res  = await fetch('/configuracoes/lojas/api/', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ nome }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        this.lojas.push({ nome: data.nome, aberto: false, veiculos: [], novoVeiculo: '' });
+        this.lojas.sort((a, b) => a.nome.localeCompare(b.nome));
+        this.novaLoja = '';
+        toast('Loja "' + data.nome + '" criada.', 'success');
+      } else {
+        toast(data.msg || 'Erro ao criar loja.', 'error');
+      }
+    },
+
+    async excluirLoja(loja) {
+      if (!confirm('Excluir loja "' + loja.nome + '" e TODOS os seus documentos? Esta ação não pode ser desfeita.')) return;
+      const res  = await fetch('/configuracoes/lojas/api/' + encodeURIComponent(loja.nome), {
+        method: 'DELETE',
+        headers: { 'X-CSRFToken': csrfToken() },
+      });
+      const data = await res.json();
+      if (data.ok) {
+        this.lojas = this.lojas.filter(l => l.nome !== loja.nome);
+        toast('Loja excluída.', 'success');
+      } else {
+        toast(data.msg || 'Erro ao excluir.', 'error');
+      }
+    },
+
+    async toggleLoja(loja) {
+      loja.aberto = !loja.aberto;
+      if (loja.aberto) {
+        await this.carregarVeiculos(loja);
+      }
+    },
+
+    async carregarVeiculos(loja) {
+      const res   = await fetch('/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/veiculos');
+      const nomes = await res.json();
+      loja.veiculos = nomes.map(nome => ({ nome, aberto: false, templates: [] }));
+    },
+
+    async criarVeiculo(loja) {
+      const nome = (loja.novoVeiculo || '').trim().toUpperCase();
+      if (!nome) { toast('Informe o nome do modelo.', 'error'); return; }
+      const res  = await fetch('/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/veiculos', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ nome }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        loja.veiculos.push({ nome: data.nome, aberto: false, templates: [] });
+        loja.veiculos.sort((a, b) => a.nome.localeCompare(b.nome));
+        loja.novoVeiculo = '';
+        toast('Modelo "' + data.nome + '" adicionado.', 'success');
+      } else {
+        toast(data.msg || 'Erro ao adicionar modelo.', 'error');
+      }
+    },
+
+    async excluirVeiculo(loja, veiculo) {
+      if (!confirm('Excluir modelo "' + veiculo.nome + '" e todos os seus templates?')) return;
+      const res  = await fetch(
+        '/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/veiculos/' + encodeURIComponent(veiculo.nome),
+        { method: 'DELETE', headers: { 'X-CSRFToken': csrfToken() } }
+      );
+      const data = await res.json();
+      if (data.ok) {
+        loja.veiculos = loja.veiculos.filter(v => v.nome !== veiculo.nome);
+        toast('Modelo excluído.', 'success');
+      } else {
+        toast(data.msg || 'Erro ao excluir modelo.', 'error');
+      }
+    },
+
+    async toggleVeiculo(loja, veiculo) {
+      veiculo.aberto = !veiculo.aberto;
+      if (veiculo.aberto) {
+        await this.carregarTemplates(loja, veiculo);
+      }
+    },
+
+    async carregarTemplates(loja, veiculo) {
+      const res = await fetch(
+        '/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) +
+        '/templates/' + encodeURIComponent(veiculo.nome)
+      );
+      veiculo.templates = await res.json();
+    },
+
+    async uploadTemplate(loja, veiculo, e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append('template', file);
+      const res  = await fetch(
+        '/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) +
+        '/templates/' + encodeURIComponent(veiculo.nome),
+        { method: 'POST', headers: { 'X-CSRFToken': csrfToken() }, body: fd }
+      );
+      const data = await res.json();
+      if (data.ok) {
+        toast('Template enviado: ' + data.arquivo, 'success');
+        await this.carregarTemplates(loja, veiculo);
+        e.target.value = '';
+      } else {
+        toast(data.msg || 'Erro no upload.', 'error');
+      }
+    },
+
+    async excluirTemplate(loja, veiculo, nome) {
+      if (!confirm('Excluir template "' + nome + '"?')) return;
+      const res  = await fetch(
+        '/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) +
+        '/templates/' + encodeURIComponent(veiculo.nome) +
+        '/' + encodeURIComponent(nome),
+        { method: 'DELETE', headers: { 'X-CSRFToken': csrfToken() } }
+      );
+      const data = await res.json();
+      if (data.ok) {
+        veiculo.templates = veiculo.templates.filter(t => t !== nome);
+        toast('Template excluído.', 'success');
+      } else {
+        toast(data.msg || 'Erro ao excluir template.', 'error');
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

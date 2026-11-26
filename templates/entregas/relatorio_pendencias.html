@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Relatório de Pendências — AutoDocs</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --primary: #0f172a;
+      --gold: #c5a880;
+      --text: #334155;
+      --border: #e2e8f0;
+      --bg: #f8fafc;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: 'Outfit', sans-serif;
+      color: var(--text);
+      background-color: var(--bg);
+      line-height: 1.5;
+      padding: 40px;
+    }
+
+    .report-container {
+      max-width: 1000px;
+      margin: 0 auto;
+      background: white;
+      padding: 40px;
+      border-radius: 12px;
+      box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.05), 0 2px 4px -2px rgb(0 0 0 / 0.05);
+      border: 1px solid var(--border);
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      border-bottom: 2px solid var(--gold);
+      padding-bottom: 20px;
+      margin-bottom: 30px;
+    }
+
+    .brand-logo {
+      font-size: 24px;
+      font-weight: 700;
+      color: var(--primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-logo span {
+      color: var(--gold);
+    }
+
+    .report-meta {
+      text-align: right;
+      font-size: 13px;
+      color: #64748b;
+    }
+
+    .report-title-section {
+      margin-bottom: 24px;
+    }
+
+    h1 {
+      font-size: 22px;
+      color: var(--primary);
+      margin-bottom: 6px;
+    }
+
+    .filter-badge {
+      display: inline-block;
+      padding: 3px 8px;
+      background-color: #f1f5f9;
+      border-radius: 4px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #475569;
+      border: 1px solid #cbd5e1;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 30px;
+      font-size: 13px;
+    }
+
+    th {
+      background-color: #f8fafc;
+      color: #475569;
+      text-align: left;
+      padding: 12px;
+      font-weight: 600;
+      border-bottom: 2px solid #e2e8f0;
+      text-transform: uppercase;
+      font-size: 11px;
+      letter-spacing: 0.05em;
+    }
+
+    td {
+      padding: 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    tr:nth-child(even) td {
+      background-color: #f8fafc/50;
+    }
+
+    .font-mono {
+      font-family: monospace;
+      font-size: 12px;
+    }
+
+    .pendency-text {
+      font-weight: 500;
+      color: #b91c1c;
+      white-space: pre-wrap;
+    }
+
+    .print-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .btn {
+      font-family: 'Outfit', sans-serif;
+      padding: 8px 18px;
+      font-size: 13px;
+      font-weight: 500;
+      border-radius: 6px;
+      cursor: pointer;
+      border: none;
+      transition: all 0.2s;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn-primary {
+      background-color: var(--primary);
+      color: white;
+    }
+
+    .btn-primary:hover {
+      background-color: #1e293b;
+    }
+
+    .btn-neutral {
+      background-color: white;
+      border: 1px solid #cbd5e1;
+      color: #475569;
+    }
+
+    .btn-neutral:hover {
+      background-color: #f1f5f9;
+    }
+
+    footer {
+      text-align: center;
+      font-size: 11px;
+      color: #94a3b8;
+      border-top: 1px solid var(--border);
+      padding-top: 15px;
+      margin-top: 30px;
+    }
+
+    @media print {
+      body {
+        background-color: white;
+        padding: 0;
+      }
+      .report-container {
+        border: none;
+        box-shadow: none;
+        padding: 0;
+        max-width: 100%;
+      }
+      .print-actions {
+        display: none;
+      }
+      th {
+        background-color: #f1f5f9 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="print-actions">
+    <button onclick="window.close()" class="btn btn-neutral">✕ Fechar Janela</button>
+    <button onclick="window.print()" class="btn btn-primary">🖨️ Imprimir / Salvar PDF</button>
+  </div>
+
+  <div class="report-container">
+    <header>
+      <div class="brand-logo">
+        🚙 AutoDocs <span>Premium</span>
+      </div>
+      <div class="report-meta">
+        <div>Gerado em: <strong>{{ data_geracao }}</strong></div>
+        <div>Loja: <strong>{{ loja_selecionada }}</strong></div>
+      </div>
+    </header>
+
+    <div class="report-title-section">
+      <h1>Relatório Executivo de Pendências</h1>
+      <span class="filter-badge">Status: Agendados & Entregues</span>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 50px;">ID</th>
+          <th style="width: 100px;">Data Entrega</th>
+          <th style="width: 150px;">Veículo</th>
+          <th style="width: 180px;">Cliente</th>
+          <th style="width: 130px;">Chassi</th>
+          <th style="width: 90px;">Status</th>
+          <th style="width: 110px;">Vendedor</th>
+          <th style="width: 80px;">Loja</th>
+          <th>Pendências Detalhadas</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="font-mono text-muted">#{{ r.id }}</td>
+          <td>{{ r.data_entrega }}<br><small style="color:#64748b;">{{ r.hora }}</small></td>
+          <td style="font-weight: 600; color: var(--primary);">{{ r.veiculo }}</td>
+          <td>{{ r.nome }}</td>
+          <td class="font-mono">{{ r.chassi or '—' }}</td>
+          <td><strong>{{ r.status | upper }}</strong></td>
+          <td>{{ r.vendedor }}</td>
+          <td><span class="filter-badge" style="border:none; padding: 2px 6px;">{{ r.loja or '—' }}</span></td>
+          <td class="pendency-text">{{ r.pendencias }}</td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="9" style="text-align: center; color: #94a3b8; padding: 40px;">
+            Nenhum registro de pendência pendente de resolução no período.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <footer>
+      AutoDocs Premium — Relatório gerado eletronicamente para fins de auditoria interna e controle de qualidade.
+    </footer>
+  </div>
+
+</body>
+</html>

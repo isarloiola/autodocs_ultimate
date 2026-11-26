@@ -1,0 +1,446 @@
+{% extends "base.html" %}
+{% block title %}Entregues — AutoDocs{% endblock %}
+
+{% block content %}
+<div x-data="entreguesPage()" x-init="init()">
+
+  <!-- Filtros -->
+  <div class="card mb-4">
+    <div class="flex gap-3 flex-wrap items-center">
+      <input type="text" x-model="q" @input.debounce.400ms="carregar()"
+             placeholder="Buscar por nome, chassi ou vendedor..." style="flex:1; min-width:220px;">
+      <input type="date" x-model="data" @change="carregar()" style="min-width:150px;">
+      {% if session_nivel in ('admin', 'consultor') %}
+      <select x-model="lojaFiltro" @change="carregar()" style="min-width:130px;">
+        <option value="">Todas as lojas</option>
+        {% for l in lojas|default([]) %}
+        <option value="{{ l }}">{{ l }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <div style="margin-left:auto; display:flex; gap:8px;">
+        {% if session_nivel in ('admin', 'consultor') %}
+        <button @click="toggleMostrarTodos()" class="btn btn-sm"
+                :class="mostrarTodos ? 'btn-gold' : 'btn-neutral'">
+          <span x-text="mostrarTodos ? '👁 Mostrando Todos' : '👤 Apenas Minhas'"></span>
+        </button>
+        {% endif %}
+        {% if 'enviar_forms' in session_perms %}
+        <button @click="abrirModalForms(selecionados)" class="btn btn-primary btn-sm">📋 Enviar Forms</button>
+        {% endif %}
+        {% if 'exportar_dados' in session_perms %}
+        <button @click="exportar()" class="btn btn-gold btn-sm">↓ Exportar CSV</button>
+        {% endif %}
+        <button @click="q=''; data=''; lojaFiltro=''; mostrarTodos=false; carregar()" class="btn btn-neutral btn-sm">✕ Limpar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabela -->
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          {% if 'exportar_dados' in session_perms or 'enviar_forms' in session_perms %}
+          <th style="width:32px;">
+            <input type="checkbox" @change="toggleTodos($event)">
+          </th>
+          {% endif %}
+          <th>#</th>
+          <th>Hora</th>
+          <th>Data</th>
+          <th>Veículo</th>
+          <th>Cliente</th>
+          <th>Chassi</th>
+          <th>Status</th>
+          <th class="text-center">Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+
+        <template x-if="carregando">
+          <tr>
+            <td colspan="9" class="text-center" style="padding:24px;">
+              <span class="spinner" style="margin-right:8px;"></span>
+              <span class="text-muted">Carregando...</span>
+            </td>
+          </tr>
+        </template>
+
+        <template x-if="!carregando && rows.length === 0">
+          <tr>
+            <td colspan="9" class="text-center text-muted" style="padding:24px;">
+              Nenhuma entrega encontrada.
+            </td>
+          </tr>
+        </template>
+
+        <template x-for="r in rows" :key="r.id">
+          <tr>
+            {% if 'exportar_dados' in session_perms or 'enviar_forms' in session_perms %}
+            <td>
+              <input type="checkbox" :value="r.id" x-model="selecionados">
+            </td>
+            {% endif %}
+            <td class="text-muted text-xs" x-text="r.id"></td>
+            <td x-text="r.hora"></td>
+            <td x-text="r.data"></td>
+            <td x-text="r.veiculo"></td>
+            <td x-text="r.cliente"></td>
+            <td class="font-mono text-xs" x-text="r.chassi || '—'"></td>
+            <td>
+              <span class="badge badge-entregue">Entregue</span>
+              <span x-show="r.forms_enviado" class="badge" style="background:rgba(16,185,129,0.15);color:#34d399;margin-left:4px;">📋 Forms OK</span>
+            </td>
+            <td>
+              <div class="flex gap-1 justify-center">
+                <button @click="verDetalhes(r.id)" class="btn btn-blue btn-xs" title="Ver detalhes">🔍 Detalhes</button>
+                {% if 'enviar_forms' in session_perms %}
+                <button @click="abrirModalForms([r.id], r)" class="btn btn-gold btn-xs"
+                        :title="r.forms_enviado ? 'Reenviar Formulário (já enviado)' : 'Enviar Formulário (Google Forms)'">📋</button>
+                {% endif %}
+                {% if 'editar_entrega' in session_perms %}
+                <button @click="retornar(r.id)" class="btn btn-neutral btn-xs" title="Retornar para agendado">↩️</button>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+        </template>
+
+      </tbody>
+    </table>
+  </div>
+
+  <div class="flex justify-between items-center mt-2">
+    <p class="text-muted text-xs" x-text="rows.length + ' registro(s) encontrado(s)'"></p>
+    {% if 'exportar_dados' in session_perms %}
+    <p class="text-muted text-xs" x-show="selecionados.length > 0"
+       x-text="selecionados.length + ' selecionado(s) para exportar'"></p>
+    {% endif %}
+  </div>
+
+  <!-- Modal: Ver Detalhes -->
+  <template x-if="detalhe.aberto">
+    <div class="modal-overlay" @click.self="detalhe.aberto = false">
+      <div class="modal-box" style="max-width:640px;">
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; padding-bottom:12px; border-bottom:1px solid var(--border);">
+          <span class="modal-title" style="margin-bottom:0; border-bottom:none; padding-bottom:0;">📋 Detalhes da Entrega #<span x-text="detalhe.dados.id"></span></span>
+          <button @click="detalhe.aberto = false" class="btn btn-neutral btn-xs">✕</button>
+        </div>
+
+        <div style="max-height:65vh; overflow-y:auto; padding-right:4px;">
+
+          <!-- Seção Veículo -->
+          <div class="detail-section">
+            <div class="detail-section-title">🚙 Veículo</div>
+            <div class="detail-grid">
+              <div class="detail-row"><span class="detail-label">Veículo</span><span class="detail-value" x-text="detalhe.dados.veiculo || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Cor</span><span class="detail-value" x-text="detalhe.dados.cor || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Chassi</span><span class="detail-value font-mono" x-text="detalhe.dados.chassi || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Proposta</span><span class="detail-value" x-text="(detalhe.dados.tipo_proposta ? detalhe.dados.tipo_proposta + ' ' : '') + (detalhe.dados.proposta || '—')"></span></div>
+              <div class="detail-row"><span class="detail-label">VU</span><span class="detail-value" x-text="detalhe.dados.vu || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Acessórios</span><span class="detail-value" x-text="detalhe.dados.acessorios || '—'"></span></div>
+            </div>
+          </div>
+
+          <!-- Seção Agendamento -->
+          <div class="detail-section">
+            <div class="detail-section-title">📅 Agendamento</div>
+            <div class="detail-grid">
+              <div class="detail-row"><span class="detail-label">Data</span><span class="detail-value" x-text="detalhe.dados.data_entrega || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Hora</span><span class="detail-value" x-text="detalhe.dados.hora || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Vendedor</span><span class="detail-value" x-text="detalhe.dados.vendedor || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Emplacamento</span><span class="detail-value" x-text="detalhe.dados.emplacamento ? '✓ Sim' : 'Não'"></span></div>
+              <div class="detail-row"><span class="detail-label" x-text="getAppName(detalhe.dados.loja)"></span><span class="detail-value" x-text="detalhe.dados.fordpass ? '✓ Sim' : 'Não'"></span></div>
+            </div>
+          </div>
+
+          <!-- Seção Cliente -->
+          <div class="detail-section">
+            <div class="detail-section-title">👤 Cliente</div>
+            <div class="detail-grid">
+              <div class="detail-row"><span class="detail-label">Nome</span><span class="detail-value" x-text="detalhe.dados.nome || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">CPF/CNPJ</span><span class="detail-value font-mono" x-text="detalhe.dados.cpfcnpj || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Telefone</span><span class="detail-value" x-text="detalhe.dados.telefone || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">E-mail</span><span class="detail-value" x-text="detalhe.dados.email || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Endereço</span><span class="detail-value" x-text="[detalhe.dados.endereco, detalhe.dados.cidade, detalhe.dados.estado].filter(Boolean).join(', ') || '—'"></span></div>
+            </div>
+          </div>
+
+          <!-- Seção Pendências / Obs -->
+          <template x-if="detalhe.dados.observacoes || detalhe.dados.pendencias || detalhe.dados.pend_financeiro || detalhe.dados.pend_oficina">
+            <div class="detail-section">
+              <div class="detail-section-title">⚠️ Pendências / Observações</div>
+              <div class="detail-grid">
+                <template x-if="detalhe.dados.observacoes">
+                  <div class="detail-row"><span class="detail-label">Observações</span><span class="detail-value" x-text="detalhe.dados.observacoes"></span></div>
+                </template>
+                <template x-if="detalhe.dados.pendencias">
+                  <div class="detail-row"><span class="detail-label">Pendências</span><span class="detail-value" x-text="detalhe.dados.pendencias"></span></div>
+                </template>
+                <template x-if="detalhe.dados.pend_financeiro">
+                  <div class="detail-row"><span class="detail-label">Fin.</span><span class="detail-value badge badge-cancelado">Pendente</span></div>
+                </template>
+                <template x-if="detalhe.dados.pend_oficina">
+                  <div class="detail-row"><span class="detail-label">Oficina</span><span class="detail-value badge badge-cancelado">Pendente</span></div>
+                </template>
+              </div>
+            </div>
+          </template>
+
+        </div><!-- /scroll -->
+
+        <div class="modal-footer">
+          <button @click="detalhe.aberto = false" class="btn btn-neutral">Fechar</button>
+        </div>
+
+      </div>
+    </div>
+  </template>
+
+  <!-- Modal: Enviar Formulário Google Forms -->
+  <template x-if="modalForms.aberto">
+    <div class="modal-overlay" @click.self="!modalForms.enviando && (modalForms.aberto = false)">
+      <div class="modal-box" style="max-width:560px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--border);">
+          <span class="modal-title" style="margin-bottom:0; border-bottom:none; padding-bottom:0;">📋 Enviar Formulário de Satisfação (Google Forms)</span>
+          <button type="button" @click="!modalForms.enviando && (modalForms.aberto = false)" class="btn btn-neutral btn-xs">✕</button>
+        </div>
+
+        <p class="text-xs text-muted mb-3" x-text="modalForms.resumo"></p>
+
+        <form @submit.prevent="enviarFormsSubmit()">
+          <div class="form-grid mb-3">
+            <div class="form-row">
+              <label>Responsável pela Entrega / Pesquisa *</label>
+              <input type="text" x-model="modalForms.entregador" required placeholder="Nome do entregador">
+            </div>
+            <div class="form-row">
+              <label>Telefone de Contato *</label>
+              <input type="text" x-model="modalForms.telefone_entregador" placeholder="(21) 99999-9999">
+            </div>
+            <div class="form-row">
+              <label>Gênero do Cliente</label>
+              <select x-model="modalForms.genero">
+                <option value="Masculino">Masculino</option>
+                <option value="Feminino">Feminino</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Oferecimento de Teste Drive</label>
+              <select x-model="modalForms.teste_drive">
+                <option value="Sim">Sim</option>
+                <option value="Não">Não</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Recomendaria a Concessionária?</label>
+              <select x-model="modalForms.recomendaria">
+                <option value="Sim">Sim</option>
+                <option value="Não">Não</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Status da Entrega</label>
+              <select x-model="modalForms.status_entrega_forms">
+                <option value="Na Data Agenda">Na Data Agenda</option>
+                <option value="Antecipada">Antecipada</option>
+                <option value="Atrasada">Atrasada</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid mb-4" style="grid-template-columns:repeat(3, minmax(0, 1fr));">
+            <div class="form-row">
+              <label>Nota Consultor (0–10)</label>
+              <select x-model="modalForms.nota_1">
+                <template x-for="n in ['10','9','8','7','6','5','4','3','2','1','0']" :key="'n1-'+n">
+                  <option :value="n" x-text="n"></option>
+                </template>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Nota Concessionária (0–10)</label>
+              <select x-model="modalForms.nota_2">
+                <template x-for="n in ['10','9','8','7','6','5','4','3','2','1','0']" :key="'n2-'+n">
+                  <option :value="n" x-text="n"></option>
+                </template>
+              </select>
+            </div>
+            <div class="form-row">
+              <label>Nota Entrega Técnica (0–10)</label>
+              <select x-model="modalForms.nota_4">
+                <template x-for="n in ['10','9','8','7','6','5','4','3','2','1','0']" :key="'n4-'+n">
+                  <option :value="n" x-text="n"></option>
+                </template>
+              </select>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" @click="!modalForms.enviando && (modalForms.aberto = false)" class="btn btn-neutral" :disabled="modalForms.enviando">Cancelar</button>
+            <button type="submit" class="btn btn-primary" :disabled="modalForms.enviando">
+              <span x-show="modalForms.enviando" class="spinner"></span>
+              <span x-text="modalForms.enviando ? 'Enviando...' : '✔ Enviar para Google Forms'"></span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </template>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const DEFAULT_ENTREGADOR = {{ session_nome|tojson }};
+const DEFAULT_TELEFONE = {{ usuario_telefone|default('')|tojson }};
+
+function entreguesPage() {
+  return {
+    q:            '',
+    data:         '',
+    lojaFiltro:   '',
+    rows:         [],
+    carregando:   false,
+    selecionados: [],
+    mostrarTodos: false,
+    detalhe:      { aberto: false, dados: {} },
+    modalForms:   {
+      aberto: false,
+      enviando: false,
+      ids: [],
+      resumo: '',
+      entregador: DEFAULT_ENTREGADOR,
+      telefone_entregador: DEFAULT_TELEFONE,
+      genero: 'Masculino',
+      teste_drive: 'Sim',
+      recomendaria: 'Sim',
+      status_entrega_forms: 'Na Data Agenda',
+      nota_1: '10',
+      nota_2: '10',
+      nota_4: '10',
+    },
+
+    async init() {
+      await this.carregar();
+    },
+
+    async carregar() {
+      this.carregando = true;
+      try {
+        const p = new URLSearchParams({ status: 'entregue' });
+        if (this.q)            p.set('q',            this.q);
+        if (this.data)         p.set('data',          this.data);
+        if (this.mostrarTodos) p.set('mostrar_todos', '1');
+        if (this.lojaFiltro)   p.set('loja',          this.lojaFiltro);
+        const res  = await fetch('/entregas/api/?' + p.toString());
+        this.rows  = await res.json();
+      } catch(e) {
+        toast('Erro ao carregar registros.', 'error');
+      } finally {
+        this.carregando = false;
+      }
+    },
+
+    toggleMostrarTodos() {
+      this.mostrarTodos = !this.mostrarTodos;
+      this.carregar();
+    },
+
+    toggleTodos(e) {
+      this.selecionados = e.target.checked ? this.rows.map(r => r.id) : [];
+    },
+
+    async retornar(id) {
+      if (!confirm('Retornar esta entrega para status Agendado?')) return;
+      const res  = await fetch('/entregas/api/' + id + '/retornar', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': csrfToken() },
+      });
+      const data = await res.json();
+      if (data.ok) { toast('Retornado para agendado.', 'success'); this.carregar(); }
+      else toast('Erro ao retornar.', 'error');
+    },
+
+    abrirModalForms(ids, row = null) {
+      const lista = (ids || []).map(x => Number(x)).filter(Boolean);
+      if (lista.length === 0) {
+        toast('Selecione ao menos uma entrega para enviar ao Google Forms.', 'info');
+        return;
+      }
+      this.modalForms.ids = lista;
+      if (row) {
+        this.modalForms.resumo = `Entrega #${row.id} — ${row.cliente || ''} (${row.veiculo || ''}) • Loja: ${row.loja || 'Padrão'}`;
+      } else {
+        this.modalForms.resumo = `${lista.length} entrega(s) selecionada(s) para envio automático ao Google Forms da respectiva loja.`;
+      }
+      this.modalForms.entregador = this.modalForms.entregador || DEFAULT_ENTREGADOR;
+      this.modalForms.telefone_entregador = this.modalForms.telefone_entregador || DEFAULT_TELEFONE;
+      this.modalForms.aberto = true;
+    },
+
+    async enviarFormsSubmit() {
+      if (!this.modalForms.entregador.trim()) {
+        toast('Informe o nome do responsável pela entrega.', 'error');
+        return;
+      }
+      this.modalForms.enviando = true;
+      try {
+        const res = await fetch('/entregas/api/enviar-forms', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            ids: this.modalForms.ids,
+            entregador: this.modalForms.entregador.trim(),
+            telefone_entregador: this.modalForms.telefone_entregador.trim(),
+            genero: this.modalForms.genero,
+            teste_drive: this.modalForms.teste_drive,
+            recomendaria: this.modalForms.recomendaria,
+            status_entrega_forms: this.modalForms.status_entrega_forms,
+            nota_1: this.modalForms.nota_1,
+            nota_2: this.modalForms.nota_2,
+            nota_4: this.modalForms.nota_4,
+          }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast(`Formulário enviado com sucesso (${data.sucessos} entrega(s))!`, 'success');
+          this.modalForms.aberto = false;
+          this.selecionados = [];
+          await this.carregar();
+        } else {
+          const detalheErro = (data.detalhes || []).find(d => !d.ok)?.msg;
+          toast(detalheErro || data.msg || 'Erro ao enviar formulário.', 'error');
+        }
+      } catch(e) {
+        toast('Erro de rede ao enviar formulário.', 'error');
+      } finally {
+        this.modalForms.enviando = false;
+      }
+    },
+
+    async verDetalhes(id) {
+      try {
+        const res = await fetch('/entregas/api/' + id);
+        if (!res.ok) throw new Error();
+        this.detalhe.dados  = await res.json();
+        this.detalhe.aberto = true;
+      } catch(e) {
+        toast('Erro ao carregar detalhes.', 'error');
+      }
+    },
+
+    exportar() {
+      if (this.selecionados.length === 0) {
+        toast('Selecione ao menos um registro para exportar.', 'info');
+        return;
+      }
+      window.location.href = '/entregas/api/exportar?ids=' + this.selecionados.join(',');
+    },
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}Confirmar Entrega #{{ entrega.id }} — AutoDocs{% endblock %}
+
+{% block content %}
+<div x-data="confirmacaoStandalone({{ entrega.id }})" x-init="init()">
+
+  <!-- Dados da Entrega -->
+  <div class="card mb-4">
+    <div class="card-title">📦 Dados da Entrega #{{ entrega.id }}</div>
+    <div class="grid-3">
+      <div class="form-row">
+        <label>Cliente</label>
+        <span>{{ entrega.nome or '—' }}</span>
+      </div>
+      <div class="form-row">
+        <label>Veículo</label>
+        <span>{{ entrega.veiculo or '—' }}</span>
+      </div>
+      <div class="form-row">
+        <label>Data / Hora</label>
+        <span>{{ entrega.data_entrega or '—' }} às {{ entrega.hora or '—' }}</span>
+      </div>
+      <div class="form-row">
+        <label>Chassi</label>
+        <span class="font-mono text-xs">{{ entrega.chassi or '—' }}</span>
+      </div>
+      <div class="form-row">
+        <label>Vendedor</label>
+        <span>{{ entrega.vendedor or '—' }}</span>
+      </div>
+      <div class="form-row">
+        <label>Status</label>
+        <span class="badge {% if entrega.status == 'agendado' %}badge-agendado{% else %}badge-entregue{% endif %}">
+          {{ entrega.status | upper }}
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Formulário de Confirmação -->
+  <div class="card mb-4">
+    <div class="card-title">💬 Enviar Confirmação</div>
+
+    <!-- Seletor de template -->
+    <div class="form-row mb-4" x-show="templates.length > 0">
+      <label>Template de Mensagem</label>
+      <div class="flex gap-2 flex-wrap mt-1">
+        <template x-for="tmpl in templates" :key="tmpl.id">
+          <button type="button" @click="aplicarTemplate(tmpl)"
+                  class="btn btn-neutral btn-sm" x-text="tmpl.nome"></button>
+        </template>
+      </div>
+    </div>
+
+    <div class="form-grid mb-4">
+      <div class="form-row">
+        <label>Telefone (WhatsApp)</label>
+        <input type="tel" x-model="telefone" placeholder="(00) 00000-0000">
+      </div>
+      <div class="form-row">
+        <label>E-mail</label>
+        <input type="email" x-model="email" placeholder="cliente@email.com">
+      </div>
+    </div>
+
+    <div class="form-row mb-4">
+      <label>Mensagem</label>
+      <textarea x-model="mensagem" rows="7"
+                placeholder="Digite a mensagem de confirmação..."></textarea>
+    </div>
+
+    <div class="flex gap-3">
+      <button @click="enviarWhatsapp()" :disabled="enviando"
+              class="btn btn-wap flex-1">
+        <span x-show="enviando" class="spinner"></span>
+        📱 Abrir WhatsApp
+      </button>
+      <button @click="enviarEmail()" :disabled="enviando"
+              class="btn btn-blue flex-1">
+        <span x-show="enviando" class="spinner"></span>
+        📧 Enviar E-mail
+      </button>
+    </div>
+  </div>
+
+  <!-- Histórico -->
+  <div class="card">
+    <div class="card-title">📋 Histórico de Confirmações</div>
+
+    <template x-if="historico.length === 0">
+      <p class="text-muted text-sm">Nenhuma confirmação registrada para esta entrega.</p>
+    </template>
+
+    <template x-if="historico.length > 0">
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Data/Hora</th>
+              <th>Via</th>
+              <th>Status</th>
+              <th>Usuário</th>
+              <th>Mensagem</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="h in historico" :key="h.id">
+              <tr>
+                <td class="text-muted text-xs" x-text="h.enviado_em"></td>
+                <td x-text="h.meio"></td>
+                <td>
+                  <span class="badge"
+                    :class="{
+                      'badge-entregue':  h.status === 'Enviado',
+                      'badge-cancelado': h.status === 'Falhou',
+                    }"
+                    x-text="h.status">
+                  </span>
+                </td>
+                <td class="text-muted" x-text="h.usuario"></td>
+                <td class="text-muted text-xs" x-text="(h.mensagem || '').slice(0, 60) + (h.mensagem?.length > 60 ? '...' : '')"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </div>
+
+  <div class="flex gap-3 mt-4">
+    <a href="{{ url_for('entregas.lista') }}" class="btn btn-neutral">← Agendamentos</a>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/confirmacao.js') }}"></script>
+{% endblock %}

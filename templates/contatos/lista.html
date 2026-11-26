@@ -1,0 +1,699 @@
+{% extends "base.html" %}
+{% block title %}Contatos — AutoDocs{% endblock %}
+
+{% block content %}
+<div x-data="contatos()" x-init="init()">
+
+  <!-- Filtros e ações -->
+  <div class="card mb-4">
+    <div class="flex gap-3 flex-wrap items-center">
+      <input type="text" x-model="q" @input.debounce.400ms="carregar()"
+             placeholder="Buscar por nome, telefone ou e-mail..." style="flex:1; min-width:200px;">
+      <select x-model="tipo" @change="carregar()" style="min-width:160px;">
+        <option value="">Todos os tipos</option>
+        {% for t in tipos %}
+        <option value="{{ t }}">{{ t }}</option>
+        {% endfor %}
+      </select>
+      <div style="margin-left:auto; display:flex; gap:8px;">
+        <button @click="abrirModalImportarExterno()" class="btn btn-neutral btn-sm"
+                title="Importar vendedor de outra loja por nome ou CPF">📥 Importar Vendedor de Outra Loja</button>
+        {% if 'criar_vendedor' in session_perms %}
+        <button @click="abrirModalVendedor()" class="btn btn-gold btn-sm">＋ Novo Vendedor/Consultor</button>
+        {% endif %}
+        <button @click="abrirModal()" class="btn btn-primary">＋ Novo Contato</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabela -->
+  <div class="table-wrapper mb-6">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Nome</th>
+          <th>Tipo</th>
+          <th>Telefone</th>
+          <th>E-mail</th>
+          <th>Preferência</th>
+          <th class="text-center">Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-if="rows.length === 0">
+          <tr>
+            <td colspan="7" class="text-center text-muted" style="padding:24px;">
+              Nenhum contato cadastrado.
+            </td>
+          </tr>
+        </template>
+        <template x-for="c in rows" :key="c.id">
+          <tr>
+            <td class="text-muted text-xs" x-text="c.id"></td>
+            <td x-text="c.nome"></td>
+            <td>
+              <span class="badge badge-agendado" x-text="c.tipo"></span>
+              <template x-if="c.tipo === 'Vendedor' && !c.tem_usuario">
+                <span class="badge badge-cancelado" style="background:#d32f2f; color:#fff; padding:2px 6px; margin-left:4px; cursor:default;" title="Vendedor sem conta de usuário cadastrada">⚠️ Sem conta</span>
+              </template>
+            </td>
+            <td class="font-mono text-xs" x-text="c.telefone || '—'"></td>
+            <td class="text-muted" x-text="c.email || '—'"></td>
+            <td>
+              <span class="badge"
+                :class="{
+                  'badge-entregue': c.preferencia === 'WhatsApp',
+                  'badge-agendado': c.preferencia === 'Email',
+                }"
+                x-text="c.preferencia">
+              </span>
+            </td>
+            <td>
+              <div class="flex gap-1 justify-center">
+                <button @click="abrirModal(c)" class="btn btn-neutral btn-xs" title="Editar">✏️</button>
+                {% if 'criar_vendedor' in session_perms %}
+                <template x-if="c.tipo === 'Vendedor' && !c.tem_usuario">
+                  <button @click="abrirModalCriarUsuario(c)" class="btn btn-gold btn-xs" title="Criar Conta de Usuário" style="padding: 2px 6px; font-weight: bold; font-size: 10px;">👤 Criar Conta</button>
+                </template>
+                {% endif %}
+                <button @click="excluir(c.id)" class="btn btn-danger btn-xs" title="Excluir">🗑️</button>
+              </div>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="text-muted text-xs" x-text="rows.length + ' contato(s) encontrado(s)'"></p>
+
+
+  <!-- ══ MODAL: Novo Vendedor/Consultor (entrega-tecnica) ═══════════════════ -->
+  {% if 'criar_vendedor' in session_perms %}
+  <div x-show="vendedor.aberto" x-cloak class="modal-overlay" @click.self="vendedor.aberto = false">
+    <div class="modal-box" style="max-width:440px;">
+      <div class="modal-title">＋ Novo Vendedor/Consultor</div>
+      <p class="text-muted text-sm mb-4">
+        O vendedor/consultor será criado para a loja <strong>{{ session_loja or '—' }}</strong>.
+      </p>
+      <form @submit.prevent="salvarVendedor()">
+        <div class="form-grid mb-4">
+          <div class="form-row col-span-2">
+            <label>Nome Completo *</label>
+            <input type="text" x-model="vendedor.form.nome" required placeholder="Nome do vendedor/consultor"
+                   @input="vendedor.form.login = sugerirLogin($event.target.value)">
+          </div>
+          <div class="form-row">
+            <label>Cargo/Nível *</label>
+            <select x-model="vendedor.form.nivel" required>
+              <option value="vendedor">Vendedor</option>
+              <option value="consultor">Consultor</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>CPF * (Apenas números)</label>
+            <input type="text" x-model="vendedor.form.cpf" required placeholder="000.000.000-00"
+                   @input="vendedor.form.cpf = mascaraCPF($event.target.value)" maxlength="14">
+          </div>
+          <div class="form-row">
+            <label>Telefone *</label>
+            <input type="tel" x-model="vendedor.form.telefone" required placeholder="(00) 00000-0000"
+                   @input="vendedor.form.telefone = mascaraTelefone($event.target.value)" maxlength="15">
+          </div>
+          <div class="form-row">
+            <label>E-mail *</label>
+            <input type="email" x-model="vendedor.form.email" required placeholder="email@loja.com">
+          </div>
+          <div class="form-row">
+            <label>Login * (Sugestão automática)</label>
+            <input type="text" x-model="vendedor.form.login" required placeholder="nome.sobrenome">
+          </div>
+          <div class="form-row col-span-2">
+            <label>Senha * (mín. 6 caracteres)</label>
+            <input type="password" x-model="vendedor.form.senha" required minlength="6" placeholder="••••••••">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" @click="vendedor.aberto = false" class="btn btn-neutral">Cancelar</button>
+          <button type="submit" class="btn btn-gold">✔ Criar Vendedor/Consultor</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: Criar Conta de Usuário para Vendedor Órfão ═══════════════════ -->
+  <div x-show="quickUser.aberto" x-cloak class="modal-overlay" @click.self="quickUser.aberto = false">
+    <div class="modal-box" style="max-width:420px;">
+      <div class="modal-title">👤 Criar Conta de Usuário</div>
+      <p class="text-muted text-sm mb-4">
+        Crie um login de acesso para o vendedor <strong x-text="quickUser.form.nome"></strong>.
+      </p>
+      <form @submit.prevent="salvarQuickUser()">
+        <div class="form-grid mb-4">
+          <div class="form-row col-span-2">
+            <label>Nome Completo (Contato)</label>
+            <input type="text" x-model="quickUser.form.nome" disabled style="background:#2a2d2e; cursor:not-allowed; border-color:#444; color:#888;">
+          </div>
+          <div class="form-row col-span-2">
+            <label>Login de Acesso *</label>
+            <input type="text" x-model="quickUser.form.login" required placeholder="nome.sobrenome">
+          </div>
+          <div class="form-row col-span-2">
+            <label>Senha Inicial *</label>
+            <input type="password" x-model="quickUser.form.senha" required minlength="6" placeholder="••••••••">
+          </div>
+          
+          <!-- Se for Admin, pode escolher a loja. Se for Entrega Técnica, herda de forma estática -->
+          {% if session_nivel == 'admin' %}
+          <div class="form-row col-span-2">
+            <label>Loja *</label>
+            <select x-model="quickUser.form.loja" required>
+              <option value="">Selecione uma loja...</option>
+              <template x-for="l in quickUser.lojas" :key="l">
+                <option :value="l" x-text="l"></option>
+              </template>
+            </select>
+          </div>
+          {% else %}
+          <div class="form-row col-span-2">
+            <label>Loja (Herdada da Entrega Técnica)</label>
+            <input type="text" value="{{ session_loja or '—' }}" disabled style="background:#2a2d2e; cursor:not-allowed; border-color:#444; color:#888;">
+          </div>
+          {% endif %}
+        </div>
+        <div class="modal-footer">
+          <button type="button" @click="quickUser.aberto = false" class="btn btn-neutral">Cancelar</button>
+          <button type="submit" class="btn btn-gold">✔ Confirmar Criação</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- ══ MODAL: Novo / Editar Contato ══════════════════════ -->
+  <div x-show="modal.aberto" x-cloak class="modal-overlay" @click.self="modal.aberto = false">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="modal-title"
+           x-text="modal.id ? '✏️ Editar Contato' : '＋ Novo Contato'">
+      </div>
+
+      <form @submit.prevent="salvar()">
+        <div class="form-grid mb-4">
+          <div class="form-row col-span-2">
+            <label>Nome *</label>
+            <input type="text" x-model="modal.form.nome" required placeholder="Nome completo">
+          </div>
+          <div class="form-row">
+            <label>Tipo</label>
+            {% if session_nivel == 'entrega-tecnica' %}
+            <select x-model="modal.form.tipo" disabled style="background:#2a2d2e; cursor:not-allowed; border-color:#444; color:#888;">
+              <option value="Cliente">Cliente</option>
+            </select>
+            {% else %}
+            <select x-model="modal.form.tipo">
+              {% for t in tipos %}
+              <option value="{{ t }}">{{ t }}</option>
+              {% endfor %}
+            </select>
+            {% endif %}
+          </div>
+          <div class="form-row">
+            <label>Preferência de Contato</label>
+            <select x-model="modal.form.preferencia">
+              {% for p in preferencias %}
+              <option value="{{ p }}">{{ p }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Telefone</label>
+            <input type="tel" x-model="modal.form.telefone" placeholder="(00) 00000-0000"
+                   @input="modal.form.telefone = mascaraTelefone($event.target.value)" maxlength="15">
+          </div>
+          <div class="form-row">
+            <label>E-mail</label>
+            <input type="email" x-model="modal.form.email" placeholder="contato@email.com">
+          </div>
+          
+          <!-- Se for tipo Cliente, exibe dados adicionais e endereço -->
+          <template x-if="modal.form.tipo === 'Cliente'">
+            <div style="grid-column: span 2; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; border-top: 1px solid #444; padding-top: 10px;">
+              <div class="form-row">
+                <label>CPF/CNPJ</label>
+                <input type="text" x-model="modal.form.cpfcnpj" placeholder="000.000.000-00"
+                       @input="modal.form.cpfcnpj = mascaraCPF($event.target.value)">
+              </div>
+              <div class="form-row">
+                <label>CEP</label>
+                <input type="text" x-model="modal.form.cep" placeholder="00000-000"
+                       @input="modal.form.cep = mascaraCEP($event.target.value)" maxlength="9">
+              </div>
+              <div class="form-row" style="grid-column: span 2;">
+                <label>Endereço</label>
+                <input type="text" x-model="modal.form.endereco" placeholder="Rua, Número, Bairro">
+              </div>
+              <div class="form-row">
+                <label>Cidade</label>
+                <input type="text" x-model="modal.form.cidade" placeholder="Cidade">
+              </div>
+              <div class="form-row">
+                <label>Estado</label>
+                <input type="text" x-model="modal.form.estado" placeholder="UF" maxlength="2" style="text-transform: uppercase;">
+              </div>
+            </div>
+          </template>
+          
+          <div class="form-row col-span-2">
+            <label>Observações</label>
+            <textarea x-model="modal.form.observacoes" rows="2"
+                      placeholder="Informações adicionais..."></textarea>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" @click="modal.aberto = false" class="btn btn-neutral">Cancelar</button>
+          <button type="submit" class="btn btn-primary">✔ Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: Importar Vendedor de Outra Loja ═══════════════════ -->
+  <div x-show="importExterno.aberto" x-cloak class="modal-overlay" @click.self="importExterno.aberto = false">
+    <div class="modal-box" style="max-width:500px;">
+      <div class="modal-title">📥 Importar Vendedor de Outra Loja</div>
+      
+      <!-- Input de Busca -->
+      <div class="flex gap-2 mb-4">
+        <input type="text" x-model="importExterno.q" @keyup.enter="buscarExterno()"
+               placeholder="Buscar por nome, login ou CPF..." style="flex:1;">
+        <button type="button" @click="buscarExterno()" class="btn btn-primary" :disabled="importExterno.carregando">
+          <span x-show="!importExterno.carregando">Buscar</span>
+          <span x-show="importExterno.carregando">...</span>
+        </button>
+      </div>
+
+      <!-- Estado: Carregando -->
+      <div x-show="importExterno.carregando" class="text-center text-muted my-4">
+        Buscando no banco de dados...
+      </div>
+
+      <!-- Seletor se houver múltiplos resultados -->
+      <div x-show="importExterno.resultados.length > 1" class="mb-4">
+        <label class="block text-xs font-bold mb-1">Vendedores Encontrados:</label>
+        <select @change="selecionarResult($event.target.value)" class="w-full">
+          <option value="">Selecione um vendedor...</option>
+          <template x-for="r in importExterno.resultados" :key="r.id">
+            <option :value="r.id" x-text="r.nome + ' (Loja: ' + r.loja + ' | CPF: ' + (r.cpf || 'N/D') + ')'"></option>
+          </template>
+        </select>
+      </div>
+
+      <!-- Detalhes do Vendedor Selecionado / Encontrado -->
+      <div x-show="importExterno.vendedorEncontrado" class="mb-4 p-3 rounded" style="background:#2a2d2e; border:1px solid #444;">
+        <div class="font-bold text-gold mb-2">Vendedor com Conta Ativa:</div>
+        <div class="text-sm space-y-1">
+          <div><strong>Nome:</strong> <span x-text="importExterno.vendedorEncontrado.nome"></span></div>
+          <div><strong>Loja Atual:</strong> <span x-text="importExterno.vendedorEncontrado.loja"></span></div>
+          <div><strong>CPF:</strong> <span x-text="importExterno.vendedorEncontrado.cpf || 'NÃO CADASTRADO'"></span></div>
+          <div><strong>Login:</strong> <span x-text="importExterno.vendedorEncontrado.login"></span></div>
+        </div>
+
+        <!-- Se o vendedor não tem CPF, exige preencher agora -->
+        <template x-if="!importExterno.vendedorEncontrado.cpf">
+          <div class="mt-3 pt-3 border-t border-gray-700">
+            <div class="text-gold text-xs font-bold mb-1">⚠️ Esta conta não possui CPF cadastrado. Insira o CPF obrigatório para importar:</div>
+            <input type="text" x-model="importExterno.inputCpf" placeholder="000.000.000-00" 
+                   @input="importExterno.inputCpf = mascaraCPF($event.target.value)" maxlength="14" class="w-full">
+          </div>
+        </template>
+      </div>
+
+      <!-- Formulário de Cadastro Rápido se nenhum resultado for encontrado -->
+      <div x-show="importExterno.modoCadastroNovo" class="mb-4">
+        <div class="text-gold text-xs font-bold mb-3">
+          Nenhum vendedor encontrado. Preencha os dados abaixo para cadastrar e importar (CPF obrigatório):
+        </div>
+        <div class="form-grid">
+          <div class="form-row col-span-2">
+            <label>Nome Completo *</label>
+            <input type="text" x-model="importExterno.form.nome" required placeholder="Nome do vendedor">
+          </div>
+          <div class="form-row">
+            <label>CPF * (Único)</label>
+            <input type="text" x-model="importExterno.form.cpf" required placeholder="000.000.000-00"
+                   @input="importExterno.form.cpf = mascaraCPF($event.target.value)" maxlength="14">
+          </div>
+          <div class="form-row">
+            <label>Telefone</label>
+            <input type="tel" x-model="importExterno.form.telefone" placeholder="(00) 00000-0000"
+                   @input="importExterno.form.telefone = mascaraTelefone($event.target.value)" maxlength="15">
+          </div>
+          <div class="form-row col-span-2">
+            <label>E-mail</label>
+            <input type="email" x-model="importExterno.form.email" placeholder="email@loja.com">
+          </div>
+        </div>
+      </div>
+
+      <!-- Rodapé do Modal -->
+      <div class="modal-footer mt-4">
+        <button type="button" @click="importExterno.aberto = false" class="btn btn-neutral">Cancelar</button>
+        
+        <button type="button" @click="confirmarImportacao()" class="btn btn-gold" 
+                :disabled="!importExterno.vendedorEncontrado && !importExterno.modoCadastroNovo">
+          <span x-text="importExterno.modoCadastroNovo ? 'Cadastrar e Importar' : 'Importar p/ Minha Loja'"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function contatos() {
+  return {
+    q:    '',
+    tipo: '',
+    rows: [],
+    modal: {
+      aberto: false,
+      id:     null,
+      form:   { tipo: 'Outro', preferencia: 'Ambos' },
+    },
+    vendedor: {
+      aberto: false,
+      form:   { nome: '', login: '', senha: '', nivel: 'vendedor', cpf: '', email: '', telefone: '' },
+    },
+    quickUser: {
+      aberto: false,
+      form:   { id: null, nome: '', login: '', senha: 'vendedor123', loja: '' },
+      lojas:  [],
+    },
+    importExterno: {
+      aberto: false,
+      q: '',
+      carregando: false,
+      resultados: [],
+      vendedorEncontrado: null,
+      modoCadastroNovo: false,
+      inputCpf: '',
+      form: { nome: '', cpf: '', telefone: '', email: '' }
+    },
+
+    async init() {
+      await this.carregar();
+    },
+
+    async carregar() {
+      const p = new URLSearchParams();
+      if (this.q)    p.set('q',    this.q);
+      if (this.tipo) p.set('tipo', this.tipo);
+      const res  = await fetch('/contatos/api/?' + p.toString());
+      this.rows  = await res.json();
+    },
+
+    abrirModal(c = null) {
+      if (c) {
+        this.modal = { aberto: true, id: c.id, form: { ...c } };
+      } else {
+        const defaultTipo = '{{ session_nivel }}' === 'entrega-tecnica' ? 'Cliente' : 'Outro';
+        this.modal = { aberto: true, id: null, form: { tipo: defaultTipo, preferencia: 'Ambos', cpfcnpj: '', endereco: '', cep: '', cidade: '', estado: '' } };
+      }
+    },
+
+    async salvar() {
+      // Forçar tipo Cliente se for entrega-tecnica
+      if ('{{ session_nivel }}' === 'entrega-tecnica' && !this.modal.id) {
+        this.modal.form.tipo = 'Cliente';
+      }
+      const url    = this.modal.id ? '/contatos/api/' + this.modal.id : '/contatos/api/';
+      const method = this.modal.id ? 'PUT' : 'POST';
+      const res    = await fetch(url, {
+        method,
+        headers: jsonHeaders(),
+        body: JSON.stringify(this.modal.form),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        this.modal.aberto = false;
+        toast('Contato salvo com sucesso.', 'success');
+        this.carregar();
+      } else {
+        toast(data.msg || 'Erro ao salvar.', 'error');
+      }
+    },
+
+    async excluir(id) {
+      if (!confirm('Excluir este contato? Esta ação não pode ser desfeita.')) return;
+      const res  = await fetch('/contatos/api/' + id, {
+        method: 'DELETE',
+        headers: { 'X-CSRFToken': csrfToken() },
+      });
+      const data = await res.json();
+      if (data.ok) { toast('Contato excluído.', 'success'); this.carregar(); }
+      else toast('Erro ao excluir.', 'error');
+    },
+
+    abrirModalVendedor() {
+      this.vendedor = { aberto: true, form: { nome: '', login: '', senha: '', nivel: 'vendedor', cpf: '', email: '', telefone: '' } };
+    },
+
+    sugerirLogin(nome) {
+      if (!nome) return '';
+      return nome.toLowerCase()
+                 .normalize("NFD").replace(/[\u0300-\u036f]/g, "") // remove acentos
+                 .replace(/[^a-z0-9\s]/g, "") // remove caracteres especiais
+                 .trim()
+                 .replace(/\s+/g, "."); // substitui espaços por pontos
+    },
+
+    async salvarVendedor() {
+      const form = this.vendedor.form;
+      if (!form.nome.trim() || !form.cpf.trim() || !form.email.trim() || !form.telefone.trim() || !form.login.trim()) {
+        toast('Todos os campos obrigatórios (*) devem ser preenchidos.', 'error');
+        return;
+      }
+      const res  = await fetch('/usuarios/api/criar-vendedor', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify(this.vendedor.form),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        this.vendedor.aberto = false;
+        toast('Vendedor/Consultor criado com sucesso!', 'success');
+        this.carregar();
+      } else {
+        toast(data.msg || 'Erro ao criar vendedor/consultor.', 'error');
+      }
+    },
+
+    abrirModalImportarExterno() {
+      this.importExterno = {
+        aberto: true,
+        q: '',
+        carregando: false,
+        resultados: [],
+        vendedorEncontrado: null,
+        modoCadastroNovo: false,
+        inputCpf: '',
+        form: { nome: '', cpf: '', telefone: '', email: '' }
+      };
+    },
+
+    async buscarExterno() {
+      const termo = this.importExterno.q.trim();
+      if (!termo) {
+        toast('Digite o termo de busca.', 'error');
+        return;
+      }
+      
+      this.importExterno.carregando = true;
+      this.importExterno.resultados = [];
+      this.importExterno.vendedorEncontrado = null;
+      this.importExterno.modoCadastroNovo = false;
+
+      try {
+        const res = await fetch('/contatos/api/buscar-vendedor-externo?q=' + encodeURIComponent(termo));
+        const data = await res.json();
+        this.importExterno.carregando = false;
+        
+        if (!data || data.length === 0) {
+          this.importExterno.modoCadastroNovo = true;
+          this.importExterno.form = { nome: '', cpf: '', telefone: '', email: '' };
+        } else if (data.length === 1) {
+          this.importExterno.vendedorEncontrado = data[0];
+          this.importExterno.inputCpf = '';
+        } else {
+          this.importExterno.resultados = data;
+        }
+      } catch (e) {
+        this.importExterno.carregando = false;
+        toast('Erro ao buscar vendedor.', 'error');
+      }
+    },
+
+    selecionarResult(id) {
+      if (!id) {
+        this.importExterno.vendedorEncontrado = null;
+        return;
+      }
+      const found = this.importExterno.resultados.find(r => r.id == id);
+      if (found) {
+        this.importExterno.vendedorEncontrado = found;
+        this.importExterno.inputCpf = '';
+      }
+    },
+
+    async confirmarImportacao() {
+      let payload = {};
+      if (this.importExterno.modoCadastroNovo) {
+        const f = this.importExterno.form;
+        if (!f.nome.trim()) {
+          toast('Nome é obrigatório.', 'error');
+          return;
+        }
+        if (!f.cpf.trim() || f.cpf.replace(/\D/g, '').length < 11) {
+          toast('CPF inválido.', 'error');
+          return;
+        }
+        payload = {
+          nome: f.nome.trim(),
+          cpf: f.cpf.trim(),
+          telefone: f.telefone.trim(),
+          email: f.email.trim()
+        };
+      } else if (this.importExterno.vendedorEncontrado) {
+        const v = this.importExterno.vendedorEncontrado;
+        let cpf = v.cpf;
+        if (!cpf) {
+          cpf = this.importExterno.inputCpf.trim();
+          if (!cpf || cpf.replace(/\D/g, '').length < 11) {
+            toast('CPF obrigatório inválido.', 'error');
+            return;
+          }
+        }
+        payload = {
+          usuario_id: v.id,
+          cpf: cpf
+        };
+      } else {
+        return;
+      }
+
+      try {
+        const res = await fetch('/contatos/api/importar-vendedor', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.ok) {
+          this.importExterno.aberto = false;
+          toast(data.msg || 'Vendedor importado com sucesso!', 'success');
+          
+          if (data.login) {
+            alert('Vendedor cadastrado com sucesso!\n\nLogin de acesso: ' + data.login + '\nSenha padrão: ' + data.senha);
+          }
+          
+          this.carregar();
+        } else {
+          toast(data.msg || 'Erro na importação.', 'error');
+        }
+      } catch (e) {
+        toast('Erro ao enviar requisição.', 'error');
+      }
+    },
+
+    mascaraCPF(v) {
+      v = v.replace(/\D/g, "");
+      if (v.length > 11) v = v.slice(0, 11);
+      if (v.length > 9) {
+        return v.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+      } else if (v.length > 6) {
+        return v.replace(/^(\d{3})(\d{3})(\d{0,3})$/, "$1.$2.$3");
+      } else if (v.length > 3) {
+        return v.replace(/^(\d{3})(\d{0,3})$/, "$1.$2");
+      }
+      return v;
+    },
+
+    mascaraCEP(v) {
+      v = v.replace(/\D/g, "");
+      if (v.length > 8) v = v.slice(0, 8);
+      if (v.length > 5) {
+        return v.replace(/^(\d{5})(\d{1,3})$/, "$1-$2");
+      }
+      return v;
+    },
+
+    mascaraTelefone(v) {
+      v = v.replace(/\D/g, "");
+      if (v.length > 11) v = v.slice(0, 11);
+      if (v.length > 10) {
+        return v.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3");
+      } else if (v.length > 6) {
+        return v.replace(/^(\d{2})(\d{4})(\d{0,4})$/, "($1) $2-$3");
+      } else if (v.length > 2) {
+        return v.replace(/^(\d{2})(\d{0,5})$/, "($1) $2");
+      }
+      return v;
+    },
+
+    abrirModalCriarUsuario(c) {
+      // Gera sugestão de login a partir do nome completo
+      const slug = c.nome.toLowerCase()
+                         .normalize("NFD").replace(/[\u0300-\u036f]/g, "") // remove acentos
+                         .replace(/[^a-z0-9\s]/g, "") // remove caracteres especiais
+                         .trim()
+                         .replace(/\s+/g, "."); // substitui espaços por pontos
+      this.quickUser = {
+        aberto: true,
+        form: {
+          id: c.id,
+          nome: c.nome,
+          login: slug,
+          senha: 'vendedor123',
+          loja: '{{ session_loja or "" }}'
+        },
+        lojas: []
+      };
+      
+      // Se for admin, carrega as lojas disponíveis
+      {% if session_nivel == 'admin' %}
+      this.carregarLojas();
+      {% endif %}
+    },
+
+    async carregarLojas() {
+      try {
+        const res = await fetch('/contatos/api/lojas');
+        this.quickUser.lojas = await res.json();
+      } catch (e) {
+        console.error("Erro ao carregar lojas", e);
+      }
+    },
+
+    async salvarQuickUser() {
+      const res = await fetch('/contatos/api/' + this.quickUser.form.id + '/criar-usuario', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify(this.quickUser.form),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        this.quickUser.aberto = false;
+        toast('Conta de usuário criada com sucesso!', 'success');
+        this.carregar();
+      } else {
+        toast(data.msg || 'Erro ao criar conta.', 'error');
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

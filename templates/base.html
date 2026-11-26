@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}AutoDocs{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js"></script>
+  <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/autodocs.css') }}">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <script>
+    window.APP_CONFIGS = {{ app_names_map | tojson | safe }};
+    window.getAppName = function(loja) {
+        if (!loja) return 'App Cliente';
+        const l = loja.toLowerCase().trim();
+        if (window.APP_CONFIGS && window.APP_CONFIGS[l]) {
+            return window.APP_CONFIGS[l];
+        }
+        return 'App Cliente';
+    }
+  </script>
+  {% block head %}{% endblock %}
+</head>
+<body>
+
+  {% if session_nome %}
+  <nav x-data="{ mobileMenuOpen: false }" class="bg-[#2B3A28] px-4 py-3 flex flex-wrap items-center justify-between text-white relative z-50">
+    <div class="flex items-center justify-between w-full md:w-auto">
+      <a href="{{ url_for('entregas.lista') }}" class="font-bold text-base text-[#D4AF37] hover:text-[#B8962E] transition duration-150">🚙 AutoDocs</a>
+      <button @click="mobileMenuOpen = !mobileMenuOpen" class="md:hidden text-white hover:text-[#D4AF37] focus:outline-none p-1">
+        <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path x-show="!mobileMenuOpen" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
+          <path x-show="mobileMenuOpen" x-cloak stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+
+    <div :class="mobileMenuOpen ? 'flex' : 'hidden'" class="w-full md:flex md:items-center md:w-auto flex-col md:flex-row gap-2 mt-3 md:mt-0" x-cloak>
+      <a href="{{ url_for('entregas.lista') }}"
+         class="px-3 py-1.5 rounded-lg text-sm transition {% if request.endpoint == 'entregas.lista' %}bg-[#1E291C] text-[#D4AF37] font-semibold{% else %}hover:bg-[#1E291C] hover:text-[#D4AF37]{% endif %}">
+        Agendamentos
+      </a>
+      <a href="{{ url_for('entregas.entregues') }}"
+         class="px-3 py-1.5 rounded-lg text-sm transition {% if request.endpoint == 'entregas.entregues' %}bg-[#1E291C] text-[#D4AF37] font-semibold{% else %}hover:bg-[#1E291C] hover:text-[#D4AF37]{% endif %}">
+        Entregues
+      </a>
+
+      {% if session_nivel in ('vendedor', 'consultor') %}
+      <a href="{{ url_for('chat.index') }}"
+         class="px-3 py-1.5 rounded-lg text-sm transition {% if request.blueprint == 'chat' %}bg-[#1E291C] text-[#D4AF37] font-semibold{% else %}hover:bg-[#1E291C] hover:text-[#D4AF37]{% endif %}">
+        📱 Agendamento
+      </a>
+      {% endif %}
+
+      {% if 'gerenciar_contatos' in session_perms %}
+      <a href="{{ url_for('contatos.lista') }}"
+         class="px-3 py-1.5 rounded-lg text-sm transition {% if request.blueprint == 'contatos' %}bg-[#1E291C] text-[#D4AF37] font-semibold{% else %}hover:bg-[#1E291C] hover:text-[#D4AF37]{% endif %}">
+        Contatos
+      </a>
+      {% endif %}
+
+      {% if 'ver_dashboard' in session_perms %}
+      <a href="{{ url_for('dashboard.pagina') }}"
+         class="px-3 py-1.5 rounded-lg text-sm transition {% if request.blueprint == 'dashboard' %}bg-[#1E291C] text-[#D4AF37] font-semibold{% else %}hover:bg-[#1E291C] hover:text-[#D4AF37]{% endif %}">
+        Dashboard
+      </a>
+      {% endif %}
+
+      {% if session_nivel in ('entrega-tecnica', 'admin') %}
+      <a href="{{ url_for('solicitacoes.pagina') }}"
+         class="px-3 py-1.5 rounded-lg text-sm transition {% if request.blueprint == 'solicitacoes' %}bg-[#1E291C] text-[#D4AF37] font-semibold{% else %}hover:bg-[#1E291C] hover:text-[#D4AF37]{% endif %}"
+         x-data="{ count: 0 }"
+         x-init="fetch('/solicitacoes/api/count').then(r=>r.json()).then(d=>{ count=d.count })">
+        Solicitações
+        <template x-if="count > 0">
+          <span style="background:var(--jeep-gold);color:#000;border-radius:10px;padding:1px 7px;font-size:0.72rem;font-weight:700;margin-left:4px;" x-text="count"></span>
+        </template>
+      </a>
+      {% endif %}
+
+      {% if 'gerenciar_solicitacoes_cadastro' in session_perms %}
+      <a href="{{ url_for('usuarios.solicitacoes_cadastro_page') }}"
+         class="px-3 py-1.5 rounded-lg text-sm transition {% if request.endpoint == 'usuarios.solicitacoes_cadastro_page' %}bg-[#1E291C] text-[#D4AF37] font-semibold{% else %}hover:bg-[#1E291C] hover:text-[#D4AF37]{% endif %}"
+         x-data="{ signup_count: 0 }"
+         x-init="fetch('/usuarios/api/solicitacoes/count').then(r=>r.json()).then(d=>{ signup_count=d.count })">
+        Aprovar Contas
+        <template x-if="signup_count > 0">
+          <span style="background:var(--jeep-gold);color:#000;border-radius:10px;padding:1px 7px;font-size:0.72rem;font-weight:700;margin-left:4px;" x-text="signup_count"></span>
+        </template>
+      </a>
+      {% endif %}
+
+      {% if 'gerenciar_usuarios' in session_perms %}
+      <a href="{{ url_for('usuarios.lista') }}"
+         class="px-3 py-1.5 rounded-lg text-sm transition {% if request.blueprint == 'usuarios' %}bg-[#1E291C] text-[#D4AF37] font-semibold{% else %}hover:bg-[#1E291C] hover:text-[#D4AF37]{% endif %}">
+        Usuários
+      </a>
+      {% endif %}
+
+      {% if 'configurar_sistema' in session_perms %}
+      <a href="{{ url_for('configuracoes.pagina') }}"
+         class="px-3 py-1.5 rounded-lg text-sm transition {% if request.blueprint == 'configuracoes' %}bg-[#1E291C] text-[#D4AF37] font-semibold{% else %}hover:bg-[#1E291C] hover:text-[#D4AF37]{% endif %}">
+        ⚙️ Config
+      </a>
+      {% elif 'gerenciar_templates' in session_perms %}
+      <a href="{{ url_for('configuracoes.pagina') }}"
+         class="px-3 py-1.5 rounded-lg text-sm transition {% if request.blueprint == 'configuracoes' %}bg-[#1E291C] text-[#D4AF37] font-semibold{% else %}hover:bg-[#1E291C] hover:text-[#D4AF37]{% endif %}">
+        📄 Templates
+      </a>
+      {% endif %}
+
+      <div class="flex items-center gap-2 border-t border-slate-700 md:border-none pt-2 md:pt-0 mt-2 md:mt-0 w-full md:w-auto justify-between md:justify-start">
+        <span class="text-xs opacity-75 text-slate-300 mr-2">{{ session_nome }} [{{ session_nivel | upper }}]</span>
+        <div class="flex gap-2">
+          <button onclick="window.dispatchEvent(new CustomEvent('abrir-trocar-senha'))"
+                  class="bg-[#3A3A3A] hover:bg-[#4A4A4A] px-2.5 py-1 rounded text-xs transition" title="Trocar Senha">🔑</button>
+          <a href="{{ url_for('auth.logout') }}" class="bg-[#8B0000] hover:bg-[#5C0000] px-3 py-1 rounded text-xs font-bold transition">Sair</a>
+        </div>
+      </div>
+    </div>
+  </nav>
+  {% endif %}
+
+  <main>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for cat, msg in messages %}
+        <div class="flash flash-{{ cat if cat in ['error','success','info'] else 'info' }}">
+          {{ msg }}
+        </div>
+      {% endfor %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer>
+    Desenvolvido por Isar Loiola | @hokage22b | isarloiola@gmail.com
+  </footer>
+
+  <div id="toast-container"></div>
+  <script src="{{ url_for('static', filename='js/utils.js') }}"></script>
+  {% block scripts %}{% endblock %}
+
+  {% if session_nome %}
+  <!-- Modal global: Trocar Senha -->
+  <div x-data="trocarSenhaModal()" @abrir-trocar-senha.window="abrir()" x-cloak>
+    <div x-show="open" class="modal-overlay" @click.self="open = false">
+      <div class="modal-box" style="max-width:380px;">
+        <div class="modal-title">🔑 Trocar Senha</div>
+        <form @submit.prevent="salvar()">
+          <div class="form-row mb-3">
+            <label>Senha Atual *</label>
+            <input type="password" x-model="form.atual" required placeholder="••••••••">
+          </div>
+          <div class="form-row mb-3">
+            <label>Nova Senha * (mínimo 8 caracteres)</label>
+            <input type="password" x-model="form.nova" required minlength="8" placeholder="••••••••">
+          </div>
+          <div class="form-row mb-4">
+            <label>Confirmar Nova Senha *</label>
+            <input type="password" x-model="form.confirmar" required minlength="8" placeholder="••••••••">
+          </div>
+          <div class="modal-footer">
+            <button type="button" @click="open = false" class="btn btn-neutral">Cancelar</button>
+            <button type="submit" class="btn btn-primary" :disabled="salvando">
+              <span x-show="salvando" class="spinner"></span>
+              <span x-text="salvando ? 'Salvando...' : '✔ Salvar'"></span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  function trocarSenhaModal() {
+    return {
+      open: false,
+      salvando: false,
+      form: { atual: '', nova: '', confirmar: '' },
+      abrir() {
+        this.form = { atual: '', nova: '', confirmar: '' };
+        this.open = true;
+      },
+      async salvar() {
+        if (this.form.nova !== this.form.confirmar) {
+          toast('As senhas não coincidem.', 'error');
+          return;
+        }
+        this.salvando = true;
+        try {
+          const res  = await fetch('/auth/trocar-senha', {
+            method: 'POST',
+            headers: jsonHeaders(),
+            body: JSON.stringify({
+              senha_atual: this.form.atual,
+              nova_senha:  this.form.nova,
+              confirmar:   this.form.confirmar,
+            }),
+          });
+          const data = await res.json();
+          if (data.ok) {
+            this.open = false;
+            toast('Senha alterada com sucesso.', 'success');
+          } else {
+            toast(data.msg || 'Erro ao alterar senha.', 'error');
+          }
+        } finally {
+          this.salvando = false;
+        }
+      },
+    };
+  }
+  </script>
+  {% endif %}
+</body>
+</html>

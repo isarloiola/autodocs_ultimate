@@ -1,0 +1,886 @@
+{% extends "base.html" %}
+{% block title %}Agendamentos — AutoDocs{% endblock %}
+
+{% block content %}
+<div x-data="entregas()" x-init="carregar()">
+
+  <!-- ── Barra de Atalhos Premium ─────────────────────────── -->
+  <div class="flex gap-3 mb-4 flex-wrap items-center p-3 rounded-lg border border-slate-700 bg-slate-900/50 backdrop-blur-md">
+    <span class="text-xs font-bold uppercase tracking-wider text-slate-400">⚡ Atalhos Premium:</span>
+    <a href="{{ url_for('entregas.lista') }}" class="btn btn-blue btn-xs">🚙 Agendamentos</a>
+    <a href="{{ url_for('entregas.revisoes') }}" class="btn btn-neutral btn-xs">🔧 Revisões Pendentes</a>
+    <a href="{{ url_for('entregas.pendencias') }}" class="btn btn-gold btn-xs">⚠️ Painel de Pendências</a>
+  </div>
+
+  <!-- ── Barra de filtros e ações ─────────────────────────── -->
+  <div class="card mb-4">
+    <div class="flex gap-3 flex-wrap items-center">
+      <input type="text" x-model="filtros.q" @input.debounce.400ms="carregar()"
+             placeholder="Buscar por nome, chassi, vendedor ou CPF..." style="flex:1; min-width:220px;">
+      <select x-model="filtros.status" @change="carregar()" style="min-width:140px;">
+        <option value="agendado">Agendados</option>
+        <option value="entregue">Entregues</option>
+        <option value="todos">Todos</option>
+      </select>
+      <input type="date" x-model="filtros.data" @change="carregar()" style="min-width:150px;">
+      {% if session_nivel == 'admin' and lojas %}
+      <select x-model="filtros.loja" @change="carregar()" style="min-width:130px;">
+        <option value="">Todas as lojas</option>
+        {% for l in lojas %}
+        <option value="{{ l }}">{{ l }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <button @click="limparFiltros()" class="btn btn-neutral btn-sm">✕ Limpar</button>
+      <div class="flex gap-2" style="margin-left:auto;">
+        {% if 'criar_vendedor' in session_perms %}
+        <button @click="abrirModalMigrarVendedor()" class="btn btn-neutral btn-sm" title="Migrar vendedores temporários para contas criadas">
+          🔄 Migrar Vendedores
+          <span x-show="qtdTemporarios > 0" class="badge badge-agendado" style="margin-left:4px;" x-text="qtdTemporarios"></span>
+        </button>
+        {% endif %}
+        {% if 'gerar_relatorio' in session_perms %}
+        <button @click="gerarRelatorio()" class="btn btn-gold btn-sm">📊 Relatório</button>
+        {% endif %}
+        {% if 'criar_entrega' in session_perms %}
+        <button @click="abrirModal('novo')" class="btn btn-primary">＋ Nova Entrega</button>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Tabela de entregas ───────────────────────────────── -->
+  <div class="table-wrapper hidden md:block">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Hora</th>
+          <th>Data</th>
+          <th>Veículo</th>
+          <th>Cliente</th>
+          <th>Chassi</th>
+          <th>Vendedor</th>
+          <th>Status</th>
+          <th class="text-center" style="width:70px;" x-text="getAppName(filtros.loja || '{{ session.get('loja', '') }}')"></th>
+          <th class="text-center" style="width:70px;">Revisão</th>
+          <th class="text-center" style="width:70px;">Financ.</th>
+          <th class="text-center" style="width:70px;">Oficina</th>
+          <th class="text-center" style="width:85px;">Acessórios</th>
+          <th class="text-center" style="width:80px;">Pendência</th>
+          <th class="text-center">Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+
+        <template x-if="carregando">
+          <tr>
+            <td colspan="15" class="text-center" style="padding:24px;">
+              <span class="spinner" style="margin-right:8px;"></span>
+              <span class="text-muted">Carregando...</span>
+            </td>
+          </tr>
+        </template>
+
+        <template x-if="!carregando && rows.length === 0">
+          <tr>
+            <td colspan="15" class="text-center text-muted" style="padding:24px;">
+              Nenhum registro encontrado.
+            </td>
+          </tr>
+        </template>
+
+        <template x-for="r in rows" :key="r.id">
+          <tr>
+            <td class="text-muted text-xs" x-text="r.id"></td>
+            <td x-text="r.hora"></td>
+            <td x-text="r.data"></td>
+            <td x-text="r.veiculo"></td>
+            <td x-text="r.cliente"></td>
+            <td class="font-mono text-xs" x-text="r.chassi || '—'"></td>
+            <td x-text="r.vendedor || '—'"></td>
+            <td>
+              <span class="badge"
+                :class="{
+                  'badge-agendado': r.status === 'agendado',
+                  'badge-entregue': r.status === 'entregue',
+                }"
+                x-text="r.status">
+              </span>
+            </td>
+            <!-- FordPass toggle switch -->
+            <td class="text-center">
+              <label class="switch" :title="'Ativar/Desativar ' + getAppName(r.loja)" style="position:relative; display:inline-block; width:34px; height:20px; vertical-align:middle;">
+                <input type="checkbox" :checked="r.fordpass == 1" @change="toggleCampo(r.id, 'fordpass', $event.target.checked)" style="opacity:0; width:0; height:0;">
+                <span class="slider" :style="{
+                  position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                  backgroundColor: r.fordpass == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
+                  transition: '.4s', borderRadius: '20px'
+                }">
+                  <span class="slider-button" :style="{
+                    position: 'absolute', content: '', height: '14px', width: '14px', left: r.fordpass == 1 ? '16px' : '3px', bottom: '3px',
+                    backgroundColor: 'white', transition: '.4s', borderRadius: '50%'
+                  }"></span>
+                </span>
+              </label>
+            </td>
+            <!-- Revisão toggle switch -->
+            <td class="text-center">
+              <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px; vertical-align:middle;">
+                <input type="checkbox" :checked="r.revisao == 1" @change="toggleCampo(r.id, 'revisao', $event.target.checked)" style="opacity:0; width:0; height:0;">
+                <span class="slider" :style="{
+                  position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                  backgroundColor: r.revisao == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
+                  transition: '.4s', borderRadius: '20px'
+                }">
+                  <span class="slider-button" :style="{
+                    position: 'absolute', content: '', height: '14px', width: '14px', left: r.revisao == 1 ? '16px' : '3px', bottom: '3px',
+                    backgroundColor: 'white', transition: '.4s', borderRadius: '50%'
+                  }"></span>
+                </span>
+              </label>
+            </td>
+            <!-- Financeiro toggle switch -->
+            <td class="text-center">
+              <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px; vertical-align:middle;">
+                <input type="checkbox" :checked="r.pend_financeiro == 1" @change="toggleCampo(r.id, 'pend_financeiro', $event.target.checked)" style="opacity:0; width:0; height:0;">
+                <span class="slider" :style="{
+                  position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                  backgroundColor: r.pend_financeiro == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
+                  transition: '.4s', borderRadius: '20px'
+                }">
+                  <span class="slider-button" :style="{
+                    position: 'absolute', content: '', height: '14px', width: '14px', left: r.pend_financeiro == 1 ? '16px' : '3px', bottom: '3px',
+                    backgroundColor: 'white', transition: '.4s', borderRadius: '50%'
+                  }"></span>
+                </span>
+              </label>
+            </td>
+            <!-- Oficina toggle switch -->
+            <td class="text-center">
+              <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px; vertical-align:middle;">
+                <input type="checkbox" :checked="r.pend_oficina == 1" @change="toggleCampo(r.id, 'pend_oficina', $event.target.checked)" style="opacity:0; width:0; height:0;">
+                <span class="slider" :style="{
+                  position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                  backgroundColor: r.pend_oficina == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
+                  transition: '.4s', borderRadius: '20px'
+                }">
+                  <span class="slider-button" :style="{
+                    position: 'absolute', content: '', height: '14px', width: '14px', left: r.pend_oficina == 1 ? '16px' : '3px', bottom: '3px',
+                    backgroundColor: 'white', transition: '.4s', borderRadius: '50%'
+                  }"></span>
+                </span>
+              </label>
+            </td>
+            <!-- Acessórios toggle switch + edit -->
+            <td class="text-center">
+              <div class="flex items-center justify-center gap-1">
+                <label class="switch" :title="r.acessorios || 'Sem acessórios'" style="position:relative; display:inline-block; width:34px; height:20px; vertical-align:middle;">
+                  <input type="checkbox"
+                         :disabled="!{{ 'true' if ('editar_acessorios' in session_perms or 'editar_entrega' in session_perms) else 'false' }}"
+                         :checked="r.acessorios_ok == 1"
+                         @change="toggleCampo(r.id, 'acessorios_ok', $event.target.checked)"
+                         style="opacity:0; width:0; height:0;">
+                  <span class="slider" :style="{
+                    position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                    backgroundColor: r.acessorios_ok == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
+                    transition: '.4s', borderRadius: '20px'
+                  }">
+                    <span class="slider-button" :style="{
+                      position: 'absolute', content: '', height: '14px', width: '14px', left: r.acessorios_ok == 1 ? '16px' : '3px', bottom: '3px',
+                      backgroundColor: 'white', transition: '.4s', borderRadius: '50%'
+                    }"></span>
+                  </span>
+                </label>
+                {% if 'editar_acessorios' in session_perms or 'editar_entrega' in session_perms %}
+                <button type="button" @click="abrirAcessorioModal(r)" class="btn btn-xs btn-neutral" :title="r.acessorios || 'Editar acessórios'">🧩</button>
+                {% endif %}
+              </div>
+            </td>
+            <!-- Pendências modal trigger -->
+            <td class="text-center">
+              <button type="button" @click="abrirPendenciaModal(r)" class="btn btn-xs" :class="r.pendencias ? 'btn-danger' : 'btn-neutral'" :title="r.pendencias ? r.pendencias : 'Sem pendências'">
+                <span x-text="r.pendencias ? '⚠️' : '💬'"></span>
+              </button>
+            </td>
+            <td>
+              <div class="flex gap-1 justify-center flex-wrap">
+                {% if 'editar_entrega' in session_perms %}
+                <button @click="abrirModal('editar', r.id)" class="btn btn-neutral btn-xs" title="Editar">✏️</button>
+                {% endif %}
+                {% if 'criar_entrega' in session_perms %}
+                <button @click="duplicar(r.id)" class="btn btn-neutral btn-xs" title="Duplicar Entrega">⧉</button>
+                {% endif %}
+                {% if 'entregar_veiculo' in session_perms %}
+                <button x-show="r.status === 'agendado'" @click="entregar(r.id)"
+                        class="btn btn-xs" style="background:var(--verde);" title="Marcar como entregue">✅</button>
+                {% endif %}
+                {% if 'editar_entrega' in session_perms %}
+                <button x-show="r.status === 'entregue'" @click="retornar(r.id)"
+                        class="btn btn-neutral btn-xs" title="Retornar para agendado">↩️</button>
+                {% endif %}
+                {% if 'gerar_word' in session_perms %}
+                <button @click="abrirDocs(r.id, r.veiculo, r.loja)" class="btn btn-blue btn-xs" title="Gerar documentos">📄</button>
+                {% endif %}
+                {% if 'confirmar_entrega' in session_perms %}
+                <button @click="abrirConfirmacao(r.id)" class="btn btn-wap btn-xs" title="Confirmar entrega">💬</button>
+                {% endif %}
+                {% if 'excluir_entrega' in session_perms %}
+                <button @click="excluir(r.id)" class="btn btn-danger btn-xs" title="Excluir">🗑️</button>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+        </template>
+
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Visualização Mobile (Cards) -->
+  <div class="grid grid-cols-1 gap-4 md:hidden">
+    <template x-if="carregando">
+      <div class="text-center py-6">
+        <span class="spinner mr-2"></span>
+        <span class="text-muted">Carregando...</span>
+      </div>
+    </template>
+    
+    <template x-if="!carregando && rows.length === 0">
+      <div class="text-center text-muted py-6">
+        Nenhum agendamento encontrado.
+      </div>
+    </template>
+
+    <template x-for="r in rows" :key="r.id">
+      <div class="bg-[#1e1e1e] border border-[#3A3A3A] rounded-lg p-4 shadow-md flex flex-col gap-3">
+        <div class="flex items-start justify-between">
+          <div>
+            <span class="text-xs text-slate-500 font-mono" x-text="'#' + r.id"></span>
+            <div class="font-bold text-white text-base" x-text="r.cliente"></div>
+            <div class="text-sm text-slate-300 font-semibold" x-text="r.veiculo"></div>
+          </div>
+          <span class="badge"
+                :class="{
+                  'badge-agendado': r.status === 'agendado',
+                  'badge-entregue': r.status === 'entregue',
+                }"
+                x-text="r.status">
+          </span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 text-xs border-t border-[#2d2d2d] pt-3 text-slate-300">
+          <div>
+            <span class="text-[#888888] block text-[10px] uppercase font-semibold">Data & Hora</span>
+            <span x-text="r.data + ' às ' + r.hora"></span>
+          </div>
+          <div>
+            <span class="text-[#888888] block text-[10px] uppercase font-semibold">Chassi</span>
+            <span class="font-mono text-xs" x-text="r.chassi || '—'"></span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 border-t border-[#2d2d2d] pt-3 text-xs">
+          <!-- App Cliente (Fordpass/VW Play) -->
+          <div class="flex items-center justify-between bg-[#121212] p-2 rounded border border-[#3a3a3a]">
+            <span class="font-semibold text-slate-300 text-[10px] uppercase truncate" x-text="getAppName(r.loja)"></span>
+            <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px;">
+              <input type="checkbox" :checked="r.fordpass == 1" @change="toggleCampo(r.id, 'fordpass', $event.target.checked)" style="opacity:0; width:0; height:0;">
+              <span class="slider" :style="{
+                position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                backgroundColor: r.fordpass == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
+                transition: '.4s', borderRadius: '20px'
+              }">
+                <span class="slider-button" :style="{
+                  position: 'absolute', content: '', height: '14px', width: '14px', left: r.fordpass == 1 ? '16px' : '3px', bottom: '3px',
+                  backgroundColor: 'white', transition: '.4s', borderRadius: '50%'
+                }"></span>
+              </span>
+            </label>
+          </div>
+
+          <!-- Revisão -->
+          <div class="flex items-center justify-between bg-[#121212] p-2 rounded border border-[#3a3a3a]">
+            <span class="font-semibold text-slate-300 text-[10px] uppercase">Revisão</span>
+            <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px;">
+              <input type="checkbox" :checked="r.revisao == 1" @change="toggleCampo(r.id, 'revisao', $event.target.checked)" style="opacity:0; width:0; height:0;">
+              <span class="slider" :style="{
+                position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                backgroundColor: r.revisao == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
+                transition: '.4s', borderRadius: '20px'
+              }">
+                <span class="slider-button" :style="{
+                  position: 'absolute', content: '', height: '14px', width: '14px', left: r.revisao == 1 ? '16px' : '3px', bottom: '3px',
+                  backgroundColor: 'white', transition: '.4s', borderRadius: '50%'
+                }"></span>
+              </span>
+            </label>
+          </div>
+
+          <!-- Financeiro -->
+          <div class="flex items-center justify-between bg-[#121212] p-2 rounded border border-[#3a3a3a]">
+            <span class="font-semibold text-slate-300 text-[10px] uppercase">Financ.</span>
+            <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px;">
+              <input type="checkbox" :checked="r.pend_financeiro == 1" @change="toggleCampo(r.id, 'pend_financeiro', $event.target.checked)" style="opacity:0; width:0; height:0;">
+              <span class="slider" :style="{
+                position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                backgroundColor: r.pend_financeiro == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
+                transition: '.4s', borderRadius: '20px'
+              }">
+                <span class="slider-button" :style="{
+                  position: 'absolute', content: '', height: '14px', width: '14px', left: r.pend_financeiro == 1 ? '16px' : '3px', bottom: '3px',
+                  backgroundColor: 'white', transition: '.4s', borderRadius: '50%'
+                }"></span>
+              </span>
+            </label>
+          </div>
+
+          <!-- Oficina -->
+          <div class="flex items-center justify-between bg-[#121212] p-2 rounded border border-[#3a3a3a]">
+            <span class="font-semibold text-slate-300 text-[10px] uppercase">Oficina</span>
+            <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px;">
+              <input type="checkbox" :checked="r.oficina == 1" @change="toggleCampo(r.id, 'oficina', $event.target.checked)" style="opacity:0; width:0; height:0;">
+              <span class="slider" :style="{
+                position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                backgroundColor: r.oficina == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
+                transition: '.4s', borderRadius: '20px'
+              }">
+                <span class="slider-button" :style="{
+                  position: 'absolute', content: '', height: '14px', width: '14px', left: r.oficina == 1 ? '16px' : '3px', bottom: '3px',
+                  backgroundColor: 'white', transition: '.4s', borderRadius: '50%'
+                }"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between bg-[#121212] p-2 rounded border border-[#3a3a3a] text-xs">
+          <span class="text-slate-400">Status Pendência:</span>
+          <span class="font-bold" :class="r.pendencia_concluida ? 'text-[#6fcf97]' : 'text-[#e07a7a]'" x-text="r.pendencia_concluida ? 'Concluída' : 'Pendente'"></span>
+        </div>
+
+        <div class="flex flex-wrap gap-2 w-full pt-2 border-t border-[#2d2d2d]">
+          <a :href="'/entregas/ficha/' + r.id" class="flex-1 bg-[#262626] hover:bg-[#333333] text-white text-center py-2 rounded text-xs font-semibold border border-[#3a3a3a] transition">📄 Ficha</a>
+
+          {% if 'editar_entrega' in session_perms %}
+          <button @click="abrirModal('editar', r)" class="bg-[#1E4B22] hover:bg-[#133015] text-[#6fcf97] px-3 py-2 rounded text-xs font-semibold transition">✏️ Editar</button>
+          {% endif %}
+
+          <template x-if="r.status === 'agendado' && r.pendencia_concluida && r.oficina && r.revisao && r.fordpass">
+            <button @click="entregar(r.id)" class="flex-1 bg-[#D4AF37] hover:bg-[#B8962E] text-black text-center py-2 rounded text-xs font-bold transition">🚚 Entregar</button>
+          </template>
+          
+          {% if 'excluir_entrega' in session_perms %}
+          <button @click="excluir(r.id)" class="bg-[#8B0000] hover:bg-[#5C0000] text-[#e07a7a] px-3.5 py-2 rounded text-xs font-bold transition">✕</button>
+          {% endif %}
+        </div>
+      </div>
+    </template>
+  </div>
+
+  <p class="text-muted text-xs mt-2" x-text="rows.length + ' registro(s) encontrado(s)'"></p>
+
+
+  <!-- ══ MODAL: Nova / Editar Entrega ════════════════════════ -->
+  <div x-show="modal.aberto" x-cloak class="modal-overlay" @click.self="modal.aberto = false">
+    <div class="modal-box">
+      <div class="modal-title">
+        <span x-text="modal.modo === 'novo' ? '＋ Nova Entrega' : '✏️ Editar Entrega'"></span>
+        <span class="text-muted text-xs" x-show="modal.id" x-text="'ID #' + modal.id"></span>
+      </div>
+
+      <form @submit.prevent="salvar()">
+
+        <!-- Importar Nota Fiscal / Proposta (PDF) -->
+        <div x-show="modal.modo === 'novo'"
+             @dragover.prevent="pdfDrag = true"
+             @dragleave.prevent="pdfDrag = false"
+             @drop.prevent="extrairPdfDrop($event)"
+             :style="pdfDrag ? 'border-color: var(--jeep-gold); background: rgba(212,175,55,0.08);' : ''"
+             class="mb-4 p-3 rounded-lg border border-dashed border-slate-600 bg-slate-900/40 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-sm font-semibold">📄 Preenchimento rápido via Nota Fiscal / Proposta (PDF)</div>
+            <div class="text-muted text-xs">Envie ou arraste o PDF para preencher cliente, veículo, chassi, cor e endereço automaticamente.</div>
+            <div x-show="pdfStatus" x-text="pdfStatus" class="text-xs mt-1"
+                 :style="pdfErro ? 'color:#f87171;' : 'color:#4ade80;'"></div>
+          </div>
+          <div class="flex items-center gap-2">
+            <input type="file" x-ref="pdfInput" accept=".pdf,application/pdf"
+                   style="display:none;" @change="extrairPdf($event)">
+            <button type="button" @click="$refs.pdfInput.click()"
+                    class="btn btn-gold btn-sm" :disabled="pdfExtraindo">
+              <span x-show="pdfExtraindo" class="spinner"></span>
+              <span x-text="pdfExtraindo ? 'Extraindo...' : '📤 Selecionar PDF'"></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Seção 1: Logística -->
+        <div class="section-title">📅 Logística</div>
+        <div class="form-grid mb-4">
+          <div class="form-row">
+            <label>Hora *</label>
+            <select x-model="modal.form.hora" required>
+              <option value="">Selecione...</option>
+              {% for h in horarios %}
+              <option value="{{ h }}">{{ h }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Data de Entrega *</label>
+            <input type="date" x-model="modal.form.data_entrega_iso" required>
+          </div>
+          <div class="form-row">
+            <label>Veículo *</label>
+            <select x-model="modal.form.veiculo" required>
+              <option value="">Selecione...</option>
+              <template x-for="v in veiculos" :key="v">
+                <option :value="v" x-text="v"></option>
+              </template>
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Cor</label>
+            <input type="text" x-model="modal.form.cor" placeholder="Ex: Branco Ártico">
+          </div>
+        </div>
+
+        <!-- Seção 2: Dados do Veículo -->
+        <div class="section-title">🚙 Veículo</div>
+        <div class="form-grid mb-4">
+          <div class="form-row">
+            <label>Chassi (17 caracteres)</label>
+            <input type="text" x-model="modal.form.chassi" maxlength="17"
+                   placeholder="9BW..." style="font-family:monospace;">
+          </div>
+          <div class="form-row">
+            <label>Tipo de Proposta</label>
+            <select x-model="modal.form.tipo_proposta">
+              <option value="">Selecione...</option>
+              {% for t in tipos_proposta %}
+              <option value="{{ t }}">{{ t }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-row">
+            <label>Nº Proposta</label>
+            <input type="text" x-model="modal.form.proposta">
+          </div>
+          <div class="form-row">
+            <label>Vendedor *</label>
+            {% if session_nivel == 'vendedor' %}
+            <select x-model="modal.form.vendedor" required>
+              <option value="">Selecione o vendedor...</option>
+              <template x-for="v in vendedoresDisponiveis" :key="v">
+                <option :value="v" x-text="v"></option>
+              </template>
+            </select>
+            {% else %}
+            <input type="text"
+                   x-model="modal.form.vendedor"
+                   list="datalist-vendedores"
+                   required
+                   autocomplete="off"
+                   placeholder="Selecione ou digite o nome do vendedor..."
+                   style="text-transform: uppercase;">
+            <datalist id="datalist-vendedores">
+              <template x-for="v in vendedoresDisponiveis" :key="v">
+                <option :value="v"></option>
+              </template>
+            </datalist>
+            {% endif %}
+          </div>
+          <div class="form-row">
+            <label>VU (Veículo Usado)</label>
+            <input type="text" x-model="modal.form.vu" placeholder="Chassi ou placa">
+          </div>
+          <div class="form-row">
+            <label>Emplacamento</label>
+            <select x-model="modal.form.emplacamento">
+              <option value="0">Não</option>
+              <option value="1">Sim</option>
+            </select>
+          </div>
+          <div class="form-row col-span-2">
+            <label>Acessórios</label>
+            <input type="text" x-model="modal.form.acessorios">
+          </div>
+        </div>
+
+        <!-- Seção 3: Cliente -->
+        <div class="section-title">👤 Cliente</div>
+        <div class="form-grid mb-4">
+          <div class="form-row col-span-2" style="position:relative;">
+            <label style="display:flex; justify-content:space-between; align-items:center;">
+              <span>Buscar Contato Existente</span>
+              <button type="button" @click="limparCliente()" class="btn btn-neutral btn-xs"
+                      title="Limpar campos do cliente">🧹 Limpar cliente</button>
+            </label>
+            <input type="text" x-model="contBusca" @input.debounce.300ms="buscarContatoForm()"
+                   placeholder="Digite para buscar um contato cadastrado..." autocomplete="off">
+            <template x-if="contResultados.length > 0">
+              <div style="position:absolute; left:0; right:0; top:100%; background:var(--bg-card); border:1px solid var(--border); border-radius:6px; z-index:200; max-height:180px; overflow-y:auto; box-shadow:0 4px 12px rgba(0,0,0,.4);">
+                <template x-for="c in contResultados" :key="c.id">
+                  <div @click="selecionarContatoForm(c)"
+                       style="padding:8px 12px; cursor:pointer; border-bottom:1px solid var(--border);"
+                       @mouseenter="$el.style.background='rgba(255,255,255,.05)'"
+                       @mouseleave="$el.style.background=''">
+                    <div class="text-sm" x-text="c.nome + ' (' + c.tipo + ')'"></div>
+                    <div class="text-muted text-xs" x-text="(c.telefone || '') + (c.email ? ' — ' + c.email : '')"></div>
+                  </div>
+                </template>
+              </div>
+            </template>
+          </div>
+          <div class="form-row col-span-2">
+            <label>Nome Completo *</label>
+            <input type="text" x-model="modal.form.nome" required placeholder="Nome do cliente">
+          </div>
+          <div class="form-row">
+            <label>CPF / CNPJ</label>
+            <input type="text" x-model="modal.form.cpfcnpj" @input="onCpfCnpj($event)"
+                   placeholder="000.000.000-00">
+          </div>
+          <div class="form-row">
+            <label>Telefone</label>
+            <input type="tel" x-model="modal.form.telefone" @input="onTelefone($event)"
+                   placeholder="(00) 00000-0000">
+          </div>
+          <div class="form-row col-span-2">
+            <label>E-mail</label>
+            <input type="email" x-model="modal.form.email" placeholder="cliente@email.com">
+          </div>
+        </div>
+
+        <!-- Seção 4: Endereço -->
+        <div class="section-title">📍 Endereço</div>
+        <div class="form-grid mb-4">
+          <div class="form-row col-span-2">
+            <label>Logradouro</label>
+            <input type="text" x-model="modal.form.endereco" placeholder="Rua, número, complemento">
+          </div>
+          <div class="form-row">
+            <label>CEP</label>
+            <input type="text" x-model="modal.form.cep" @input="onCep($event)"
+                   placeholder="00000-000">
+          </div>
+          <div class="form-row">
+            <label>Cidade</label>
+            <input type="text" x-model="modal.form.cidade">
+          </div>
+          <div class="form-row">
+            <label>Estado (UF)</label>
+            <select x-model="modal.form.estado">
+              <option value="">UF</option>
+              {% for uf in estados %}
+              <option value="{{ uf }}">{{ uf }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <!-- Observações -->
+        <div class="form-row mb-4">
+          <label>Observações</label>
+          <textarea x-model="modal.form.observacoes" rows="5"
+                    style="min-height: 110px; font-size: 13px; line-height: 1.5;"
+                    placeholder="Informações adicionais..."></textarea>
+        </div>
+
+        <!-- Aviso de chassis duplicado -->
+        <div x-show="modal.duplicado" x-cloak class="alert-banner mb-4">
+          ⚠️ Chassi já cadastrado — ID existente:
+          <strong x-text="'#' + modal.idDuplicado"></strong>.
+          <button type="button" @click="sobrescrever()"
+                  class="btn btn-gold btn-sm" style="margin-left:8px;">Sobrescrever</button>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" @click="modal.aberto = false" class="btn btn-neutral">Cancelar</button>
+          <button type="submit" class="btn btn-primary" :disabled="modal.salvando">
+            <span x-show="modal.salvando" class="spinner"></span>
+            <span x-text="modal.salvando ? 'Salvando...' : '✔ Salvar'"></span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ══ MODAL: Editar Pendências ═══════════════════════════ -->
+  <div x-show="pendenciaModal.aberto" x-cloak class="modal-overlay" @click.self="pendenciaModal.aberto = false">
+    <div class="modal-box" style="max-width:620px; width:95%;">
+      <div class="modal-title">⚠️ Editar Pendências</div>
+      <form @submit.prevent="salvarPendenciaModal()">
+        <div class="form-row mb-4">
+          <label>Descrição das Pendências</label>
+          <textarea x-model="pendenciaModal.texto" rows="7"
+                    style="min-height: 160px; font-size: 14px; line-height: 1.5;"
+                    placeholder="Escreva as pendências aqui..."></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" @click="pendenciaModal.aberto = false" class="btn btn-neutral">Cancelar</button>
+          <button type="button" @click="limparPendenciasModal()" class="btn btn-danger" style="background:#8B0000; color:white;">Cancelar Pendências</button>
+          <button type="submit" class="btn btn-gold">✔ Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ══ MODAL: Documentos ═══════════════════════════════════ -->
+  <div x-show="docs.aberto" x-cloak class="modal-overlay" @click.self="docs.aberto = false">
+    <div class="modal-box" style="max-width:540px;">
+      <div class="modal-title">📄 Documentos — <span x-text="docs.veiculo"></span></div>
+
+      <template x-if="docs.carregando">
+        <p class="text-muted text-sm" style="padding:24px 0; text-align:center;">
+          <span class="spinner" style="margin-right:8px;"></span>Carregando templates...
+        </p>
+      </template>
+
+      <template x-if="!docs.carregando && docs.templates.length === 0">
+        <p class="text-muted text-sm" style="padding:12px 0;">
+          Nenhum template encontrado para este veículo.
+        </p>
+      </template>
+
+      <template x-if="!docs.carregando && docs.templates.length > 0">
+        <div>
+          <!-- Imprimir todos -->
+          <div class="flex gap-2 mb-4">
+            <a :href="'/docs/imprimir-todos/' + docs.id" target="_blank"
+               class="btn btn-gold flex-1">🖨️ Imprimir Todos</a>
+          </div>
+
+          <!-- Lista de templates individuais -->
+          <div class="section-title mb-2">Imprimir individualmente</div>
+          <template x-for="tmpl in docs.templates" :key="tmpl">
+            <div class="flex items-center gap-2 mb-2 p-2"
+                 style="background:var(--bg-card); border:1px solid var(--border); border-radius:6px;">
+              <span class="flex-1 font-mono text-xs" x-text="tmpl"></span>
+              <a :href="'/docs/imprimir/' + docs.id + '/' + encodeURIComponent(tmpl)" target="_blank"
+                 class="btn btn-blue btn-xs" title="Imprimir este documento">🖨️</a>
+              {% if 'gerenciar_templates' in session_perms %}
+              <button @click="excluirTemplate(tmpl)" class="btn btn-danger btn-xs" title="Excluir template">🗑️</button>
+              {% endif %}
+            </div>
+          </template>
+        </div>
+      </template>
+
+      {% if 'gerenciar_templates' in session_perms %}
+      <hr class="divider" style="margin:12px 0;">
+      <div class="section-title mb-2">Upload de Template</div>
+      <div class="flex gap-2 items-center">
+        <input type="file" accept=".docx" id="upload-docx" style="display:none"
+               @change="uploadTemplate($event)">
+        <button type="button" @click="document.getElementById('upload-docx').click()"
+                class="btn btn-neutral btn-sm">📎 Enviar .docx</button>
+        <span class="text-muted text-xs">Apenas arquivos .docx</span>
+      </div>
+      {% endif %}
+
+      <div class="modal-footer">
+        <button @click="docs.aberto = false" class="btn btn-neutral">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ══ MODAL: Confirmação de Entrega (multi-contato) ══════════ -->
+  <div x-show="conf.aberto" x-cloak class="modal-overlay" @click.self="conf.aberto = false">
+    <div class="modal-box" style="max-width:640px;">
+      <div class="modal-title">💬 Confirmar Entrega <span class="text-muted text-xs" x-text="'#' + conf.id"></span></div>
+
+      <!-- Busca de contatos adicionais -->
+      <div class="form-row mb-3" style="position:relative;">
+        <label>Adicionar Contato</label>
+        <input type="text" x-model="conf.busca" @input.debounce.300ms="buscarContatosConf()"
+               placeholder="Buscar contato adicional pelo nome ou telefone..." autocomplete="off">
+        <template x-if="conf.resultadosBusca.length > 0">
+          <div style="position:absolute; left:0; right:0; top:100%; background:var(--bg-card); border:1px solid var(--border); border-radius:6px; z-index:200; max-height:180px; overflow-y:auto; box-shadow:0 4px 12px rgba(0,0,0,.4);">
+            <template x-for="c in conf.resultadosBusca" :key="c.id">
+              <div @click="adicionarContato(c)"
+                   style="padding:8px 12px; cursor:pointer; border-bottom:1px solid var(--border);"
+                   @mouseenter="$el.style.background='rgba(255,255,255,.05)'"
+                   @mouseleave="$el.style.background=''">
+                <div class="text-sm" x-text="c.nome + ' (' + c.tipo + ')'"></div>
+                <div class="text-muted text-xs" x-text="(c.telefone || '') + (c.email ? ' — ' + c.email : '')"></div>
+              </div>
+            </template>
+          </div>
+        </template>
+      </div>
+
+      <!-- Lista de contatos selecionados -->
+      <div class="section-title mb-2">Contatos para envio</div>
+      <template x-if="conf.selecionados.length === 0">
+        <p class="text-muted text-sm mb-3">Nenhum contato selecionado.</p>
+      </template>
+      <template x-for="(c, idx) in conf.selecionados" :key="idx">
+        <div class="flex items-center gap-2 mb-2 p-2"
+             style="background:var(--bg-card); border:1px solid var(--border); border-radius:6px;">
+          <div style="flex:1;">
+            <div class="text-sm" x-text="c.nome"></div>
+            <div class="text-muted text-xs"
+                 x-text="(c.telefone ? '📱 ' + c.telefone : 'sem telefone') + (c.email ? '  📧 ' + c.email : '')"></div>
+          </div>
+          <button @click="removerContato(idx)" class="btn btn-danger btn-xs" title="Remover">✕</button>
+        </div>
+      </template>
+
+      <!-- Mensagem -->
+      <div class="form-row mt-4 mb-4">
+        <label>Mensagem</label>
+        <textarea x-model="conf.mensagem" rows="5"
+                  placeholder="Digite a mensagem de confirmação..."></textarea>
+      </div>
+
+      <div class="flex gap-3 mb-4">
+        <button @click="enviarWhatsapp()" :disabled="conf.enviando || conf.selecionados.length === 0"
+                class="btn btn-wap flex-1">
+          <span x-show="conf.enviando" class="spinner"></span>
+          📱 Abrir WhatsApp
+        </button>
+        <button @click="enviarEmail()" :disabled="conf.enviando || conf.selecionados.length === 0"
+                class="btn btn-blue flex-1">
+          <span x-show="conf.enviando" class="spinner"></span>
+          📧 Enviar E-mail
+        </button>
+      </div>
+
+      <div class="section-title">Histórico de Confirmações</div>
+      <template x-if="conf.historico.length === 0">
+        <p class="text-muted text-sm mb-4">Nenhuma confirmação registrada para esta entrega.</p>
+      </template>
+      <template x-if="conf.historico.length > 0">
+        <div class="table-wrapper mb-4">
+          <table>
+            <thead>
+              <tr><th>Data/Hora</th><th>Contato</th><th>Via</th><th>Status</th><th>Usuário</th></tr>
+            </thead>
+            <tbody>
+              <template x-for="h in conf.historico" :key="h.id">
+                <tr>
+                  <td class="text-muted text-xs" x-text="h.enviado_em"></td>
+                  <td class="text-sm" x-text="h.contato_nome || '—'"></td>
+                  <td x-text="h.meio"></td>
+                  <td>
+                    <span class="badge"
+                      :class="{
+                        'badge-entregue':  h.status === 'Enviado',
+                        'badge-cancelado': h.status === 'Falhou',
+                        'badge-agendado':  h.status !== 'Enviado' && h.status !== 'Falhou',
+                      }"
+                      x-text="h.status">
+                    </span>
+                  </td>
+                  <td class="text-muted" x-text="h.usuario"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </template>
+
+      <div class="modal-footer">
+        <button @click="conf.aberto = false" class="btn btn-neutral">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: Editar Acessórios ════════════════════════════ -->
+  <div x-show="acessorioModal.aberto" x-cloak class="modal-overlay" @click.self="acessorioModal.aberto = false">
+    <div class="modal-box" style="max-width:480px;">
+      <div class="modal-title">🧩 Acessórios da Entrega</div>
+      <p class="text-muted text-xs mb-3">
+        <strong x-text="acessorioModal.cliente"></strong> — <span x-text="acessorioModal.veiculo"></span>
+      </p>
+      <div class="form-row mb-3">
+        <label>Descrição dos Acessórios</label>
+        <textarea x-model="acessorioModal.acessorios" rows="3" placeholder="Ex: INSULFILME, SANTO ANTÔNIO, ENGATE..."></textarea>
+      </div>
+      <div class="form-row mb-4" style="flex-direction:row; align-items:center; gap:8px;">
+        <input type="checkbox" x-model="acessorioModal.acessorios_ok" id="acessorio-ok-check">
+        <label for="acessorio-ok-check" style="text-transform:none; font-size:13px; color:var(--text-main);">
+          Acessórios concluídos / conferidos
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" @click="acessorioModal.aberto = false" class="btn btn-neutral">Cancelar</button>
+        <button type="button" @click="salvarAcessorios()" class="btn btn-primary">✔ Salvar Acessórios</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: Migrar Vendedores Temporários ═══════════════ -->
+  {% if 'criar_vendedor' in session_perms %}
+  <div x-show="migrarModal.aberto" x-cloak class="modal-overlay" @click.self="!migrarModal.salvando && (migrarModal.aberto = false)">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="modal-title">🔄 Migrar Vendedores Temporários</div>
+      <p class="text-muted text-xs mb-3">
+        Selecione um ou mais nomes digitados temporariamente e transfira suas entregas para um vendedor que já criou conta no sistema. Ao zerar as entregas, o nome temporário some automaticamente.
+      </p>
+
+      <template x-if="migrarModal.carregando">
+        <div class="text-center text-muted text-xs" style="padding:18px;">
+          <span class="spinner" style="margin-right:6px;"></span> Carregando vendedores...
+        </div>
+      </template>
+
+      <template x-if="!migrarModal.carregando && migrarModal.temporarios.length === 0">
+        <div class="p-3 rounded mb-4 text-xs text-muted" style="background:var(--bg-card); border:1px solid var(--border);">
+          Nenhum vendedor temporário pendente — todas as entregas já pertencem a vendedores com conta.
+        </div>
+      </template>
+
+      <template x-if="!migrarModal.carregando && migrarModal.temporarios.length > 0">
+        <div>
+          <div class="form-row mb-3">
+            <label>Vendedores Temporários</label>
+            <div style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding:8px; background:var(--bg-card); border:1px solid var(--border); border-radius:var(--radius);">
+              <template x-for="t in migrarModal.temporarios" :key="t.nome">
+                <label style="display:flex; align-items:center; gap:8px; text-transform:none; font-size:13px; color:var(--text-main); cursor:pointer;">
+                  <input type="checkbox" :value="t.nome" x-model="migrarModal.origens">
+                  <span x-text="t.nome" style="font-weight:600;"></span>
+                  <span class="text-muted text-xs" style="margin-left:auto;" x-text="t.total + ' entrega(s)'"></span>
+                </label>
+              </template>
+            </div>
+          </div>
+
+          <div class="form-row mb-4">
+            <label>Migrar para Vendedor com Conta *</label>
+            <select x-model="migrarModal.destinoId">
+              <option value="">Selecione a conta de destino...</option>
+              <template x-for="c in migrarModal.contas" :key="c.id">
+                <option :value="c.id" x-text="c.nome + ' (' + c.nivel + ')'"></option>
+              </template>
+            </select>
+          </div>
+        </div>
+      </template>
+
+      <div class="modal-footer">
+        <button type="button" @click="!migrarModal.salvando && (migrarModal.aberto = false)" class="btn btn-neutral" :disabled="migrarModal.salvando">Fechar</button>
+        <button type="button"
+                x-show="!migrarModal.carregando && migrarModal.temporarios.length > 0"
+                @click="executarMigracaoVendedor()"
+                class="btn btn-primary"
+                :disabled="migrarModal.salvando">
+          <span x-show="migrarModal.salvando" class="spinner"></span>
+          <span x-text="migrarModal.salvando ? 'Migrando...' : '✔ Migrar Entregas'"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/entregas.js') }}"></script>
+{% endblock %}

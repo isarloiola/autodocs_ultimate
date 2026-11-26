@@ -1,0 +1,774 @@
+{% extends "base.html" %}
+{% block title %}Solicitações de Agendamento — AutoDocs{% endblock %}
+
+{% block content %}
+<div x-data="solicitacoes()" x-init="init()">
+
+  <!-- Filtro de status -->
+  <div class="card mb-4">
+    <div class="flex gap-3 flex-wrap items-center">
+      {% if session_nivel == 'admin' %}
+      <div class="flex gap-2 border-b border-gray-700 w-full mb-3 pb-2">
+        <button @click="aba = 'agendamentos'; carregar();" 
+                class="px-4 py-2 text-sm font-semibold rounded-t-lg transition"
+                :class="aba === 'agendamentos' ? 'bg-primary text-black' : 'text-muted hover:text-white'">
+          📅 Agendamentos de Chat
+        </button>
+        <button @click="aba = 'vinculos'; carregar();" 
+                class="px-4 py-2 text-sm font-semibold rounded-t-lg transition"
+                :class="aba === 'vinculos' ? 'bg-primary text-black' : 'text-muted hover:text-white'">
+          👤 Vínculos de Vendedores
+        </button>
+      </div>
+      {% endif %}
+      
+      <select x-model="filtroStatus" @change="carregar()" style="min-width:160px;">
+        <option value="pendente">Pendentes</option>
+        <option value="confirmado">Confirmados / Aprovados</option>
+        <option value="recusado">Recusados</option>
+        <option value="">Todos</option>
+      </select>
+      <span class="text-muted text-sm" x-text="rows.length + ' registro(s)'"></span>
+      <button @click="carregar()" class="btn btn-neutral btn-sm" style="margin-left:auto;">↺ Atualizar</button>
+    </div>
+  </div>
+
+  <!-- Tabela de Agendamentos -->
+  <template x-if="aba === 'agendamentos'">
+    <div class="table-wrapper">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Vendedor</th>
+            <th>Cliente</th>
+            <th>Veículo</th>
+            <th>Data Desejada</th>
+            <th>Hora</th>
+            <th>Status</th>
+            <th class="text-center">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-if="carregando">
+            <tr>
+              <td colspan="8" class="text-center" style="padding:24px;">
+                <span class="spinner" style="margin-right:8px;"></span>
+                <span class="text-muted">Carregando...</span>
+              </td>
+            </tr>
+          </template>
+          <template x-if="!carregando && rows.length === 0">
+            <tr>
+              <td colspan="8" class="text-center text-muted" style="padding:24px;">
+                Nenhuma solicitação encontrada.
+              </td>
+            </tr>
+          </template>
+          <template x-for="r in rows" :key="r.id">
+            <tr>
+              <td class="text-muted text-xs" x-text="r.id"></td>
+              <td x-text="r.nome_vendedor || r.criado_por"></td>
+              <td>
+                <div x-text="r.nome_cliente"></div>
+                <div class="text-muted text-xs" x-text="r.cpfcnpj || ''"></div>
+              </td>
+              <td x-text="r.veiculo"></td>
+              <td x-text="r.data_desejada"></td>
+              <td x-text="r.hora_desejada"></td>
+              <td>
+                <span class="badge"
+                  :class="{
+                    'badge-agendado':  r.status === 'pendente',
+                    'badge-entregue':  r.status === 'confirmado',
+                    'badge-cancelado': r.status === 'recusado',
+                  }"
+                  x-text="r.status"></span>
+              </td>
+              <td class="text-center">
+                <div class="flex gap-2 justify-center">
+                  <button @click="verDetalhes(r)" class="btn btn-neutral btn-sm" title="Ver detalhes">🔍</button>
+                  <template x-if="r.status === 'pendente'">
+                    <button @click="abrirConfirmar(r)" class="btn btn-primary btn-sm" title="Confirmar">✔</button>
+                  </template>
+                  <template x-if="r.status === 'pendente'">
+                    <button @click="abrirRecusar(r)" class="btn btn-danger btn-sm" title="Recusar">✕</button>
+                  </template>
+                </div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </template>
+
+  <!-- Tabela de Vínculos de Vendedores -->
+  <template x-if="aba === 'vinculos'">
+    <div class="table-wrapper">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Vendedor</th>
+            <th>CPF</th>
+            <th>Entrega Técnica</th>
+            <th>Loja Solicitada</th>
+            <th>Data Solicitação</th>
+            <th>Status</th>
+            <th class="text-center">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-if="carregando">
+            <tr>
+              <td colspan="8" class="text-center" style="padding:24px;">
+                <span class="spinner" style="margin-right:8px;"></span>
+                <span class="text-muted">Carregando...</span>
+              </td>
+            </tr>
+          </template>
+          <template x-if="!carregando && rows.length === 0">
+            <tr>
+              <td colspan="8" class="text-center text-muted" style="padding:24px;">
+                Nenhuma solicitação de vínculo de vendedor encontrada.
+              </td>
+            </tr>
+          </template>
+          <template x-for="v in rows" :key="v.id">
+            <tr>
+              <td class="text-muted text-xs" x-text="v.id"></td>
+              <td>
+                <div x-text="v.nome_vendedor"></div>
+                <div class="text-muted text-xs" x-text="v.login_vendedor || ''"></div>
+              </td>
+              <td class="font-mono text-xs" x-text="v.cpf_vendedor || '—'"></td>
+              <td x-text="v.nome_gerente"></td>
+              <td x-text="v.loja"></td>
+              <td x-text="v.criado_em"></td>
+              <td>
+                <span class="badge"
+                  :class="{
+                    'badge-agendado':  v.status === 'pendente',
+                    'badge-entregue':  v.status === 'aprovado',
+                    'badge-cancelado': v.status === 'recusado',
+                  }"
+                  x-text="v.status"></span>
+              </td>
+              <td class="text-center">
+                <div class="flex gap-2 justify-center">
+                  <template x-if="v.status === 'pendente'">
+                    <button @click="aprovarVinculo(v.id)" class="btn btn-primary btn-sm" title="Aprovar Vínculo">✔</button>
+                  </template>
+                  <template x-if="v.status === 'pendente'">
+                    <button @click="recusarVinculo(v.id)" class="btn btn-danger btn-sm" title="Recusar Vínculo">✕</button>
+                  </template>
+                  <template x-if="v.status !== 'pendente'">
+                    <span class="text-muted text-xs" x-text="'Resolvido por ' + v.respondido_por"></span>
+                  </template>
+                </div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </template>
+
+  <!-- Modal: Detalhes -->
+  <div x-show="detalhes.aberto" class="modal-overlay" @click.self="detalhes.aberto=false">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="modal-title">📋 Detalhes da Solicitação #<span x-text="detalhes.row?.id"></span></div>
+      <template x-if="detalhes.row">
+        <div class="flex flex-col gap-2 text-sm" style="padding: 4px 0 12px;">
+          <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Vendedor:</span><span x-text="detalhes.row.nome_vendedor || detalhes.row.criado_por"></span></div>
+          <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Cliente:</span><span x-text="detalhes.row.nome_cliente"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.cpfcnpj"><span class="text-muted" style="min-width:130px;">CPF/CNPJ:</span><span x-text="detalhes.row.cpfcnpj"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.telefone"><span class="text-muted" style="min-width:130px;">Telefone:</span><span x-text="detalhes.row.telefone"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.email"><span class="text-muted" style="min-width:130px;">E-mail:</span><span x-text="detalhes.row.email"></span></div>
+          <div class="flex gap-2">
+            <span class="text-muted" style="min-width:130px;">Veículo:</span>
+            <span>
+              <span x-text="detalhes.row.veiculo"></span>
+              <template x-if="detalhes.row.veiculo_bruto && detalhes.row.veiculo_bruto !== detalhes.row.veiculo">
+                <span class="text-xs text-muted" x-text="' (' + detalhes.row.veiculo_bruto + ')'"></span>
+              </template>
+            </span>
+          </div>
+          <div class="flex gap-2" x-show="detalhes.row.cor"><span class="text-muted" style="min-width:130px;">Cor:</span><span x-text="detalhes.row.cor"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.chassi"><span class="text-muted" style="min-width:130px;">Chassi:</span><span x-text="detalhes.row.chassi"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.proposta"><span class="text-muted" style="min-width:130px;">Proposta:</span><span x-text="detalhes.row.proposta"></span></div>
+          <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Data Desejada:</span><span x-text="detalhes.row.data_desejada"></span></div>
+          <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Hora Desejada:</span><span x-text="detalhes.row.hora_desejada"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.observacao"><span class="text-muted" style="min-width:130px;">Observação:</span><span x-text="detalhes.row.observacao"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.acessorios"><span class="text-muted" style="min-width:130px;">Acessórios:</span><span x-text="detalhes.row.acessorios"></span></div>
+          <hr style="margin:8px 0; border-color: var(--border);">
+          <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Status:</span>
+            <span class="badge"
+              :class="{
+                'badge-agendado':  detalhes.row.status === 'pendente',
+                'badge-entregue':  detalhes.row.status === 'confirmado',
+                'badge-cancelado': detalhes.row.status === 'recusado',
+              }"
+              x-text="detalhes.row.status">
+            </span>
+          </div>
+          <template x-if="detalhes.row.status === 'confirmado'">
+            <div>
+              <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Confirmado por:</span><span x-text="detalhes.row.confirmado_por"></span></div>
+              <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Data Confirmada:</span><span x-text="detalhes.row.data_confirmada"></span></div>
+              <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Hora Confirmada:</span><span x-text="detalhes.row.hora_confirmada"></span></div>
+              <div class="flex gap-2" x-show="detalhes.row.motivo_alteracao"><span class="text-muted" style="min-width:130px;">Motivo alteração:</span><span class="text-gold" x-text="detalhes.row.motivo_alteracao"></span></div>
+            </div>
+          </template>
+          <template x-if="detalhes.row.status === 'recusado'">
+            <div>
+              <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Recusado por:</span><span x-text="detalhes.row.confirmado_por"></span></div>
+              <div class="flex gap-2" x-show="detalhes.row.motivo_recusa"><span class="text-muted" style="min-width:130px;">Motivo:</span><span x-text="detalhes.row.motivo_recusa"></span></div>
+            </div>
+          </template>
+          <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Criado em:</span><span x-text="detalhes.row.criado_em"></span></div>
+        </div>
+      </template>
+      <div class="modal-footer">
+        <template x-if="detalhes.row?.status === 'pendente'">
+          <button @click="abrirConfirmar(detalhes.row); detalhes.aberto=false" class="btn btn-primary">✔ Confirmar</button>
+        </template>
+        <template x-if="detalhes.row?.status === 'pendente'">
+          <button @click="abrirRecusar(detalhes.row); detalhes.aberto=false" class="btn btn-danger">✕ Recusar</button>
+        </template>
+        <button @click="detalhes.aberto=false" class="btn btn-neutral">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Confirmar -->
+  <div x-show="confirmar.aberto" class="modal-overlay" @click.self="confirmar.aberto=false">
+    <div class="modal-box" style="max-width:440px;">
+      <div class="modal-title">✔ Confirmar Agendamento</div>
+
+      <!-- Resumo da solicitação -->
+      <div class="card mb-4" style="background:var(--bg-card); font-size:12px;">
+        <div class="flex gap-2 mb-1">
+          <span class="text-muted" style="min-width:90px;">Cliente:</span>
+          <b x-text="confirmar.row?.nome_cliente"></b>
+        </div>
+        <div class="flex gap-2 mb-1">
+          <span class="text-muted" style="min-width:90px;">Solicitado:</span>
+          <span x-text="(confirmar.row?.data_desejada || '') + ' às ' + (confirmar.row?.hora_desejada || '')"></span>
+        </div>
+        <div class="flex gap-2">
+          <span class="text-muted" style="min-width:90px;">Veículo req.:</span>
+          <span>
+            <span x-text="confirmar.row?.veiculo"></span>
+            <template x-if="confirmar.row?.veiculo_bruto && confirmar.row?.veiculo_bruto !== confirmar.row?.veiculo">
+              <span class="text-xs text-muted" x-text="' (' + confirmar.row.veiculo_bruto + ')'"></span>
+            </template>
+          </span>
+        </div>
+      </div>
+
+      <!-- Veículo confirmado -->
+      <div class="form-row mb-3">
+        <label>Veículo *</label>
+        <select x-model="confirmar.veiculo">
+          <option value="">-- Selecione --</option>
+          <template x-for="v in veiculos" :key="v">
+            <option :value="v" x-text="v"></option>
+          </template>
+        </select>
+      </div>
+
+      <!-- Data e Hora -->
+      <div class="form-grid mb-3">
+        <div class="form-row">
+          <label>Data Confirmada *</label>
+          <input type="date" x-model="confirmar.data" required>
+        </div>
+        <div class="form-row">
+          <label>Hora Confirmada *</label>
+          <select x-model="confirmar.hora">
+            <option value="">-- Selecione --</option>
+            <template x-for="h in horarios" :key="h">
+              <option :value="h" x-text="h"></option>
+            </template>
+          </select>
+        </div>
+      </div>
+
+      <!-- Motivo — aparece apenas se data ou hora diferirem da solicitação -->
+      <div x-show="alterado()" class="form-row mb-3">
+        <label style="color:var(--jeep-gold);">⚠️ Data/hora diferente da solicitada — Motivo *</label>
+        <textarea x-model="confirmar.motivo" rows="2"
+                  placeholder="Ex: Veículo não estará pronto antes desse dia..."></textarea>
+      </div>
+
+      <div class="modal-footer">
+        <button @click="confirmar.aberto=false" class="btn btn-neutral">Cancelar</button>
+        <button @click="executarConfirmar()" class="btn btn-primary" :disabled="confirmar.salvando">
+          <span x-show="confirmar.salvando" class="spinner"></span>
+          <span x-text="confirmar.salvando ? 'Confirmando...' : '✔ Confirmar'"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Recusar -->
+  <div x-show="recusar.aberto" class="modal-overlay" @click.self="recusar.aberto=false">
+    <div class="modal-box" style="max-width:400px;">
+      <div class="modal-title">✕ Recusar Solicitação</div>
+      <p class="text-sm text-muted mb-3">
+        Recusar solicitação de <b x-text="recusar.row?.nome_cliente"></b>
+        — <span x-text="recusar.row?.veiculo"></span>
+      </p>
+      <div class="form-row mb-4">
+        <label>Motivo (opcional)</label>
+        <textarea x-model="recusar.motivo" rows="3" placeholder="Ex: Data indisponível..."></textarea>
+      </div>
+      <div class="modal-footer">
+        <button @click="recusar.aberto=false" class="btn btn-neutral">Cancelar</button>
+        <button @click="executarRecusar()" class="btn btn-danger" :disabled="recusar.salvando">
+          <span x-show="recusar.salvando" class="spinner"></span>
+          <span x-text="recusar.salvando ? 'Recusando...' : '✕ Recusar'"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: Confirmação de Entrega (WhatsApp / E-mail) ══════════ -->
+  <div x-show="conf.aberto" x-cloak class="modal-overlay" @click.self="conf.aberto = false">
+    <div class="modal-box" style="max-width:640px;">
+      <div class="modal-title">💬 Confirmar Entrega <span class="text-muted text-xs" x-text="'#' + conf.id"></span></div>
+
+      <!-- Busca de contatos adicionais -->
+      <div class="form-row mb-3" style="position:relative;">
+        <label>Adicionar Contato</label>
+        <input type="text" x-model="conf.busca" @input.debounce.300ms="buscarContatosConf()"
+               placeholder="Buscar contato adicional pelo nome ou telefone..." autocomplete="off">
+        <template x-if="conf.resultadosBusca.length > 0">
+          <div style="position:absolute; left:0; right:0; top:100%; background:var(--bg-card); border:1px solid var(--border); border-radius:6px; z-index:200; max-height:180px; overflow-y:auto; box-shadow:0 4px 12px rgba(0,0,0,.4);">
+            <template x-for="c in conf.resultadosBusca" :key="c.id">
+              <div @click="adicionarContato(c)"
+                   style="padding:8px 12px; cursor:pointer; border-bottom:1px solid var(--border);"
+                   @mouseenter="$el.style.background='rgba(255,255,255,.05)'"
+                   @mouseleave="$el.style.background=''">
+                <div class="text-sm" x-text="c.nome + ' (' + c.tipo + ')'"></div>
+                <div class="text-muted text-xs" x-text="(c.telefone || '') + (c.email ? ' — ' + c.email : '')"></div>
+              </div>
+            </template>
+          </div>
+        </template>
+      </div>
+
+      <!-- Lista de contatos selecionados -->
+      <div class="section-title mb-2">Contatos para envio</div>
+      <template x-if="conf.selecionados.length === 0">
+        <p class="text-muted text-sm mb-3">Nenhum contato selecionado.</p>
+      </template>
+      <template x-for="(c, idx) in conf.selecionados" :key="idx">
+        <div class="flex items-center gap-2 mb-2 p-2"
+             style="background:var(--bg-card); border:1px solid var(--border); border-radius:6px;">
+          <div style="flex:1;">
+            <div class="text-sm" x-text="c.nome"></div>
+            <div class="text-muted text-xs"
+                 x-text="(c.telefone ? '📱 ' + c.telefone : 'sem telefone') + (c.email ? '  📧 ' + c.email : '')"></div>
+          </div>
+          <button @click="removerContato(idx)" class="btn btn-danger btn-xs" title="Remover">✕</button>
+        </div>
+      </template>
+
+      <!-- Mensagem -->
+      <div class="form-row mt-4 mb-4">
+        <label>Mensagem</label>
+        <textarea x-model="conf.mensagem" rows="5"
+                  placeholder="Digite a mensagem de confirmação..."></textarea>
+      </div>
+
+      <div class="flex gap-3 mb-4">
+        <button @click="enviarWhatsapp()" :disabled="conf.enviando || conf.selecionados.length === 0"
+                class="btn btn-wap flex-1">
+          <span x-show="conf.enviando" class="spinner"></span>
+          📱 Disparar via WhatsApp
+        </button>
+        <button @click="enviarEmail()" :disabled="conf.enviando || conf.selecionados.length === 0"
+                class="btn btn-blue flex-1">
+          <span x-show="conf.enviando" class="spinner"></span>
+          📧 Enviar E-mail
+        </button>
+      </div>
+
+      <div class="section-title">Histórico de Confirmações</div>
+      <template x-if="conf.historico.length === 0">
+        <p class="text-muted text-sm mb-4">Nenhuma confirmação registrada para esta entrega.</p>
+      </template>
+      <template x-if="conf.historico.length > 0">
+        <div class="table-wrapper mb-4">
+          <table>
+            <thead>
+              <tr><th>Data/Hora</th><th>Contato</th><th>Via</th><th>Status</th><th>Usuário</th></tr>
+            </thead>
+            <tbody>
+              <template x-for="h in conf.historico" :key="h.id">
+                <tr>
+                  <td class="text-muted text-xs" x-text="h.enviado_em"></td>
+                  <td class="text-sm" x-text="h.contato_nome || '—'"></td>
+                  <td x-text="h.meio"></td>
+                  <td>
+                    <span class="badge"
+                      :class="{
+                        'badge-entregue':  h.status === 'Enviado',
+                        'badge-cancelado': h.status === 'Falhou',
+                        'badge-agendado':  h.status !== 'Enviado' && h.status !== 'Falhou',
+                      }"
+                      x-text="h.status">
+                    </span>
+                  </td>
+                  <td class="text-muted" x-text="h.usuario"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </template>
+
+      <div class="modal-footer">
+        <button @click="conf.aberto = false" class="btn btn-neutral">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function solicitacoes() {
+  return {
+    rows:         [],
+    carregando:   false,
+    filtroStatus: 'pendente',
+    aba:          'agendamentos', // 'agendamentos' ou 'vinculos'
+    horarios:     [],
+    veiculos:     [],
+    detalhes:     { aberto: false, row: null },
+    confirmar:    { aberto: false, row: null, data: '', hora: '', veiculo: '', motivo: '', salvando: false },
+    recusar:      { aberto: false, row: null, motivo: '', salvando: false },
+    conf: {
+      aberto: false,
+      id: null,
+      selecionados: [],    // [{id, nome, telefone, email}]
+      busca: '',
+      resultadosBusca: [],
+      mensagem: '',
+      historico: [],
+      enviando: false,
+    },
+
+    async init() {
+      this.horarios = Array.from({ length: 22 }, (_, i) => {
+        const h = Math.floor(i / 2) + 8;
+        const m = i % 2 === 0 ? '00' : '30';
+        return `${String(h).padStart(2,'0')}:${m}`;
+      });
+      try {
+        const res = await fetch('/entregas/api/veiculos');
+        this.veiculos = await res.json();
+      } catch(e) {}
+      await this.carregar();
+    },
+
+    mascaraData(v) {
+      v = v.replace(/\D/g, '');
+      if (v.length > 2) v = v.slice(0,2) + '/' + v.slice(2);
+      if (v.length > 5) v = v.slice(0,5) + '/' + v.slice(5);
+      return v.slice(0, 10);
+    },
+
+    toYYYYMMDD(dateStr) {
+      if (!dateStr) return '';
+      const parts = dateStr.split('/');
+      if (parts.length === 3) {
+        return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+      }
+      return dateStr;
+    },
+    toDDMMAAAA(dateStr) {
+      if (!dateStr) return '';
+      const parts = dateStr.split('-');
+      if (parts.length === 3) {
+        return `${parts[2]}/${parts[1]}/${parts[0]}`;
+      }
+      return dateStr;
+    },
+
+    alterado() {
+      if (!this.confirmar.row) return false;
+      const data_formatada = this.toDDMMAAAA(this.confirmar.data);
+      return data_formatada !== (this.confirmar.row.data_desejada || '') ||
+             this.confirmar.hora !== (this.confirmar.row.hora_desejada || '');
+    },
+
+    async carregar() {
+      this.carregando = true;
+      try {
+        const p   = new URLSearchParams();
+        if (this.filtroStatus) p.set('status', this.filtroStatus);
+        
+        let url = '/solicitacoes/api/?' + p.toString();
+        if (this.aba === 'vinculos') {
+          url = '/solicitacoes/api/vinculos?' + p.toString();
+        }
+        
+        const res = await fetch(url);
+        this.rows = await res.json();
+      } catch(e) {
+        toast('Erro ao carregar solicitações.', 'error');
+      } finally {
+        this.carregando = false;
+      }
+    },
+
+    async aprovarVinculo(id) {
+      if (!confirm('Aprovar o vínculo deste vendedor para a loja solicitada?')) return;
+      try {
+        const res = await fetch(`/solicitacoes/api/vinculos/${id}/aprovar`, {
+          method: 'POST',
+          headers: jsonHeaders()
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast('Vínculo aprovado com sucesso!', 'success');
+          await this.carregar();
+        } else {
+          toast(data.msg || 'Erro ao aprovar.', 'error');
+        }
+      } catch (e) {
+        toast('Erro de conexão.', 'error');
+      }
+    },
+
+    async recusarVinculo(id) {
+      if (!confirm('Recusar o vínculo deste vendedor?')) return;
+      try {
+        const res = await fetch(`/solicitacoes/api/vinculos/${id}/recusar`, {
+          method: 'POST',
+          headers: jsonHeaders()
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast('Vínculo recusado.', 'success');
+          await this.carregar();
+        } else {
+          toast(data.msg || 'Erro ao recusar.', 'error');
+        }
+      } catch (e) {
+        toast('Erro de conexão.', 'error');
+      }
+    },
+
+    verDetalhes(row) {
+      this.detalhes = { aberto: true, row };
+    },
+
+    abrirConfirmar(row) {
+      this.confirmar = {
+        aberto:   true,
+        row,
+        data:     this.toYYYYMMDD(row.data_desejada || ''),
+        hora:     row.hora_desejada || '',
+        veiculo:  row.veiculo       || '',
+        motivo:   '',
+        salvando: false,
+      };
+    },
+
+    abrirRecusar(row) {
+      this.recusar = { aberto: true, row, motivo: '', salvando: false };
+    },
+
+    async executarConfirmar() {
+      if (!this.confirmar.data) {
+        toast('Data é obrigatória.', 'error'); return;
+      }
+      const data_formatada = this.toDDMMAAAA(this.confirmar.data);
+      if (!this.confirmar.hora) {
+        toast('Hora é obrigatória.', 'error'); return;
+      }
+      if (!this.confirmar.veiculo) {
+        toast('Selecione o veículo.', 'error'); return;
+      }
+      if (this.alterado() && !this.confirmar.motivo.trim()) {
+        toast('Informe o motivo da alteração de data/hora.', 'error'); return;
+      }
+      this.confirmar.salvando = true;
+      try {
+        const res  = await fetch('/solicitacoes/api/' + this.confirmar.row.id + '/confirmar', {
+          method:  'POST',
+          headers: jsonHeaders(),
+          body:    JSON.stringify({
+            data_confirmada:  data_formatada,
+            hora_confirmada:  this.confirmar.hora,
+            veiculo:          this.confirmar.veiculo,
+            motivo_alteracao: this.alterado() ? this.confirmar.motivo.trim() : '',
+          }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast('Agendamento confirmado!', 'success');
+          this.confirmar.aberto = false;
+          await this.carregar();
+          if (data.entrega_id) {
+            await this.abrirConfirmacao(data.entrega_id);
+          }
+        } else {
+          toast(data.msg || 'Erro ao confirmar.', 'error');
+        }
+      } finally {
+        this.confirmar.salvando = false;
+      }
+    },
+
+    async executarRecusar() {
+      this.recusar.salvando = true;
+      try {
+        const res  = await fetch('/solicitacoes/api/' + this.recusar.row.id + '/recusar', {
+          method:  'POST',
+          headers: jsonHeaders(),
+          body:    JSON.stringify({ motivo: this.recusar.motivo }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast('Solicitação recusada.', 'success');
+          this.recusar.aberto = false;
+          await this.carregar();
+        } else {
+          toast(data.msg || 'Erro ao recusar.', 'error');
+        }
+      } finally {
+        this.recusar.salvando = false;
+      }
+    },
+
+    async abrirConfirmacao(id) {
+      this.conf = {
+        aberto: true, id,
+        selecionados: [],
+        busca: '', resultadosBusca: [],
+        mensagem: '', historico: [], enviando: false,
+      };
+      try {
+        const [regRes, tmplRes, histRes] = await Promise.all([
+          fetch('/entregas/api/' + id),
+          fetch('/confirmacoes/api/templates?meio=WhatsApp'),
+          fetch('/confirmacoes/api/' + id),
+        ]);
+        const reg  = await regRes.json();
+        const tmpl = await tmplRes.json();
+        const hist = await histRes.json();
+
+        this.conf.selecionados = [{
+          id: null,
+          nome:     reg.nome     || 'Cliente',
+          telefone: reg.telefone || '',
+          email:    reg.email    || '',
+        }];
+        if (reg.vendedor) {
+          this.conf.selecionados.push({
+            id: null,
+            nome:     reg.vendedor + ' (Vendedor)',
+            telefone: reg.vendedor_telefone || '',
+            email:    reg.vendedor_email    || '',
+          });
+        }
+        this.conf.historico = hist;
+        if (tmpl.length > 0) this.conf.mensagem = tmpl[0].conteudo;
+      } catch(e) {
+        toast('Erro ao carregar dados de confirmação.', 'error');
+      }
+    },
+
+    async buscarContatosConf() {
+      const q = this.conf.busca.trim();
+      if (q.length < 2) { this.conf.resultadosBusca = []; return; }
+      try {
+        const res = await fetch('/contatos/api/buscar?q=' + encodeURIComponent(q));
+        this.conf.resultadosBusca = await res.json();
+      } catch(e) { this.conf.resultadosBusca = []; }
+    },
+
+    adicionarContato(c) {
+      if (!this.conf.selecionados.find(s => s.id === c.id && c.id !== null)) {
+        this.conf.selecionados.push({ id: c.id, nome: c.nome, telefone: c.telefone || '', email: c.email || '' });
+      }
+      this.conf.busca = '';
+      this.conf.resultadosBusca = [];
+    },
+
+    removerContato(idx) {
+      this.conf.selecionados.splice(idx, 1);
+    },
+
+    async _recarregarHistorico() {
+      const res = await fetch('/confirmacoes/api/' + this.conf.id);
+      this.conf.historico = await res.json();
+    },
+
+    async enviarWhatsapp() {
+      this.conf.enviando = true;
+      let erros = 0;
+      try {
+        for (const contato of this.conf.selecionados) {
+          if (!contato.telefone) { erros++; continue; }
+          const res  = await fetch('/confirmacoes/api/' + this.conf.id + '/whatsapp', {
+            method: 'POST',
+            headers: jsonHeaders(),
+            body: JSON.stringify({
+              telefone:     contato.telefone,
+              mensagem:     this.conf.mensagem,
+              contato_id:   contato.id,
+              contato_nome: contato.nome,
+            }),
+          });
+          const data = await res.json();
+          if (data.ok) window.open(data.url, '_blank');
+          else erros++;
+        }
+        if (erros === 0) toast('WhatsApp(s) abertos.', 'success');
+        else toast(erros + ' contato(s) sem telefone ou com erro.', 'error');
+        await this._recarregarHistorico();
+      } finally {
+        this.conf.enviando = false;
+      }
+    },
+
+    async enviarEmail() {
+      this.conf.enviando = true;
+      let enviados = 0, erros = 0;
+      try {
+        for (const contato of this.conf.selecionados) {
+          if (!contato.email) continue;
+          const res  = await fetch('/confirmacoes/api/' + this.conf.id + '/email', {
+            method: 'POST',
+            headers: jsonHeaders(),
+            body: JSON.stringify({
+              email:        contato.email,
+              mensagem:     this.conf.mensagem,
+              contato_id:   contato.id,
+              contato_nome: contato.nome,
+            }),
+          });
+          const data = await res.json();
+          if (data.ok) enviados++;
+          else erros++;
+        }
+        if (enviados > 0) toast(enviados + ' e-mail(s) enviados.', 'success');
+        if (erros > 0)    toast(erros + ' e-mail(s) falharam.', 'error');
+        await this._recarregarHistorico();
+      } finally {
+        this.conf.enviando = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

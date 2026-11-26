@@ -1,0 +1,666 @@
+{% extends "base.html" %}
+{% block title %}Agendamento — AutoDocs{% endblock %}
+
+{% block head %}
+<style>
+  .chat-layout {
+    display: flex;
+    height: calc(100vh - 140px);
+    overflow: hidden;
+  }
+
+  /* ── Sidebar ───────────────────────────────────────────────────── */
+  .chat-sidebar {
+    width: 210px;
+    min-width: 210px;
+    background: var(--surface-1);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    transition: width 0.2s ease, min-width 0.2s ease;
+    overflow: hidden;
+  }
+  .chat-sidebar.collapsed {
+    width: 0;
+    min-width: 0;
+  }
+  .sidebar-header {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .sidebar-title {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    flex: 1;
+    white-space: nowrap;
+  }
+  .sidebar-list {
+    overflow-y: auto;
+    flex: 1;
+  }
+  .sidebar-item {
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow: hidden;
+  }
+  .sidebar-item:hover { background: var(--surface-2); }
+  .sidebar-item.active { background: var(--surface-2); border-left: 3px solid var(--accent); }
+  .sidebar-item-body { flex: 1; min-width: 0; cursor: pointer; overflow: hidden; }
+  .sidebar-del {
+    flex-shrink: 0;
+    opacity: 0;
+    width: 20px; height: 20px;
+    border-radius: 4px;
+    padding: 0;
+    font-size: 0.85rem;
+    line-height: 1;
+  }
+  .sidebar-item:hover .sidebar-del { opacity: 0.65; }
+  .sidebar-del:hover { opacity: 1 !important; }
+  .sidebar-item-name {
+    font-size: 0.8rem;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sidebar-item-sub {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 2px;
+  }
+  .sidebar-badge {
+    display: inline-block;
+    font-size: 0.65rem;
+    padding: 1px 5px;
+    border-radius: 8px;
+    margin-top: 3px;
+  }
+  .sb-pending  { background: rgba(255,200,0,.15); color: #c9a000; }
+  .sb-done     { background: rgba(0,180,80,.15);  color: #00a050; }
+  .sb-active   { background: rgba(80,120,255,.12); color: var(--accent); }
+
+  /* ── Main chat area ────────────────────────────────────────────── */
+  .chat-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .chat-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .msg-bubble {
+    max-width: 75%;
+    padding: 10px 14px;
+    border-radius: 14px;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .msg-bot {
+    align-self: flex-start;
+    background: var(--surface-2);
+    border-bottom-left-radius: 4px;
+  }
+  .msg-user {
+    align-self: flex-end;
+    background: var(--accent);
+    color: #000;
+    border-bottom-right-radius: 4px;
+  }
+  .msg-ts {
+    font-size: 0.7rem;
+    opacity: 0.55;
+    margin-top: 3px;
+    display: block;
+  }
+  .chat-input-bar {
+    padding: 12px 16px;
+    background: var(--surface-1);
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .chat-input-bar input {
+    flex: 1;
+    padding: 10px 14px;
+    border-radius: 20px;
+    font-size: 0.95rem;
+  }
+  .chat-input-bar button {
+    border-radius: 50%;
+    width: 42px;
+    height: 42px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.1rem;
+    flex-shrink: 0;
+  }
+  .chat-toolbar {
+    padding: 8px 12px;
+    background: var(--surface-1);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .typing-indicator span {
+    display: inline-block;
+    width: 8px; height: 8px;
+    background: var(--text-muted);
+    border-radius: 50%;
+    animation: typing 1.2s infinite;
+  }
+  .typing-indicator span:nth-child(2) { animation-delay: .2s; }
+  .typing-indicator span:nth-child(3) { animation-delay: .4s; }
+  @keyframes typing { 0%,60%,100%{opacity:.2} 30%{opacity:1} }
+</style>
+{% endblock %}
+
+{% block content %}
+<div x-data="chat()" x-init="init()" class="chat-layout">
+
+  <!-- Sidebar -->
+  <div class="chat-sidebar" :class="{ collapsed: !sidebarAberto }">
+    <div class="sidebar-header">
+      <span class="sidebar-title">Agendamentos</span>
+      <button @click="novaSessao()" class="btn btn-primary btn-sm"
+              style="width:26px;height:26px;border-radius:50%;padding:0;font-size:1.1rem;"
+              title="Nova sessão">+</button>
+    </div>
+    <div class="sidebar-list">
+      <template x-for="s in sessoes" :key="s.id">
+        <div class="sidebar-item" :class="{ active: s.id === sessaoAtual }">
+          <div class="sidebar-item-body" @click="trocarSessao(s.id)">
+            <div class="sidebar-item-name"
+                 x-text="s.nome_cliente || 'Novo agendamento'"></div>
+            <div class="sidebar-item-sub" x-text="s.veiculo || ''"></div>
+            <span class="sidebar-badge"
+                  :class="_badgeSessao(s.step)"
+                  x-text="_labelSessao(s.step)"></span>
+          </div>
+          <button @click.stop="deletarSessao(s.id)"
+                  class="btn btn-danger sidebar-del"
+                  title="Excluir conversa">×</button>
+        </div>
+      </template>
+    </div>
+  </div>
+
+  <!-- Main area -->
+  <div class="chat-main">
+
+    <!-- Toolbar -->
+    <div class="chat-toolbar">
+      <button @click="sidebarAberto = !sidebarAberto"
+              class="btn btn-neutral btn-sm"
+              style="width:32px;height:32px;border-radius:6px;padding:0;"
+              title="Sessões">☰</button>
+      <span class="text-muted text-xs" style="flex:1;">📎 Enviar PDF</span>
+      <label class="btn btn-neutral btn-sm" style="cursor:pointer;" :style="(step === 'escolher_loja' || step === 'bloqueado') ? 'opacity: 0.5; cursor: not-allowed;' : ''">
+        📄 PDF
+        <input type="file" accept=".pdf" style="display:none;"
+               @change="uploadPdf($event)" :disabled="enviando || step === 'escolher_loja' || step === 'bloqueado'">
+      </label>
+      <template x-if="step === 'aguardando'">
+        <button @click="verificarStatus()" class="btn btn-sm btn-gold" :disabled="verificando">
+          <span x-show="verificando" class="spinner"></span>
+          <span x-text="verificando ? '' : '🔄 Verificar'"></span>
+        </button>
+      </template>
+      <button @click="enviarRapido('voltar')" class="btn btn-neutral btn-sm"
+              :disabled="enviando || ['nome', 'escolher_loja', 'aguardando', 'nova_apos_resultado'].includes(step)"
+              title="Voltar para a pergunta anterior">
+        ↩️ Voltar
+      </button>
+      <button @click="resetar()" class="btn btn-danger btn-sm"
+              :disabled="enviando" title="Reiniciar conversa">
+        🗑️ Reiniciar
+      </button>
+    </div>
+
+    <!-- Messages -->
+    <div class="chat-messages" id="chat-messages">
+      <template x-if="carregando">
+        <div class="text-center text-muted" style="padding:24px;">
+          <span class="spinner" style="margin-right:8px;"></span> Carregando...
+        </div>
+      </template>
+
+      <template x-for="(msg, i) in messages" :key="i">
+        <div :class="msg.role === 'user' ? 'msg-bubble msg-user' : 'msg-bubble msg-bot'">
+          <span x-html="msg.text"></span>
+          <span class="msg-ts" x-text="msg.ts"></span>
+        </div>
+      </template>
+
+      <template x-if="typing">
+        <div class="msg-bubble msg-bot typing-indicator">
+          <span></span><span></span><span></span>
+        </div>
+      </template>
+    </div>
+
+    <!-- Input: escolher_loja → botões rápidos das lojas -->
+    <template x-if="step === 'escolher_loja'">
+      <div class="chat-input-bar" style="justify-content:center; gap:8px; flex-wrap:wrap; padding:14px 16px;">
+        <template x-for="loja in lojas" :key="loja">
+          <button @click="enviarRapido(loja)" class="btn btn-primary"
+                  style="min-width:130px; height:44px; font-size:0.95rem; border-radius:10px; margin: 4px;"
+                  x-text="loja"></button>
+        </template>
+      </div>
+    </template>
+
+    <!-- Input: emplacamento → Sim/Não -->
+    <template x-if="step === 'emplacamento'">
+      <div class="chat-input-bar" style="justify-content:center; gap:12px; padding:14px 16px;">
+        <button @click="enviarRapido('sim')" class="btn btn-primary"
+                style="flex:1; max-width:180px; height:48px; font-size:1rem;">
+          ✓ Sim, incluir
+        </button>
+        <button @click="enviarRapido('não')" class="btn btn-neutral"
+                style="flex:1; max-width:180px; height:48px; font-size:1rem;">
+          ✗ Não
+        </button>
+      </div>
+    </template>
+
+    <!-- Input: data → date picker nativo -->
+    <template x-if="step === 'data'">
+      <div class="chat-input-bar">
+        <input type="date" x-model="dataValor" :min="hoje()"
+               style="flex:1;" autocomplete="off" x-ref="inputData"
+               @keydown.enter.prevent="enviarData()">
+        <button @click="enviarData()" class="btn btn-primary"
+                :disabled="!dataValor || enviando">➤</button>
+      </div>
+    </template>
+
+    <!-- Input: hora → slots rápidos + input -->
+    <template x-if="step === 'hora'">
+      <div style="background:var(--surface-1); border-top:1px solid var(--border);">
+        <div style="overflow-x:auto; white-space:nowrap; padding:8px 12px 4px;">
+          <template x-for="h in horarios" :key="h">
+            <button @click="enviarRapido(h)"
+                    class="btn btn-neutral btn-sm"
+                    style="margin-right:6px; flex-shrink:0;"
+                    x-text="h"></button>
+          </template>
+        </div>
+        <div class="chat-input-bar" style="border-top:none; padding-top:4px;">
+          <input type="text" x-model="texto" x-ref="inputText"
+                 @keydown.enter.prevent="enviar()"
+                 placeholder="Ou digite (ex: 14:30)"
+                 autocomplete="off">
+          <button @click="enviar()" class="btn btn-primary"
+                  :disabled="!texto.trim() || enviando">➤</button>
+        </div>
+      </div>
+    </template>
+
+    <!-- Input: tipo_proposta → botões rápidos do tipo de proposta -->
+    <template x-if="step === 'tipo_proposta'">
+      <div class="chat-input-bar" style="justify-content:center; gap:8px; flex-wrap:wrap; padding:14px 16px;">
+        <template x-for="tipo in tiposProposta" :key="tipo">
+          <button @click="enviarRapido(tipo)" class="btn btn-primary"
+                  style="min-width:110px; height:44px; font-size:0.95rem; border-radius:10px; margin: 4px;"
+                  x-text="tipo"></button>
+        </template>
+      </div>
+    </template>
+
+    <!-- Input: texto padrão -->
+    <template x-if="step !== 'emplacamento' && step !== 'data' && step !== 'hora' && step !== 'escolher_loja' && step !== 'tipo_proposta'">
+      <div class="chat-input-bar">
+        <input type="text" x-model="texto" x-ref="inputText"
+               @keydown.enter.prevent="enviar()"
+               placeholder="Digite sua resposta..."
+               :disabled="enviando || step === 'aguardando'"
+               autocomplete="off">
+        <button @click="enviar()" class="btn btn-primary"
+                :disabled="!texto.trim() || enviando || step === 'aguardando'"
+                title="Enviar">➤</button>
+      </div>
+    </template>
+
+  </div><!-- .chat-main -->
+</div><!-- .chat-layout -->
+{% endblock %}
+
+{% block scripts %}
+<script>
+function chat() {
+  return {
+    lojas: {{ lojas_vendedor | tojson if lojas_vendedor is defined else [] }},
+    tiposProposta: {{ tipos_proposta | tojson if tipos_proposta is defined else ['VD', 'SR'] }},
+    // Exibição corrente
+    messages:    [],
+    step:        '',
+    texto:       '',
+    dataValor:   '',
+    carregando:  true,
+    enviando:    false,
+    typing:      false,
+    verificando: false,
+
+    // Multi-sessão
+    sessaoAtual:   0,
+    sessaoCache:   {},    // {id: {messages, step}} — não reativo, só cache
+    sessoes:       [],    // lista para a sidebar
+    sidebarAberto: true,
+
+    horarios: ['8:00','8:30','9:00','9:30','10:00','10:30','11:00','11:30',
+               '12:00','13:00','13:30','14:00','14:30','15:00','15:30',
+               '16:00','16:30','17:00','17:30','18:00'],
+
+    _saveCache() {
+      this.sessaoCache[this.sessaoAtual] = { messages: [...this.messages], step: this.step };
+    },
+    _loadCache(id, messages, step) {
+      this.sessaoCache[id] = { messages: [...messages], step };
+    },
+
+    async init() {
+      this.sidebarAberto = window.innerWidth > 600;
+      this.carregando    = true;
+      try {
+        const res  = await fetch('/chat/api/iniciar', {
+          method:  'POST',
+          headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
+          body:    JSON.stringify({ sessao_id: 0 }),
+        });
+        const data = await res.json();
+        this.messages    = data.messages || [];
+        this.step        = data.step     || '';
+        this.sessaoAtual = 0;
+        this._loadCache(0, this.messages, this.step);
+        await this._recarregarSessoes();
+      } catch(e) {
+        this.messages = [{ role: 'bot', text: '❌ Erro ao iniciar. Recarregue a página.', ts: '' }];
+      } finally {
+        this.carregando = false;
+        this.$nextTick(() => { this._scrollBottom(); this._focusInput(); });
+      }
+    },
+
+    async _recarregarSessoes() {
+      try {
+        const res = await fetch('/chat/api/sessoes');
+        this.sessoes = await res.json();
+      } catch(e) {}
+    },
+
+    _badgeSessao(step) {
+      if (step === 'aguardando')           return 'sb-pending';
+      if (step === 'nova_apos_resultado')  return 'sb-done';
+      return 'sb-active';
+    },
+    _labelSessao(step) {
+      if (step === 'aguardando')           return '⏳ Pendente';
+      if (step === 'nova_apos_resultado')  return '✅ Encerrado';
+      if (!step || step === 'nome')        return '🆕 Novo';
+      return '✏️ Em andamento';
+    },
+
+    async trocarSessao(id) {
+      if (id === this.sessaoAtual || this.enviando) return;
+      this._saveCache();
+      if (this.sessaoCache[id]) {
+        this.messages    = this.sessaoCache[id].messages;
+        this.step        = this.sessaoCache[id].step;
+        this.sessaoAtual = id;
+      } else {
+        try {
+          const res  = await fetch('/chat/api/iniciar', {
+            method:  'POST',
+            headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ sessao_id: id }),
+          });
+          const data   = await res.json();
+          this.messages    = data.messages || [];
+          this.step        = data.step     || '';
+          this.sessaoAtual = id;
+          this._loadCache(id, this.messages, this.step);
+        } catch(e) { toast('Erro ao carregar sessão.', 'error'); return; }
+      }
+      this.$nextTick(() => { this._scrollBottom(); this._focusInput(); });
+    },
+
+    async novaSessao() {
+      try {
+        const res  = await fetch('/chat/api/nova-sessao', {
+          method:  'POST',
+          headers: { 'X-CSRFToken': csrfToken() },
+        });
+        const data = await res.json();
+        this._saveCache();
+        this.messages    = data.messages || [];
+        this.step        = data.step     || 'nome';
+        this.sessaoAtual = data.sessao_id;
+        this._loadCache(data.sessao_id, this.messages, this.step);
+        await this._recarregarSessoes();
+        this.$nextTick(() => { this._scrollBottom(); this._focusInput(); });
+      } catch(e) { toast('Erro ao criar nova sessão.', 'error'); }
+    },
+
+    async deletarSessao(id) {
+      try {
+        const res  = await fetch('/chat/api/deletar-sessao', {
+          method:  'POST',
+          headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
+          body:    JSON.stringify({ sessao_id: id }),
+        });
+        const data = await res.json();
+        delete this.sessaoCache[id];
+        this.sessoes = data.sessoes || [];
+        if (this.sessoes.length === 0) { await this.init(); return; }
+        const ids = new Set(this.sessoes.map(s => s.id));
+        if (!ids.has(this.sessaoAtual)) {
+          // sessão atual foi deletada → ir para a primeira restante
+          await this.trocarSessao(this.sessoes[0].id);
+        } else if (id === this.sessaoAtual) {
+          // sessão única foi resetada → recarregar
+          const resI = await fetch('/chat/api/iniciar', {
+            method:  'POST',
+            headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ sessao_id: this.sessaoAtual }),
+          });
+          const dataI = await resI.json();
+          this.messages = dataI.messages || [];
+          this.step     = dataI.step     || '';
+          this._loadCache(this.sessaoAtual, this.messages, this.step);
+          this.$nextTick(() => { this._scrollBottom(); this._focusInput(); });
+        }
+      } catch(e) { toast('Erro ao excluir conversa.', 'error'); }
+    },
+
+    async resetar() {
+      if (this.enviando) return;
+      this.enviando = true;
+      try {
+        const res  = await fetch('/chat/api/resetar', {
+          method:  'POST',
+          headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
+          body:    JSON.stringify({ sessao_id: this.sessaoAtual }),
+        });
+        const data = await res.json();
+        this.messages = data.messages || [];
+        this.step     = data.step     || 'nome';
+        this._loadCache(this.sessaoAtual, this.messages, this.step);
+        await this._recarregarSessoes();
+        this.$nextTick(() => { this._scrollBottom(); this._focusInput(); });
+      } catch(e) { toast('Erro ao reiniciar.', 'error'); }
+      finally    { this.enviando = false; }
+    },
+
+    async enviar() {
+      const txt = this.texto.trim();
+      if (!txt || this.enviando) return;
+      if (['sair','exit','reiniciar','resetar'].includes(txt.toLowerCase())) {
+        this.texto = '';
+        await this.resetar();
+        return;
+      }
+      const sid     = this.sessaoAtual;
+      this.texto    = '';
+      this.enviando = true;
+      this.typing   = true;
+      this._scrollBottom();
+      try {
+        const res  = await fetch('/chat/api/mensagem', {
+          method:  'POST',
+          headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
+          body:    JSON.stringify({ texto: txt, sessao_id: sid }),
+        });
+        const data = await res.json();
+        this.messages = [...this.messages,
+          { role: 'user', text: txt,                      ts: _ts() },
+          { role: 'bot',  text: data.resposta || '...', ts: _ts() },
+        ];
+        this.step = data.step || this.step;
+        this._loadCache(sid, this.messages, this.step);
+
+        if (data.nova_sessao_id != null) {
+          const novaSid = data.nova_sessao_id;
+          if (data.nova_sessao) {
+            this._loadCache(novaSid, data.nova_sessao.messages || [], data.nova_sessao.step || 'nome');
+          }
+          await this._recarregarSessoes();
+          await this.trocarSessao(novaSid);
+        } else {
+          await this._recarregarSessoes();
+        }
+      } catch(e) {
+        this.messages = [...this.messages, { role: 'bot', text: '❌ Erro de conexão.', ts: _ts() }];
+      } finally {
+        this.enviando = false;
+        this.typing   = false;
+        this.$nextTick(() => { this._scrollBottom(); this._focusInput(); });
+      }
+    },
+
+    enviarRapido(txt) { this.texto = txt; this.enviar(); },
+
+    enviarData() {
+      if (!this.dataValor) return;
+      const [y, m, d] = this.dataValor.split('-');
+      this.texto    = `${d}/${m}/${y}`;
+      this.dataValor = '';
+      this.enviar();
+    },
+
+    hoje() { return new Date().toISOString().slice(0, 10); },
+
+    _focusInput() {
+      this.$nextTick(() => {
+        const ref = this.$refs.inputText || this.$refs.inputData;
+        if (ref && !ref.disabled) ref.focus();
+      });
+    },
+
+    async verificarStatus() {
+      this.verificando = true;
+      try {
+        const res  = await fetch('/chat/api/status?sessao_id=' + this.sessaoAtual);
+        const data = await res.json();
+        if (data.status_agendamento && data.status_agendamento !== 'pendente') {
+          const resI = await fetch('/chat/api/iniciar', {
+            method:  'POST',
+            headers: { 'X-CSRFToken': csrfToken(), 'Content-Type': 'application/json' },
+            body:    JSON.stringify({ sessao_id: this.sessaoAtual }),
+          });
+          const dataI = await resI.json();
+          this.messages = dataI.messages || [];
+          this.step     = dataI.step     || '';
+          this._loadCache(this.sessaoAtual, this.messages, this.step);
+        } else {
+          toast('Ainda aguardando resposta da entrega técnica.', 'info');
+        }
+      } catch(e) { toast('Erro ao verificar.', 'error'); }
+      finally    { this.verificando = false; }
+    },
+
+    async uploadPdf(e) {
+      if (this.step === 'escolher_loja' || this.step === 'bloqueado') {
+        toast('Por favor, selecione a loja primeiro no chat antes de enviar o PDF.', 'error');
+        e.target.value = '';
+        return;
+      }
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      if (!file.name.toLowerCase().endsWith('.pdf')) {
+        toast('Apenas arquivos PDF são aceitos.', 'error'); return;
+      }
+      const form = new FormData();
+      form.append('file', file);
+      form.append('sessao_id', this.sessaoAtual);
+      this.enviando = true;
+      this.typing   = true;
+      this._scrollBottom();
+      try {
+        const res  = await fetch('/chat/api/upload', {
+          method:  'POST',
+          headers: { 'X-CSRFToken': csrfToken() },
+          body:    form,
+        });
+        const data = await res.json();
+        if (data.ok) {
+          this.messages = [...this.messages,
+            { role: 'bot', text: data.mensagem || 'PDF processado.', ts: _ts() },
+          ];
+          if (data.proximo) {
+            this.messages = [...this.messages, { role: 'bot', text: data.proximo, ts: _ts() }];
+          }
+          this.step = data.step || this.step;
+          this._loadCache(this.sessaoAtual, this.messages, this.step);
+          await this._recarregarSessoes();
+          toast('PDF processado com sucesso!', 'success');
+        } else {
+          this.messages = [...this.messages,
+            { role: 'bot', text: '❌ ' + (data.erro || 'Erro ao processar PDF.'), ts: _ts() },
+          ];
+        }
+      } catch(e) {
+        this.messages = [...this.messages, { role: 'bot', text: '❌ Erro ao enviar arquivo.', ts: _ts() }];
+      } finally {
+        this.enviando = false;
+        this.typing   = false;
+        this.$nextTick(() => { this._scrollBottom(); this._focusInput(); });
+      }
+    },
+
+    _scrollBottom() {
+      const el = document.getElementById('chat-messages');
+      if (el) el.scrollTop = el.scrollHeight;
+    },
+  };
+}
+
+function _ts() {
+  return new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+</script>
+{% endblock %}

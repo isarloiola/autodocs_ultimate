@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Acesso Negado — AutoDocs{% endblock %}
+
+{% block content %}
+<div class="flex-center flex-col" style="min-height: 65vh; gap: 16px; text-align: center;">
+  <div style="font-size: 64px;">🔒</div>
+  <h1 class="font-bold" style="font-size: 22px; color: #e07a7a;">Acesso Negado</h1>
+  <p class="text-muted">Seu perfil não possui permissão para realizar esta ação.</p>
+
+  {% if permissao %}
+  <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+              padding: 10px 20px; font-size: 13px;">
+    Permissão necessária: <span class="text-gold font-bold">{{ permissao }}</span>
+  </div>
+  {% endif %}
+
+  <div class="flex gap-3 mt-4">
+    <a href="{{ url_for('entregas.lista') }}" class="btn btn-primary">← Agendamentos</a>
+    <a href="javascript:history.back()" class="btn btn-neutral">Voltar</a>
+  </div>
+</div>
+{% endblock %}

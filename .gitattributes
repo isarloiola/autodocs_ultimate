@@ -1,0 +1,14 @@
+# Normaliza quebras de linha: repositório usa LF, checkout no Windows usa CRLF
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binários — sem conversão
+*.ico  binary
+*.docx binary
+*.db   binary
+*.exe  binary
+*.png  binary
+*.jpg  binary
+*.ico  binary

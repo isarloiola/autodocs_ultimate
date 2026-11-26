@@ -1,0 +1,349 @@
+{% extends "base.html" %}
+{% block title %}Painel de Pendências — AutoDocs{% endblock %}
+
+{% block content %}
+<div x-data="pendenciasPainel()" x-init="carregar()" class="container mx-auto px-4 py-6">
+
+  <!-- ── Barra de Atalhos Premium ─────────────────────────── -->
+  <div class="flex gap-3 mb-6 flex-wrap items-center p-3 rounded-lg border border-slate-700 bg-slate-900/50 backdrop-blur-md">
+    <span class="text-xs font-bold uppercase tracking-wider text-slate-400">⚡ Atalhos Premium:</span>
+    <a href="{{ url_for('entregas.lista') }}" class="btn btn-neutral btn-xs">🚙 Agendamentos</a>
+    <a href="{{ url_for('entregas.revisoes') }}" class="btn btn-neutral btn-xs">🔧 Revisões Pendentes</a>
+    <a href="{{ url_for('entregas.pendencias') }}" class="btn btn-gold btn-xs">⚠️ Painel de Pendências</a>
+  </div>
+
+  <!-- Filtro e Exportações -->
+  <div class="card mb-6">
+    <div class="flex justify-between items-center flex-wrap gap-4">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-200">⚠️ Painel de Pendências</h1>
+        <p class="text-sm text-slate-400">Agendamentos e entregas com App, Revisão, Financeiro, Oficina ou observação pendente.</p>
+      </div>
+      <div class="flex gap-2 items-center flex-wrap">
+        {% if session_nivel in ('admin', 'consultor') and lojas %}
+        <select x-model="filtroLoja" @change="carregar()" style="min-width: 150px;">
+          <option value="">Todas as lojas</option>
+          {% for l in lojas %}
+          <option value="{{ l }}">{{ l }}</option>
+          {% endfor %}
+        </select>
+        {% endif %}
+        
+        <button @click="abrirImprimir()" class="btn btn-neutral btn-sm">🖨️ Imprimir</button>
+        <button @click="exportarCSV()" class="btn btn-gold btn-sm">📥 Exportar CSV</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabela -->
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Data/Hora</th>
+          <th>Veículo</th>
+          <th>Cliente</th>
+          <th>Chassi</th>
+          <th>Status</th>
+          <th>Vendedor</th>
+          <th style="min-width: 250px;">Pendências</th>
+          <th class="text-center" style="width: 100px;">Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-if="carregando">
+          <tr>
+            <td colspan="9" class="text-center" style="padding: 24px;">
+              <span class="spinner" style="margin-right: 8px;"></span>
+              <span class="text-muted">Carregando painel de pendências...</span>
+            </td>
+          </tr>
+        </template>
+
+        <template x-if="!carregando && rows.length === 0">
+          <tr>
+            <td colspan="9" class="text-center text-muted" style="padding: 24px;">
+              Nenhuma pendência encontrada para as lojas e filtros selecionados.
+            </td>
+          </tr>
+        </template>
+
+        <template x-for="r in rows" :key="r.id">
+          <tr :id="'row-' + r.id">
+            <td class="text-muted text-xs" x-text="r.id"></td>
+            <td>
+              <div x-text="r.data_entrega"></div>
+              <div class="text-muted text-xs" x-text="r.hora"></div>
+            </td>
+            <td class="font-bold text-slate-200" x-text="r.veiculo"></td>
+            <td>
+              <div x-text="r.nome"></div>
+              <div class="text-muted text-xs" x-text="r.vendedor"></div>
+            </td>
+            <td class="font-mono text-xs" x-text="r.chassi || '—'"></td>
+            <td>
+              <span class="badge"
+                :class="{
+                  'badge-agendado': r.status === 'agendado',
+                  'badge-entregue': r.status === 'entregue',
+                }"
+                x-text="r.status">
+              </span>
+            </td>
+            <td x-text="r.vendedor || '—'"></td>
+            <td>
+              <div class="flex flex-wrap gap-1.5 mb-2">
+                <button type="button"
+                        @click="toggleCampo(r, 'fordpass')"
+                        class="badge cursor-pointer transition"
+                        :class="r.fordpass ? 'badge-entregue' : 'badge-cancelado'"
+                        :title="'Clique para marcar/desmarcar ' + (r.app_name || getAppName(r.loja))"
+                        x-text="(r.fordpass ? '✔ ' : '✗ ') + (r.app_name || getAppName(r.loja))">
+                </button>
+                <button type="button"
+                        @click="toggleCampo(r, 'revisao')"
+                        class="badge cursor-pointer transition"
+                        :class="r.revisao ? 'badge-entregue' : 'badge-cancelado'"
+                        title="Clique para marcar/desmarcar Revisão"
+                        x-text="(r.revisao ? '✔ ' : '✗ ') + 'Revisão'">
+                </button>
+                <button type="button"
+                        @click="toggleCampo(r, 'pend_financeiro')"
+                        class="badge cursor-pointer transition"
+                        :class="r.pend_financeiro ? 'badge-entregue' : 'badge-cancelado'"
+                        title="Clique para marcar/desmarcar Financeiro"
+                        x-text="(r.pend_financeiro ? '✔ ' : '✗ ') + 'Financeiro'">
+                </button>
+                <button type="button"
+                        @click="toggleCampo(r, 'pend_oficina')"
+                        class="badge cursor-pointer transition"
+                        :class="r.pend_oficina ? 'badge-entregue' : 'badge-cancelado'"
+                        title="Clique para marcar/desmarcar Oficina"
+                        x-text="(r.pend_oficina ? '✔ ' : '✗ ') + 'Oficina'">
+                </button>
+              </div>
+              <div @click="abrirObsModal(r)"
+                   class="p-2 bg-slate-800/40 rounded border border-slate-700/60 cursor-pointer hover:bg-slate-800/80 transition text-sm text-slate-200 whitespace-pre-wrap"
+                   style="min-height: 44px;"
+                   title="Clique para abrir editor amplo de observações/pendências"
+                   x-text="r.pendencias_texto || 'Sem observação registrada. Clique para editar...'">
+              </div>
+            </td>
+            <td class="text-center">
+              <div class="flex flex-col gap-1.5">
+                <button @click="abrirObsModal(r)" class="btn btn-neutral btn-xs" title="Editar observação">
+                  ✏️ Obs.
+                </button>
+                <button @click="resolver(r.id)" class="btn btn-wap btn-xs" title="Resolver todas as pendências">
+                  Resolveu
+                </button>
+              </div>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ══ MODAL: Editar Observação / Pendência (Amplo) ═══════ -->
+  <div x-show="modalObs.aberto" x-cloak class="modal-overlay"
+       @keydown.escape.window="modalObs.aberto = false"
+       @click.self="modalObs.aberto = false">
+    <div class="modal-box" style="max-width:680px; width:95%;">
+      <div class="modal-title">
+        <span>📝 Observações / Pendências — <span class="text-gold" x-text="modalObs.titulo"></span></span>
+        <button type="button" @click="modalObs.aberto = false" class="btn btn-neutral btn-xs">✕</button>
+      </div>
+      <form @submit.prevent="salvarObsModal()">
+        <div class="form-row mb-4">
+          <label>Descrição detalhada da observação / pendência</label>
+          <textarea x-model="modalObs.texto" rows="8"
+                    style="min-height: 180px; font-size: 14px; line-height: 1.5;"
+                    placeholder="Descreva os detalhes da pendência ou observação..."></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" @click="modalObs.aberto = false" class="btn btn-neutral">Cancelar</button>
+          <button type="submit" class="btn btn-gold">✔ Salvar Observação</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: Imprimir Relatório ══════════════════════════ -->
+  <div x-show="modalPrint.aberto" x-cloak class="modal-overlay" @click.self="modalPrint.aberto = false">
+    <div class="modal-box" style="max-width:380px;">
+      <div class="modal-title">🖨️ Imprimir Pendências</div>
+      <div class="form-row mb-4">
+        <label>Filtrar por Loja</label>
+        <select x-model="modalPrint.loja">
+          <option value="">Todas as lojas</option>
+          {% for l in lojas %}
+          <option value="{{ l }}">{{ l }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="modal-footer">
+        <button type="button" @click="modalPrint.aberto = false" class="btn btn-neutral">Cancelar</button>
+        <button type="button" @click="executarImpressao()" class="btn btn-gold">🖨️ Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function pendenciasPainel() {
+  return {
+    rows: [],
+    carregando: false,
+    filtroLoja: '',
+    modalPrint: {
+      aberto: false,
+      loja: '',
+    },
+    modalObs: {
+      aberto: false,
+      id: null,
+      titulo: '',
+      texto: '',
+    },
+
+    async carregar() {
+      this.carregando = true;
+      try {
+        const p = new URLSearchParams();
+        if (this.filtroLoja) p.set('loja', this.filtroLoja);
+        const res = await fetch('/entregas/api/pendencias-entregues?' + p.toString());
+        this.rows = await res.json();
+      } catch(e) {
+        toast('Erro ao carregar painel de pendências.', 'error');
+      } finally {
+        this.carregando = false;
+      }
+    },
+
+    _verificarRemocaoSeResolvido(row) {
+      if (
+        row &&
+        row.fordpass &&
+        row.revisao &&
+        row.pend_financeiro &&
+        row.pend_oficina &&
+        !(row.pendencias_texto || '').trim()
+      ) {
+        this.rows = this.rows.filter(r => r.id !== row.id);
+      }
+    },
+
+    async toggleCampo(row, campo) {
+      const novoValor = row[campo] ? 0 : 1;
+      try {
+        const res = await fetch('/entregas/api/' + row.id + '/campo', {
+          method: 'PUT',
+          headers: jsonHeaders(),
+          body: JSON.stringify({ campo, valor: novoValor })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          row[campo] = novoValor;
+          toast('Status atualizado!', 'success');
+          this._verificarRemocaoSeResolvido(row);
+        } else {
+          toast(data.msg || 'Erro ao atualizar.', 'error');
+        }
+      } catch(e) {
+        toast('Erro de comunicação.', 'error');
+      }
+    },
+
+    abrirObsModal(row) {
+      this.modalObs = {
+        aberto: true,
+        id: row.id,
+        titulo: `${row.veiculo || ''} — ${row.nome || ''}`.trim(),
+        texto: row.pendencias_texto || '',
+      };
+    },
+
+    async salvarObsModal() {
+      const id = this.modalObs.id;
+      const texto = this.modalObs.texto;
+      await this.salvar(id, texto);
+      this.modalObs.aberto = false;
+    },
+
+    async salvar(id, texto) {
+      try {
+        const res = await fetch('/entregas/api/' + id + '/campo', {
+          method: 'PUT',
+          headers: jsonHeaders(),
+          body: JSON.stringify({ campo: 'pendencias', valor: texto })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast('Pendências atualizadas!', 'success');
+          const row = this.rows.find(r => r.id === id);
+          if (row) {
+            row.pendencias_texto = texto;
+            row.pendencias = texto;
+            this._verificarRemocaoSeResolvido(row);
+          }
+        } else {
+          toast(data.msg || 'Erro ao salvar.', 'error');
+        }
+      } catch(e) {
+        toast('Erro de comunicação.', 'error');
+      }
+    },
+
+    async resolver(id) {
+      if (!confirm('Esta ação limpará a observação de pendência e marcará App, Revisão, Financeiro e Oficina como concluídos. Confirmar?')) return;
+      try {
+        const res = await fetch('/entregas/api/' + id + '/resolver', {
+          method: 'POST',
+          headers: jsonHeaders(),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast('Pendências resolvidas!', 'success');
+          this.rows = this.rows.filter(r => r.id !== id);
+        } else {
+          toast(data.msg || 'Erro ao resolver pendências.', 'error');
+        }
+      } catch(e) {
+        toast('Erro de rede ao resolver pendências.', 'error');
+      }
+    },
+
+    exportarCSV() {
+      const p = new URLSearchParams();
+      if (this.filtroLoja) p.set('loja', this.filtroLoja);
+      window.open('/entregas/api/pendencias-exportar?' + p.toString(), '_blank');
+    },
+
+    imprimir() {
+      const p = new URLSearchParams();
+      if (this.filtroLoja) p.set('loja', this.filtroLoja);
+      window.open('/entregas/relatorio-impressao?' + p.toString(), '_blank');
+    },
+
+    abrirImprimir() {
+      this.modalPrint = {
+        aberto: true,
+        loja: this.filtroLoja || '',
+      };
+    },
+
+    executarImpressao() {
+      this.modalPrint.aberto = false;
+      const p = new URLSearchParams();
+      if (this.modalPrint.loja) p.set('loja', this.modalPrint.loja);
+      window.open('/entregas/relatorio-impressao?' + p.toString(), '_blank');
+    }
+  };
+}
+</script>
+{% endblock %}

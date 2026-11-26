@@ -1,0 +1,271 @@
+{% extends "base.html" %}
+{% block title %}Revisões Pendentes — AutoDocs{% endblock %}
+
+{% block content %}
+<div x-data="revisoesPendentes()" x-init="carregar()" class="container mx-auto px-4 py-6">
+
+  <!-- ── Barra de Atalhos Premium ─────────────────────────── -->
+  <div class="flex gap-3 mb-6 flex-wrap items-center p-3 rounded-lg border border-slate-700 bg-slate-900/50 backdrop-blur-md">
+    <span class="text-xs font-bold uppercase tracking-wider text-slate-400">⚡ Atalhos Premium:</span>
+    <a href="{{ url_for('entregas.lista') }}" class="btn btn-neutral btn-xs">🚙 Agendamentos</a>
+    <a href="{{ url_for('entregas.revisoes') }}" class="btn btn-blue btn-xs">🔧 Revisões Pendentes</a>
+    <a href="{{ url_for('entregas.pendencias') }}" class="btn btn-gold btn-xs">⚠️ Painel de Pendências</a>
+  </div>
+
+<style>
+@media print {
+  nav, footer, .flex.gap-3.mb-6, .card, button, .btn { display: none !important; }
+  body, main { background: white !important; color: black !important; padding: 0 !important; }
+  .table-wrapper { border: none !important; overflow: visible !important; }
+  table { width: 100% !important; }
+  table th { background: #f1f5f9 !important; color: black !important; border-bottom: 2px solid #000 !important; }
+  table td { border-bottom: 1px solid #cbd5e1 !important; color: #000 !important; }
+}
+</style>
+
+  <div class="card mb-6">
+    <div class="flex justify-between items-center flex-wrap gap-4">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-200">🔧 Revisões Pendentes</h1>
+        <p class="text-sm text-slate-400">Agendamentos e entregas da loja com a revisão desmarcada.</p>
+      </div>
+      <div class="flex gap-2 items-center flex-wrap">
+        {% if session_nivel in ('admin', 'consultor') and lojas %}
+        <select x-model="filtroLoja" @change="carregar()" style="min-width: 150px;">
+          <option value="">Todas as lojas</option>
+          {% for l in lojas %}
+          <option value="{{ l }}">{{ l }}</option>
+          {% endfor %}
+        </select>
+        {% endif %}
+        <button @click="abrirModalEmail()" class="btn btn-blue btn-sm">📧 Copiar para E-mail</button>
+        <button @click="carregar()" class="btn btn-neutral btn-sm">↺ Atualizar</button>
+        <button @click="window.print()" class="btn btn-gold btn-sm">🖨️ Imprimir</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Data/Hora</th>
+          <th>Veículo</th>
+          <th>Cliente</th>
+          <th>Chassi</th>
+          <th>Status</th>
+          <th>Vendedor</th>
+          <th>Acessórios</th>
+          <th class="text-center" style="width: 150px;">Marcar Revisão</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-if="carregando">
+          <tr>
+            <td colspan="9" class="text-center" style="padding: 24px;">
+              <span class="spinner" style="margin-right: 8px;"></span>
+              <span class="text-muted">Carregando revisões pendentes...</span>
+            </td>
+          </tr>
+        </template>
+
+        <template x-if="!carregando && rows.length === 0">
+          <tr>
+            <td colspan="9" class="text-center text-muted" style="padding: 24px;">
+              Parabéns! Nenhuma revisão pendente para os veículos atuais.
+            </td>
+          </tr>
+        </template>
+
+        <template x-for="r in rows" :key="r.id">
+          <tr :id="'row-' + r.id" class="transition-all duration-500 ease-out">
+            <td class="text-muted text-xs" x-text="r.id"></td>
+            <td>
+              <div x-text="r.data_entrega"></div>
+              <div class="text-muted text-xs" x-text="r.hora"></div>
+            </td>
+            <td class="font-bold text-slate-200" x-text="r.veiculo"></td>
+            <td>
+              <div x-text="r.nome"></div>
+              <div class="text-muted text-xs" x-text="r.cpfcnpj || ''"></div>
+            </td>
+            <td class="font-mono text-xs" x-text="r.chassi || '—'"></td>
+            <td>
+              <span class="badge"
+                :class="{
+                  'badge-agendado': r.status === 'agendado',
+                  'badge-entregue': r.status === 'entregue',
+                }"
+                x-text="r.status">
+              </span>
+            </td>
+            <td x-text="r.vendedor"></td>
+            <td class="text-muted text-xs" x-text="r.acessorios || '—'"></td>
+            <td class="text-center">
+              <button @click="marcarRevisaoAgendada(r.id)" class="btn btn-gold btn-sm w-full" style="padding: 4px 12px;">
+                ✔ Agendada
+              </button>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ══ MODAL: Copiar para E-mail ════════════════════════════ -->
+  <div x-show="modalEmail.aberto" x-cloak class="modal-overlay"
+       @keydown.escape.window="modalEmail.aberto = false"
+       @click.self="modalEmail.aberto = false"
+       role="dialog" aria-modal="true" aria-labelledby="titulo-modal-email">
+    <div class="modal-box" style="max-width:700px; width:95%;">
+      <div class="modal-title" id="titulo-modal-email">
+        <span>📧 Copiar Revisões Pendentes para E-mail</span>
+        <button type="button" @click="modalEmail.aberto = false" class="btn btn-neutral btn-xs">✕</button>
+      </div>
+
+      <div class="form-row mb-4">
+        <div class="flex justify-between items-center mb-1">
+          <label style="margin-bottom:0;">Assunto do E-mail</label>
+          <button type="button" @click="copiarCampo(modalEmail.assunto, 'Assunto')" class="btn btn-gold btn-xs">
+            📋 Copiar Assunto
+          </button>
+        </div>
+        <input type="text" x-model="modalEmail.assunto" class="w-full">
+      </div>
+
+      <div class="form-row mb-4">
+        <div class="flex justify-between items-center mb-1">
+          <label style="margin-bottom:0;">Texto do E-mail</label>
+          <button type="button" @click="copiarCampo(modalEmail.texto, 'Texto')" class="btn btn-gold btn-xs">
+            📋 Copiar Texto
+          </button>
+        </div>
+        <textarea x-model="modalEmail.texto" rows="11"
+                  style="min-height: 220px; font-size: 13px; line-height: 1.5; font-family: monospace;"></textarea>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" @click="modalEmail.aberto = false" class="btn btn-neutral">Fechar</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function revisoesPendentes() {
+  return {
+    rows: [],
+    carregando: false,
+    filtroLoja: '',
+    modalEmail: {
+      aberto: false,
+      assunto: '',
+      texto: '',
+    },
+
+    abrirModalEmail() {
+      if (!this.rows.length) {
+        toast('Não há revisões pendentes para copiar.', 'error');
+        return;
+      }
+      const lojasUnicas = [...new Set(this.rows.map(r => r.loja).filter(Boolean))];
+      const lojaLabel = this.filtroLoja || (lojasUnicas.length === 1 ? lojasUnicas[0] : 'Lojas');
+      const hoje = new Date().toLocaleDateString('pt-BR');
+      this.modalEmail.assunto = `Abertura de Revisão — ${lojaLabel} (${this.rows.length} veículo${this.rows.length > 1 ? 's' : ''}) - ${hoje}`;
+
+      const linhas = this.rows.map((r, idx) => {
+        const partes = [
+          `${idx + 1}. ${r.veiculo || 'Veículo não informado'}`,
+          `Chassi: ${r.chassi || '—'}`,
+          `Cliente: ${r.nome || '—'}`,
+          `Entrega: ${r.data_entrega || '—'} ${r.hora || ''}`.trim(),
+          `Vendedor: ${r.vendedor || '—'}`,
+        ];
+        if (r.acessorios) partes.push(`Acessórios: ${r.acessorios}`);
+        if (r.loja && lojasUnicas.length > 1) partes.push(`Loja: ${r.loja}`);
+        return partes.join(' | ');
+      });
+
+      this.modalEmail.texto = [
+        'Olá,',
+        '',
+        'Solicitamos a abertura de revisão para o(s) veículo(s) abaixo:',
+        '',
+        ...linhas,
+        '',
+        'Atenciosamente,',
+        'Entrega Técnica',
+      ].join('\n');
+
+      this.modalEmail.aberto = true;
+    },
+
+    async copiarCampo(valor, label) {
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(valor);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = valor;
+          ta.style.position = 'fixed';
+          ta.style.left = '-9999px';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        toast(`${label} copiado com sucesso!`, 'success');
+      } catch (e) {
+        toast(`Não foi possível copiar o ${label.toLowerCase()}.`, 'error');
+      }
+    },
+
+    async carregar() {
+      this.carregando = true;
+      try {
+        const p = new URLSearchParams();
+        if (this.filtroLoja) p.set('loja', this.filtroLoja);
+        const res = await fetch('/entregas/api/revisoes-pendentes?' + p.toString());
+        this.rows = await res.json();
+      } catch(e) {
+        toast('Erro ao carregar revisões pendentes.', 'error');
+      } finally {
+        this.carregando = false;
+      }
+    },
+
+    async marcarRevisaoAgendada(id) {
+      try {
+        const res = await fetch('/entregas/api/' + id + '/campo', {
+          method: 'PUT',
+          headers: jsonHeaders(),
+          body: JSON.stringify({ campo: 'revisao', valor: 1 })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast('Revisão marcada como agendada!', 'success');
+          // Efeito de fade-out
+          const el = document.getElementById('row-' + id);
+          if (el) {
+            el.style.opacity = '0';
+            el.style.transform = 'translateX(50px)';
+            setTimeout(() => {
+              this.rows = this.rows.filter(r => r.id !== id);
+            }, 500);
+          } else {
+            this.rows = this.rows.filter(r => r.id !== id);
+          }
+        } else {
+          toast(data.msg || 'Erro ao atualizar campo.', 'error');
+        }
+      } catch(e) {
+        toast('Erro de comunicação.', 'error');
+      }
+    }
+  };
+}
+</script>
+{% endblock %}

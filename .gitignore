@@ -1,0 +1,72 @@
+# ── Bancos de dados (contêm dados reais de clientes e senhas) ────────────────
+*.db
+*.sqlite
+*.sqlite3
+backups/
+dados teste/
+
+
+# ── Logs operacionais ────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ── Cache Python ─────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+
+# ── Configuração de rede local (gerada em runtime) ───────────────────────────
+network.json
+
+# ── Pasta de lojas (templates corporativos .docx e config.json locais) ───────
+grupo de arquivos/
+lojas/*
+!lojas/.gitkeep
+project.json
+
+# ── Arquivos de diagnóstico gerados pelo forms_sender ────────────────────────
+erro_forms_*.html
+
+# ── Build PyInstaller ────────────────────────────────────────────────────────
+dist/
+build/
+*.spec
+*.exe
+
+# ── Scripts de migração / patches internos (dados específicos da instalação) ──
+migrar_pillar.py
+database_patch.py
+
+# ── Variáveis de ambiente ─────────────────────────────────────────────────────
+.env
+.env.*
+
+# ── IDEs e Ferramentas ────────────────────────────────────────────────────────
+.vscode/
+.idea/
+.claude/
+*.swp
+*~
+
+# ── Ambientes Virtuais Python ─────────────────────────────────────────────────
+venv/
+.venv/
+env/
+ENV/
+
+# ── Sessões dinâmicas do Flask ────────────────────────────────────────────────
+flask_session/
+
+# ── Arquivos Scratch e de Suporte Locais ──────────────────────────────────────
+_*.py
+corrigir_admin.py
+security_audit_report.md
+walkthrough.md
+scratch/
+
+# ── Arquivos Comprimidos Pesados ──────────────────────────────────────────────
+*.rar
+*.zip
+*.7z
+*.tar.gz
+

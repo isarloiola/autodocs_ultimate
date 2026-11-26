@@ -1,0 +1,329 @@
+{% extends "base.html" %}
+{% block title %}Aprovação de Contas — AutoDocs{% endblock %}
+
+{% block content %}
+<style>
+.badge-consultor {
+  background-color: rgba(147, 51, 234, 0.2);
+  color: rgb(216, 180, 254);
+}
+</style>
+
+<div x-data="solicitacoesCadastro()" x-init="carregar()">
+  
+  <!-- Filtro de status e Ações -->
+  <div class="card mb-4">
+    <div class="flex gap-3 flex-wrap items-center">
+      <select x-model="status_filtro" @change="carregar()" style="min-width:180px;">
+        <option value="pendente">Pendentes</option>
+        <option value="aprovado">Confirmados / Aprovados</option>
+        <option value="recusado">Recusados</option>
+      </select>
+      <span class="text-muted text-sm" x-text="rows.length + ' registro(s)'"></span>
+      <button @click="abrirModalConvite()" class="btn btn-neutral btn-sm" style="border: 1px solid var(--jeep-gold); color: var(--jeep-gold); margin-left:auto;">🔗 Link de Convite</button>
+      <button @click="carregar()" class="btn btn-neutral btn-sm">↺ Atualizar</button>
+    </div>
+  </div>
+
+  <!-- Tabela de Solicitações -->
+  <div class="table-wrapper">
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Nome</th>
+          <th>Login</th>
+          <th>Perfil</th>
+          <th>Loja</th>
+          <th>CPF</th>
+          <th>WhatsApp / E-mail</th>
+          <th>Data Solicitação</th>
+          <th class="text-center">Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-if="carregando">
+          <tr>
+            <td colspan="9" class="text-center" style="padding:24px;">
+              <span class="spinner" style="margin-right:8px;"></span>
+              <span class="text-muted">Carregando solicitações...</span>
+            </td>
+          </tr>
+        </template>
+        
+        <template x-if="!carregando && rows.length === 0">
+          <tr>
+            <td colspan="9" class="text-center text-muted" style="padding:24px;">
+              Nenhuma solicitação de cadastro encontrada.
+            </td>
+          </tr>
+        </template>
+
+        <template x-for="r in rows" :key="r.id">
+          <tr>
+            <td class="text-muted text-xs" x-text="r.id"></td>
+            <td class="font-semibold text-white" x-text="r.nome"></td>
+            <td class="font-mono text-xs text-slate-300" x-text="r.login"></td>
+            <td>
+              <span class="badge"
+                :class="{
+                  'badge-entregue': r.nivel === 'entrega-tecnica',
+                  'badge-agendado': r.nivel === 'vendedor',
+                  'badge-consultor': r.nivel === 'consultor',
+                }"
+                x-text="r.nivel === 'entrega-tecnica' ? 'Entregador' : (r.nivel === 'consultor' ? 'Consultor' : 'Vendedor')">
+              </span>
+            </td>
+            <td x-text="r.loja || '—'"></td>
+            <td class="font-mono text-xs" x-text="r.cpf || '—'"></td>
+            <td>
+              <div x-text="r.telefone || '—'"></div>
+              <div class="text-muted text-xs" x-text="r.email || ''"></div>
+            </td>
+            <td class="text-xs text-muted" x-text="r.criado_em.substring(0, 16).replace('T', ' ')"></td>
+            <td class="text-center">
+              <div class="flex gap-2 justify-center">
+                <template x-if="status_filtro === 'pendente'">
+                  <button @click="abrirAprovarModal(r)" class="btn btn-primary btn-sm" title="Aprovar / Editar">✔</button>
+                </template>
+                <template x-if="status_filtro === 'pendente'">
+                  <button @click="recusar(r.id)" class="btn btn-danger btn-sm" title="Recusar">✕</button>
+                </template>
+                <template x-if="status_filtro !== 'pendente'">
+                  <div class="text-muted text-xs flex flex-col items-center">
+                    <span x-text="'Resolvido por ' + (r.processado_por || 'admin')"></span>
+                    <span style="font-size: 10px;" x-text="r.processado_em ? r.processado_em.substring(0, 10) : ''"></span>
+                  </div>
+                </template>
+              </div>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Modal de Edição e Aprovação -->
+  <div x-show="modalOpen" x-cloak class="modal-overlay" @click.self="modalOpen = false">
+    <div class="modal-box" style="max-width:440px;">
+      <div class="modal-title">✏️ Editar & Aprovar Conta</div>
+      
+      <form @submit.prevent="confirmarAprovacao()">
+        <div class="form-row mb-3">
+          <label>Nome Completo</label>
+          <input type="text" x-model="modalForm.nome" required placeholder="Nome completo...">
+        </div>
+
+        <div class="form-row mb-3">
+          <label>Perfil de Acesso</label>
+          <select x-model="modalForm.nivel" required>
+            <option value="vendedor">Vendedor</option>
+            <!-- Apenas Admin pode aprovar Entregadores e Consultores -->
+            {% if session_nivel == 'admin' %}
+            <option value="entrega-tecnica">Entregador (Entrega Técnica)</option>
+            <option value="consultor">Consultor</option>
+            {% endif %}
+          </select>
+        </div>
+
+        <div class="form-row mb-3">
+          <label>Loja de Atuação</label>
+          <select x-model="modalForm.loja" required>
+            {% for l in lojas %}
+            <option value="{{ l }}">{{ l }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="form-row mb-3">
+          <label>CPF</label>
+          <input type="text" x-model="modalForm.cpf" placeholder="CPF...">
+        </div>
+
+        <div class="form-row mb-3">
+          <label>E-mail</label>
+          <input type="email" x-model="modalForm.email" placeholder="E-mail...">
+        </div>
+
+        <div class="form-row mb-4">
+          <label>Telefone/WhatsApp</label>
+          <input type="text" x-model="modalForm.telefone" placeholder="WhatsApp...">
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" @click="modalOpen = false" class="btn btn-neutral">Cancelar</button>
+          <button type="submit" class="btn btn-primary">✓ Confirmar & Aprovar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ══ MODAL: Link de Convite ════════════════════ -->
+  <div x-show="conviteModal.aberto" x-cloak class="modal-overlay" @click.self="conviteModal.aberto = false">
+    <div class="modal-box" style="max-width:480px;">
+      <div style="display:flex; align-items:center; margin-bottom:12px;">
+        <div class="modal-title" style="color:var(--jeep-gold); margin-bottom:0;">🔗 Enviar Link de Convite</div>
+        <button type="button" @click="conviteModal.aberto = false" class="btn btn-sm btn-neutral" style="margin-left:auto;">✕</button>
+      </div>
+      <p class="text-muted text-sm mb-4">
+        Copie o link abaixo ou envie via WhatsApp para que novos usuários solicitem o cadastro no sistema:
+      </p>
+      
+      <div class="form-row mb-4">
+        <label>Link de Cadastro Público</label>
+        <div style="display:flex; gap:8px;">
+          <input type="text" :value="linkConvite" readonly style="font-family:monospace; font-size:12px; flex:1;">
+          <button type="button" @click="copiarLinkConvite()" class="btn btn-primary btn-sm" style="white-space:nowrap;">
+            <span x-text="conviteModal.copiado ? '✓ Copiado!' : '📋 Copiar'"></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="justify-content:space-between;">
+        <button type="button" @click="enviarConviteWhatsApp()" class="btn btn-sm" style="background-color:#25D366; color:#ffffff; font-weight:bold;">
+          💬 Enviar via WhatsApp
+        </button>
+        <button type="button" @click="conviteModal.aberto = false" class="btn btn-neutral btn-sm">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function solicitacoesCadastro() {
+  return {
+    status_filtro: 'pendente',
+    carregando: false,
+    rows: [],
+    modalOpen: false,
+    selectedId: null,
+    modalForm: {
+      nome: '',
+      nivel: 'vendedor',
+      loja: '',
+      cpf: '',
+      email: '',
+      telefone: ''
+    },
+    conviteModal: { aberto: false, copiado: false },
+    get linkConvite() {
+      return window.location.origin + '/auth/cadastrar';
+    },
+    abrirModalConvite() {
+      this.conviteModal = { aberto: true, copiado: false };
+    },
+    async copiarLinkConvite() {
+      let ok = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(this.linkConvite);
+          ok = true;
+        } catch (e) {}
+      }
+      if (!ok) {
+        const input = document.createElement('textarea');
+        input.value = this.linkConvite;
+        input.style.position = 'fixed';
+        input.style.left = '-9999px';
+        document.body.appendChild(input);
+        input.select();
+        try { ok = document.execCommand('copy'); } catch (e) {}
+        document.body.removeChild(input);
+      }
+      if (ok) {
+        this.conviteModal.copiado = true;
+        toast('Link de convite copiado!', 'success');
+        setTimeout(() => { this.conviteModal.copiado = false; }, 2000);
+      } else {
+        toast('Selecione e copie o texto manualmente.', 'error');
+      }
+    },
+    enviarConviteWhatsApp() {
+      const msg = `Olá! Acesse o link para solicitar seu cadastro no AutoDocs: ${this.linkConvite}`;
+      window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`, '_blank');
+    },
+
+    async carregar() {
+      this.carregando = true;
+      try {
+        const res = await fetch(`/usuarios/api/solicitacoes?status=${this.status_filtro}`);
+        const data = await res.json();
+        this.rows = data;
+      } catch (e) {
+        toast('Erro ao buscar solicitações de cadastro.', 'error');
+      } finally {
+        this.carregando = false;
+      }
+    },
+
+    filtrar(status) {
+      this.status_filtro = status;
+      this.carregar();
+    },
+
+    abrirAprovarModal(r) {
+      this.selectedId = r.id;
+      this.modalForm = {
+        nome: r.nome,
+        nivel: r.nivel,
+        loja: r.loja,
+        cpf: r.cpf || '',
+        email: r.email || '',
+        telefone: r.telefone || ''
+      };
+      this.modalOpen = true;
+    },
+
+    async confirmarAprovacao() {
+      try {
+        const res = await fetch(`/usuarios/api/solicitacoes/${this.selectedId}/processar`, {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            acao: 'aprovado',
+            dados: this.modalForm
+          })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast(data.msg, 'success');
+          this.modalOpen = false;
+          this.carregar();
+        } else {
+          toast(data.msg || 'Erro ao aprovar cadastro.', 'error');
+        }
+      } catch (e) {
+        toast('Erro de conexão ao processar aprovação.', 'error');
+      }
+    },
+
+    async recusar(id) {
+      if (!confirm('Deseja realmente recusar esta solicitação de cadastro? Ela será excluída permanentemente.')) {
+        return;
+      }
+      try {
+        const res = await fetch(`/usuarios/api/solicitacoes/${id}/processar`, {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            acao: 'recusado'
+          })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast(data.msg, 'success');
+          this.carregar();
+        } else {
+          toast(data.msg || 'Erro ao recusar cadastro.', 'error');
+        }
+      } catch (e) {
+        toast('Erro de conexão ao processar recusa.', 'error');
+      }
+    }
+  };
+}
+</script>
+{% endblock %}

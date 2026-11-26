@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+{% block title %}Solicitar Acesso — AutoDocs{% endblock %}
+
+{% block content %}
+<div class="flex items-center justify-center min-h-[80vh] px-4 py-8">
+  <div class="bg-[#1e1e1e] border border-[#3A3A3A] rounded-lg shadow-xl w-full max-w-lg p-6 md:p-8">
+    
+    <div class="text-center mb-6">
+      <div class="text-5xl mb-2">🚙</div>
+      <h1 class="font-bold text-xl text-[#D4AF37]">Solicitar Acesso</h1>
+      <p class="text-[#888888] text-sm mt-1">Crie sua conta pessoal. Ela ficará pendente de aprovação.</p>
+    </div>
+
+    <div x-data="signupForm()">
+      <!-- Etapa 1: Dados Pessoais -->
+      <form @submit.prevent="submit()">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+          <div class="flex flex-col">
+            <label class="text-xs font-bold text-slate-300 mb-1.5">Nome Completo *</label>
+            <input type="text" x-model="form.nome" required placeholder="Ex: João da Silva" 
+                   class="bg-[#121212] border border-[#3A3A3A] text-white rounded px-3 py-2 text-sm focus:outline-none focus:border-[#D4AF37]">
+          </div>
+
+          <div class="flex flex-col">
+            <label class="text-xs font-bold text-slate-300 mb-1.5">Perfil de Usuário *</label>
+            <select x-model="form.nivel" required
+                    class="bg-[#121212] border border-[#3A3A3A] text-white rounded px-3 py-2 text-sm focus:outline-none focus:border-[#D4AF37]">
+              <option value="vendedor">Vendedor</option>
+              <option value="acessorio">Vendedor de Acessórios</option>
+              <option value="entrega-tecnica">Entregador (Entrega Técnica)</option>
+              <option value="consultor">Consultor</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+          <div class="flex flex-col">
+            <label class="text-xs font-bold text-slate-300 mb-1.5">CPF *</label>
+            <input type="text" x-model="form.cpf" required placeholder="000.000.000-00" 
+                   @input="maskCpf($event)" maxlength="14"
+                   class="bg-[#121212] border border-[#3A3A3A] text-white rounded px-3 py-2 text-sm focus:outline-none focus:border-[#D4AF37]">
+          </div>
+
+          <div class="flex flex-col">
+            <label class="text-xs font-bold text-slate-300 mb-1.5">Loja Principal *</label>
+            <select x-model="form.loja" required
+                    class="bg-[#121212] border border-[#3A3A3A] text-white rounded px-3 py-2 text-sm focus:outline-none focus:border-[#D4AF37]">
+              <option value="">Selecione a loja...</option>
+              {% for l in lojas %}
+              <option value="{{ l }}">{{ l }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+          <div class="flex flex-col">
+            <label class="text-xs font-bold text-slate-300 mb-1.5">E-mail *</label>
+            <input type="email" x-model="form.email" required placeholder="exemplo@empresa.com.br" 
+                   class="bg-[#121212] border border-[#3A3A3A] text-white rounded px-3 py-2 text-sm focus:outline-none focus:border-[#D4AF37]">
+          </div>
+
+          <div class="flex flex-col">
+            <label class="text-xs font-bold text-slate-300 mb-1.5">Telefone/WhatsApp *</label>
+            <input type="text" x-model="form.telefone" required placeholder="(00) 90000-0000" 
+                   @input="maskTelefone($event)" maxlength="15"
+                   class="bg-[#121212] border border-[#3A3A3A] text-white rounded px-3 py-2 text-sm focus:outline-none focus:border-[#D4AF37]">
+          </div>
+        </div>
+
+        <hr class="border-[#3A3A3A] my-5">
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+          <div class="flex flex-col">
+            <label class="text-xs font-bold text-slate-300 mb-1.5">Nome de Usuário (Login) *</label>
+            <input type="text" x-model="form.login" required placeholder="Ex: joao.silva" 
+                   @input="form.login = form.login.toLowerCase().replace(/[^a-z0-9._-]/g, '')"
+                   class="bg-[#121212] border border-[#3A3A3A] text-white rounded px-3 py-2 text-sm focus:outline-none focus:border-[#D4AF37]">
+            <span class="text-[10px] text-slate-500 mt-1">Apenas letras minúsculas, números, pontos e traços.</span>
+          </div>
+
+          <div class="flex flex-col">
+            <label class="text-xs font-bold text-slate-300 mb-1.5">Senha de Acesso *</label>
+            <input type="password" x-model="form.senha" required minlength="8" placeholder="Mínimo 8 caracteres" 
+                   class="bg-[#121212] border border-[#3A3A3A] text-white rounded px-3 py-2 text-sm focus:outline-none focus:border-[#D4AF37]">
+          </div>
+        </div>
+
+        <div x-show="erro" x-cloak class="text-[#e07a7a] text-center mb-4 text-xs font-semibold" x-text="erro"></div>
+        <div x-show="sucesso" x-cloak class="text-[#6fcf97] text-center mb-4 text-xs font-semibold" x-text="sucesso"></div>
+
+        <button type="submit" :disabled="carregando" 
+                class="w-full bg-[#D4AF37] hover:bg-[#B8962E] disabled:opacity-50 text-black font-bold py-2.5 px-4 rounded text-sm transition duration-150 flex items-center justify-center gap-2 mt-4">
+          <span x-show="carregando" class="spinner border-black border-t-[#D4AF37]"></span>
+          <span x-text="carregando ? 'Enviando...' : '✓ Solicitar Cadastro'"></span>
+        </button>
+      </form>
+
+      <div class="text-center mt-6">
+        <a href="{{ url_for('auth.login_page') }}" class="text-slate-400 hover:text-white text-xs transition">← Voltar para a tela de Login</a>
+      </div>
+    </div>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function signupForm() {
+  return {
+    form: {
+      nome: '',
+      nivel: 'vendedor',
+      cpf: '',
+      loja: '',
+      email: '',
+      telefone: '',
+      login: '',
+      senha: ''
+    },
+    erro: '',
+    sucesso: '',
+    carregando: false,
+
+    maskCpf(e) {
+      let v = e.target.value.replace(/\D/g, "");
+      if (v.length > 11) v = v.substring(0, 11);
+      if (v.length > 9) {
+        v = v.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+      } else if (v.length > 6) {
+        v = v.replace(/^(\d{3})(\d{3})(\d{0,3})$/, "$1.$2.$3");
+      } else if (v.length > 3) {
+        v = v.replace(/^(\d{3})(\d{0,3})$/, "$1.$2");
+      }
+      this.form.cpf = v;
+    },
+
+    maskTelefone(e) {
+      let v = e.target.value.replace(/\D/g, "");
+      if (v.length > 11) v = v.substring(0, 11);
+      if (v.length > 10) {
+        v = v.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3");
+      } else if (v.length > 6) {
+        v = v.replace(/^(\d{2})(\d{4})(\d{0,4})$/, "($1) $2-$3");
+      } else if (v.length > 2) {
+        v = v.replace(/^(\d{2})(\d{0,5})$/, "($1) $2");
+      }
+      this.form.telefone = v;
+    },
+
+    async submit() {
+      if (!this.form.loja) {
+        this.erro = 'Por favor, selecione sua loja principal.';
+        return;
+      }
+      this.carregando = true;
+      this.erro = '';
+      this.sucesso = '';
+
+      try {
+        const res = await fetch('/auth/cadastrar', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrfToken(),
+          },
+          body: JSON.stringify(this.form)
+        });
+        
+        const data = await res.json();
+        if (data.ok) {
+          this.sucesso = data.msg;
+          // Limpa formulário
+          this.form = {
+            nome: '',
+            nivel: 'vendedor',
+            cpf: '',
+            loja: '',
+            email: '',
+            telefone: '',
+            login: '',
+            senha: ''
+          };
+          setTimeout(() => {
+            window.location.href = '/auth/login';
+          }, 4000);
+        } else {
+          this.erro = data.msg || 'Falha ao solicitar cadastro.';
+        }
+      } catch (e) {
+        this.erro = 'Erro de rede. Verifique sua conexão e tente novamente.';
+      } finally {
+        this.carregando = false;
+      }
+    }
+  };
+}
+</script>
+{% endblock %}

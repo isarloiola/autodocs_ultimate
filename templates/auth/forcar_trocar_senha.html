@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Alteração de Senha Obrigatória — AutoDocs{% endblock %}
+
+{% block content %}
+<div class="flex-center" style="min-height: 75vh;">
+  <div class="card" style="width: 400px; border-top: 4px solid var(--danger-color, #F44336);">
+
+    <div class="text-center mb-6">
+      <div style="font-size: 52px; margin-bottom: 8px;">🔒</div>
+      <h1 class="font-bold" style="font-size: 18px; color: var(--danger-color, #F44336);">Troca de Senha Obrigatória</h1>
+      <p class="text-muted text-sm mt-1" style="line-height: 1.4;">
+        Por motivos de segurança (padrões internacionais OWASP), você deve alterar sua senha padrão antes de continuar.
+      </p>
+    </div>
+
+    <div x-data="forcePasswordForm()">
+      <div class="form-row mb-4">
+        <label>Senha Atual</label>
+        <input type="password" x-model="form.senha_atual" @keyup.enter="submit()"
+               placeholder="Sua senha atual" autofocus>
+      </div>
+
+      <div class="form-row mb-4">
+        <label>Nova Senha (mínimo 8 caracteres)</label>
+        <input type="password" x-model="form.nova_senha" @keyup.enter="submit()"
+               placeholder="Nova senha forte">
+      </div>
+
+      <div class="form-row mb-6">
+        <label>Confirmar Nova Senha</label>
+        <input type="password" x-model="form.confirmar" @keyup.enter="submit()"
+               placeholder="Digite novamente a nova senha">
+      </div>
+
+      <div x-show="erro" x-cloak class="text-danger text-center mb-4 text-sm" x-text="erro"></div>
+      <div x-show="sucesso" x-cloak class="text-success text-center mb-4 text-sm" x-text="sucesso"></div>
+
+      <div class="flex-col gap-2">
+        <button @click="submit()" :disabled="carregando" class="btn btn-primary btn-full" style="background-color: var(--jeep-gold); border-color: var(--jeep-gold); color: black;">
+          <span x-show="carregando" class="spinner"></span>
+          <span x-text="carregando ? 'Alterando...' : '💾 Salvar Nova Senha'"></span>
+        </button>
+
+        <a href="/auth/logout" class="btn btn-muted btn-full text-center mt-2" style="background-color: #333; color: #888; text-decoration: none; display: block; padding: 10px 0;">
+          ✕ Sair do Sistema
+        </a>
+      </div>
+    </div>
+
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function forcePasswordForm() {
+  return {
+    form: { senha_atual: '', nova_senha: '', confirmar: '' },
+    erro: '',
+    sucesso: '',
+    carregando: false,
+
+    async submit() {
+      if (!this.form.senha_atual || !this.form.nova_senha || !this.form.confirmar) {
+        this.erro = 'Preencha todos os campos.';
+        return;
+      }
+      if (this.form.nova_senha.length < 8) {
+        this.erro = 'A nova senha deve possuir no mínimo 8 caracteres.';
+        return;
+      }
+      const fracos = ['admin123', '123456', 'senha123', 'auto123'];
+      if (fracos.includes(this.form.nova_senha.toLowerCase())) {
+        this.erro = 'Esta nova senha é muito comum e fraca. Escolha outra.';
+        return;
+      }
+      if (this.form.nova_senha !== this.form.confirmar) {
+        this.erro = 'A confirmação não coincide com a nova senha.';
+        return;
+      }
+      this.carregando = true;
+      this.erro = '';
+      this.sucesso = '';
+      try {
+        const res = await fetch('/auth/trocar-senha', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrfToken(),
+          },
+          body: JSON.stringify(this.form),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          this.sucesso = 'Senha alterada com sucesso! Redirecionando...';
+          setTimeout(() => {
+            window.location.href = '/entregas/';
+          }, 1500);
+        } else {
+          this.erro = data.msg || 'Erro ao alterar a senha.';
+        }
+      } catch(e) {
+        this.erro = 'Erro de conexão. Tente novamente.';
+      } finally {
+        this.carregando = false;
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

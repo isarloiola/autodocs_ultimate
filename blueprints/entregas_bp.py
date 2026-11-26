@@ -1,0 +1,735 @@
+"""
+blueprints/entregas_bp.py — CRUD completo de entregas
+"""
+from flask import Blueprint, request, jsonify, render_template, session
+from blueprints.auth_bp import login_required, perm_required
+from core.db import get_db_conn
+from core.paths import PASTA_ARQUIVOS as PASTA_ARQ
+from core.security import autorizar_acesso_entrega, get_current_user
+from core.text_utils import converter_data_iso_para_br
+from services.database import (
+    buscar_entregas, buscar_registro_completo,
+    salvar_entrega, atualizar_entrega_existente,
+    excluir_entrega, mudar_status_entrega,
+    get_config, buscar_campos_extras_entregas, buscar_contato_vendedor,
+)
+import os as _os, logging
+
+entregas_bp = Blueprint("entregas", __name__, url_prefix="/entregas")
+logger      = logging.getLogger("autodocs.entregas")
+
+_CAMPOS_TEXT = [
+    "veiculo", "cor", "chassi", "tipo_proposta", "proposta", "vendedor",
+    "vu", "acessorios", "nome", "cpfcnpj", "telefone", "endereco",
+    "cep", "cidade", "estado", "observacoes",
+]
+
+
+def _upper_campos(dados: dict) -> dict:
+    for campo in _CAMPOS_TEXT:
+        if dados.get(campo):
+            dados[campo] = str(dados[campo]).upper()
+    return dados
+
+
+def _sincronizar_contato(dados: dict):
+    try:
+        from services.contacts_db import listar_contatos, inserir_contato, atualizar_contato
+        nome = (dados.get("nome") or "").strip()
+        if not nome:
+            return
+        telefone = (dados.get("telefone") or "").strip()
+        email    = (dados.get("email")    or "").strip()
+        cpfcnpj  = (dados.get("cpfcnpj")  or "").strip()
+        endereco = (dados.get("endereco") or "").strip()
+        cep      = (dados.get("cep")      or "").strip()
+        cidade   = (dados.get("cidade")   or "").strip()
+        estado   = (dados.get("estado")   or "").strip()
+        existentes = listar_contatos(tipo="Cliente", termo=nome)
+        exatos = [c for c in existentes if c["nome"].upper() == nome.upper()]
+        if exatos:
+            c = exatos[0]
+            atualizar_contato(
+                c["id"], nome, "Cliente",
+                telefone or c["telefone"],
+                email    or c["email"],
+                c["preferencia"], c.get("observacoes", ""),
+                endereco or c.get("endereco", ""),
+                cep      or c.get("cep", ""),
+                cidade   or c.get("cidade", ""),
+                estado   or c.get("estado", ""),
+                cpfcnpj  or c.get("cpfcnpj", ""),
+            )
+        else:
+            inserir_contato(nome=nome, tipo="Cliente", telefone=telefone,
+                            email=email, preferencia="Ambos",
+                            endereco=endereco, cep=cep, cidade=cidade, estado=estado,
+                            cpfcnpj=cpfcnpj)
+    except Exception as e:
+        logger.warning(f"Erro ao sincronizar contato do cliente: {e}")
+
+
+@entregas_bp.get("/api/veiculos")
+@login_required
+def api_veiculos():
+    """Lê subpastas de veículos do disco — reflete edições feitas no Explorer."""
+    loja = session.get("loja", "")
+    if loja:
+        pasta = _os.path.join(PASTA_ARQ, loja)
+        if not _os.path.exists(pasta):
+            return jsonify([])
+        return jsonify(sorted([f.name for f in _os.scandir(pasta) if f.is_dir()]))
+
+    # Sem loja (admin/consultor): agrega veículos de todas as subpastas de loja
+    nomes: set[str] = set()
+    if _os.path.exists(PASTA_ARQ):
+        for entrada in _os.scandir(PASTA_ARQ):
+            if not entrada.is_dir():
+                continue
+            tem_docx = any(
+                f.is_file() and f.name.endswith(".docx")
+                for f in _os.scandir(entrada.path)
+            )
+            if tem_docx:
+                nomes.add(entrada.name)          # pasta de veículo legado
+            else:
+                for v in _os.scandir(entrada.path):
+                    if v.is_dir():
+                        nomes.add(v.name)        # pasta de veículo dentro de loja
+    return jsonify(sorted(nomes))
+
+
+@entregas_bp.get("/api/vendedores-disponiveis")
+@login_required
+def api_vendedores_disponiveis():
+    """Retorna vendedores (com conta + temporários da loja) para o formulário de entrega."""
+    from services.auth import get_vendedores_disponiveis_para
+    user = get_current_user() or {}
+    nivel = user.get("nivel", "vendedor")
+    nome = user.get("nome", "")
+    if nivel in ("admin", "consultor"):
+        loja = (request.args.get("loja") or "").strip()
+    elif nivel == "entrega-tecnica":
+        loja = (user.get("loja") or "").strip()
+    else:
+        loja = ""
+    return jsonify(get_vendedores_disponiveis_para(nivel, nome, loja=loja))
+
+
+@entregas_bp.get("/api/vendedores-temporarios")
+@perm_required("criar_vendedor")
+def api_vendedores_temporarios():
+    """Lista vendedores temporários (sem conta ativa) presentes nas entregas e contas de destino."""
+    from services.auth import listar_contas_vendedores
+    from services.database import get_vendedores_com_contagem
+
+    user = get_current_user() or {}
+    nivel = user.get("nivel", "")
+    if nivel == "admin":
+        loja_escopo = (request.args.get("loja") or "").strip().upper() or None
+    elif nivel == "entrega-tecnica":
+        loja_escopo = (user.get("loja") or "").strip().upper()
+        if not loja_escopo:
+            return jsonify({"temporarios": [], "contas": []})
+    else:
+        return jsonify({"ok": False, "msg": "Sem permissão."}), 403
+
+    contagens = get_vendedores_com_contagem(loja_filtro=loja_escopo)
+    with get_db_conn() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT UPPER(TRIM(nome)) FROM usuarios WHERE ativo=1")
+        nomes_contas = {row[0] for row in cur.fetchall() if row[0]}
+
+    temporarios = [
+        {"nome": nome_v, "total": total}
+        for nome_v, total in contagens
+        if nome_v not in nomes_contas
+    ]
+    contas = listar_contas_vendedores(loja_filtro=loja_escopo)
+    return jsonify({"temporarios": temporarios, "contas": contas})
+
+
+@entregas_bp.post("/api/vendedores-temporarios/migrar")
+@perm_required("criar_vendedor")
+def api_migrar_vendedores_temporarios():
+    """Migra entregas de vendedores temporários para uma conta de usuário oficial."""
+    from services.auth import buscar_usuario, _usuario_pertence_a_loja
+    from services.database import mesclar_vendedor
+
+    body = request.get_json(silent=True) or {}
+    origens = body.get("origens")
+    if not isinstance(origens, list) or not [o for o in origens if str(o or "").strip()]:
+        return jsonify({"ok": False, "msg": "Selecione ao menos um vendedor temporário."}), 400
+
+    try:
+        destino_id = int(body.get("destino_usuario_id"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "msg": "Selecione o vendedor com conta de destino."}), 400
+
+    destino = buscar_usuario(destino_id)
+    if not destino or not destino.get("ativo"):
+        return jsonify({"ok": False, "msg": "Conta de vendedor de destino não encontrada ou inativa."}), 404
+    if destino.get("nivel") not in ("vendedor", "entrega-tecnica", "consultor"):
+        return jsonify({"ok": False, "msg": "Conta de destino inválida para atribuição de vendas."}), 400
+
+    user = get_current_user() or {}
+    nivel = user.get("nivel", "")
+    if nivel == "entrega-tecnica":
+        loja_escopo = (user.get("loja") or "").strip().upper()
+        if not loja_escopo:
+            return jsonify({"ok": False, "msg": "Usuário sem loja vinculada."}), 403
+        if not _usuario_pertence_a_loja(destino.get("nivel", ""), destino.get("loja", ""), loja_escopo):
+            return jsonify({"ok": False, "msg": "Acesso negado: conta de destino pertence a outra loja."}), 403
+    elif nivel == "admin":
+        loja_escopo = (body.get("loja") or "").strip().upper() or None
+    else:
+        return jsonify({"ok": False, "msg": "Sem permissão."}), 403
+
+    origens_limpas = [str(o).strip() for o in origens if str(o or "").strip()]
+    atualizados = mesclar_vendedor(origens_limpas, destino["nome"], loja_filtro=loja_escopo)
+    return jsonify({
+        "ok": True,
+        "atualizados": atualizados,
+        "destino": destino["nome"].strip().upper(),
+    })
+
+
+# ── Páginas ───────────────────────────────────────────────────────────
+
+def _lojas_visiveis_ui() -> list[str]:
+    """Retorna lojas disponíveis para dropdown de filtro na UI conforme o perfil."""
+    user = get_current_user() or {}
+    nivel = user.get("nivel", "")
+    if nivel == "admin":
+        from services.database import get_lojas_disponiveis
+        return get_lojas_disponiveis()
+    if nivel in ("consultor", "acessorio"):
+        lojas_user = user.get("lojas")
+        if lojas_user is None:
+            from services.database import get_lojas_disponiveis
+            return get_lojas_disponiveis()
+        return list(lojas_user)
+    return []
+
+
+@entregas_bp.get("/")
+@login_required
+def lista():
+    loja = session.get("loja", "")
+    pasta = _os.path.join(PASTA_ARQ, loja) if (loja and "," not in loja and loja != "*") else PASTA_ARQ
+    veiculos = []
+    if _os.path.exists(pasta):
+        veiculos = sorted([f.name.upper() for f in _os.scandir(pasta) if f.is_dir()])
+    horarios = [f"{h:02d}:{m:02d}" for h in range(8, 19) for m in (0, 30)]
+    estados  = ["RJ","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS",
+                "MG","PA","PB","PR","PE","PI","AC","RN","RS","RO","RR","SC",
+                "SP","SE","TO"]
+    lojas = _lojas_visiveis_ui()
+    from services.database import obter_tipos_proposta_existentes
+    return render_template("entregas/lista.html",
+                           veiculos=veiculos,
+                           horarios=horarios,
+                           estados=estados,
+                           lojas=lojas,
+                           tipos_proposta=obter_tipos_proposta_existentes())
+
+
+@entregas_bp.get("/entregues")
+@login_required
+def entregues():
+    user = get_current_user() or {}
+    return render_template(
+        "entregues/lista.html",
+        lojas=_lojas_visiveis_ui(),
+        usuario_telefone=user.get("telefone", ""),
+    )
+
+
+# ── API JSON ──────────────────────────────────────────────────────────
+
+@entregas_bp.get("/api/")
+@login_required
+def api_listar():
+    status      = request.args.get("status", "agendado")
+    data_filtro = request.args.get("data")
+    termo       = request.args.get("q")
+    mostrar_todos = request.args.get("mostrar_todos") == "1"
+
+    # Convert YYYY-MM-DD → DD/MM/YYYY (input[type=date] sends ISO format)
+    if data_filtro and "-" in data_filtro:
+        data_filtro = converter_data_iso_para_br(data_filtro)
+
+    user = get_current_user()
+    nivel = user.get("nivel", "vendedor")
+    nome  = user.get("nome", "")
+    loja_user = (user.get("loja") or "").strip()
+
+    nome_usuario   = None
+    gerente_nomes  = None
+    nomes_equipe   = None
+    gerente_filtro = None
+    loja_filtro    = None
+
+    loja_filtro_url = request.args.get("loja") or None
+
+    if nivel == "admin":
+        if loja_filtro_url:
+            loja_filtro = loja_filtro_url
+    elif nivel == "entrega-tecnica":
+        # Entregador só vê entregas da própria loja (fail-closed se sem loja)
+        if not loja_user:
+            return jsonify([])
+        loja_filtro = loja_user
+    elif nivel in ("consultor", "acessorio"):
+        lojas_user = user.get("lojas")
+        if loja_filtro_url:
+            loja_req = loja_filtro_url.strip().upper()
+            if lojas_user is not None and loja_req not in lojas_user:
+                return jsonify([])
+            loja_filtro = loja_req
+        else:
+            loja_filtro = lojas_user  # None = todas, [] = nenhuma, list = especificas
+    else:
+        # Vendedor só vê as próprias entregas
+        nome_usuario = nome
+
+    rows = buscar_entregas(
+        status=status, data_filtro=data_filtro,
+        termo_busca=termo,
+        nome_usuario=nome_usuario,
+        gerente_nomes=gerente_nomes,
+        nomes_equipe=nomes_equipe,
+        gerente_filtro=gerente_filtro,
+        loja_filtro=loja_filtro,
+        ordenar_desc=(status == "entregue"),
+    )
+
+    extra_map = {}
+    if rows:
+        try:
+            extra_map = buscar_campos_extras_entregas([r[0] for r in rows])
+        except Exception as e:
+            logger.warning(f"Erro ao buscar campos extras: {e}")
+
+    ret = []
+    for r in rows:
+        eid = r[0]
+        extra = extra_map.get(eid, {
+            "fordpass": 0, "revisao": 0, "pendencias": "", "sales": 0,
+            "pend_financeiro": 0, "pend_oficina": 0, "acessorios": "", "acessorios_ok": 0,
+            "forms_enviado": 0,
+        })
+        ret.append({
+            "id":      r[0],
+            "hora":    r[1],
+            "data":    r[2],
+            "veiculo": r[3],
+            "cliente": r[4],
+            "chassi":  r[5],
+            "vendedor": r[6],
+            "status":  r[7],
+            "loja":    r[8],
+            "fordpass": extra["fordpass"],
+            "revisao": extra["revisao"],
+            "pendencias": extra["pendencias"],
+            "sales": extra["sales"],
+            "pend_financeiro": extra["pend_financeiro"],
+            "pend_oficina": extra["pend_oficina"],
+            "acessorios": extra.get("acessorios", ""),
+            "acessorios_ok": extra.get("acessorios_ok", 0),
+            "forms_enviado": extra.get("forms_enviado", 0),
+        })
+    return jsonify(ret)
+
+
+@entregas_bp.get("/api/<int:id>")
+@login_required
+def api_get(id):
+    dados = buscar_registro_completo(id)
+    if not dados:
+        return jsonify({"ok": False, "msg": "Não encontrado"}), 404
+    if not autorizar_acesso_entrega(dados, get_current_user()):
+        return jsonify({"ok": False, "msg": "Acesso negado a esta entrega"}), 403
+        
+    vendedor_nome = (dados.get("vendedor") or "").strip()
+    vendedor_telefone, vendedor_email = ("", "")
+    if vendedor_nome:
+        try:
+            vendedor_telefone, vendedor_email = buscar_contato_vendedor(vendedor_nome)
+        except Exception:
+            pass
+            
+    dados["vendedor_telefone"] = vendedor_telefone
+    dados["vendedor_email"] = vendedor_email
+    return jsonify(dados)
+
+
+@entregas_bp.post("/api/")
+@perm_required("criar_entrega")
+def api_criar():
+    dados = request.get_json()
+    user = get_current_user() or {}
+    nivel = user.get("nivel", "vendedor")
+    nome_u = user.get("nome", "")
+    loja_u = user.get("loja", "")
+    # Vendedor só pode criar com seu próprio nome
+    if nivel == "vendedor":
+        dados["vendedor"] = nome_u.upper()
+    # Stampa a loja do criador na entrega
+    dados.setdefault("loja", loja_u)
+    # Stampa o gerente responsável para isolar visibilidade
+    if nivel == "entrega-tecnica":
+        dados["gerente"] = nome_u
+    elif nivel == "vendedor":
+        from services.auth import get_gerentes_do_vendedor
+        gerentes = get_gerentes_do_vendedor(nome_u)
+        dados["gerente"] = gerentes[0] if gerentes else ""
+    _upper_campos(dados)
+
+    ok, msg = salvar_entrega(dados, modo="novo",
+                             status_alvo=dados.get("status_alvo", "agendado"))
+    if not ok and msg.startswith("DUPLICADO:"):
+        id_dup = int(msg.split(":")[1])
+        return jsonify({"ok": False, "msg": "DUPLICADO", "id_existente": id_dup}), 409
+    if ok:
+        _sincronizar_contato(dados)
+    return jsonify({"ok": ok, "msg": msg}), (200 if ok else 400)
+
+
+@entregas_bp.post("/api/extrair-pdf")
+@perm_required("criar_entrega")
+def api_extrair_pdf():
+    """Extrai dados de Nota Fiscal (DANFE) ou Proposta em PDF para preencher o formulário."""
+    if "file" not in request.files:
+        return jsonify({"ok": False, "erro": "Nenhum arquivo enviado."}), 400
+
+    file = request.files["file"]
+    if not (file.filename or "").lower().endswith(".pdf"):
+        return jsonify({"ok": False, "erro": "Apenas PDFs são aceitos."}), 400
+
+    conteudo = file.read()
+    if len(conteudo) > 15 * 1024 * 1024:
+        return jsonify({"ok": False, "erro": "Arquivo muito grande (máx. 15 MB)."}), 400
+
+    from services.pdf_extractor import extract_data_from_pdf
+    extraido = extract_data_from_pdf(conteudo)
+    if "erro" in extraido:
+        if extraido["erro"] == "scanned":
+            erro_msg = (
+                "⚠️ O arquivo enviado é uma imagem/foto escaneada e não possui texto digital legível. "
+                "Por favor, faça upload de um PDF digital legível ou digite as informações manualmente."
+            )
+        else:
+            erro_msg = extraido["erro"]
+        return jsonify({"ok": False, "erro": erro_msg, "campos": {}}), 422
+
+    _CAMPOS_VALIDOS = (
+        "nome", "cpfcnpj", "veiculo", "veiculo_bruto", "proposta",
+        "telefone", "email", "chassi", "cor", "endereco", "cep",
+        "cidade", "estado", "vendedor", "emplacamento", "acessorios",
+        "tipo_proposta",
+    )
+    campos = {
+        k: v for k, v in extraido.items()
+        if k in _CAMPOS_VALIDOS and (v or v == 0) and v != ""
+    }
+    if not campos:
+        return jsonify({"ok": False, "erro": "Nenhum campo reconhecido no PDF.", "campos": {}}), 422
+
+    return jsonify({"ok": True, "campos": campos})
+
+
+@entregas_bp.post("/api/<int:id>/sobrescrever")
+@perm_required("editar_entrega")
+def api_sobrescrever(id):
+    dados = request.get_json()
+    ok, msg = atualizar_entrega_existente(dados, id)
+    return jsonify({"ok": ok, "msg": msg})
+
+
+@entregas_bp.put("/api/<int:id>")
+@perm_required("editar_entrega")
+def api_editar(id):
+    dados = request.get_json()
+    _upper_campos(dados)
+    ok, msg = salvar_entrega(dados, modo="editar", id_registro=id)
+    if ok:
+        _sincronizar_contato(dados)
+    return jsonify({"ok": ok, "msg": msg}), (200 if ok else 400)
+
+
+@entregas_bp.delete("/api/<int:id>")
+@perm_required("excluir_entrega")
+def api_excluir(id):
+    reg    = buscar_registro_completo(id)
+    if not reg:
+        return jsonify({"ok": False, "msg": "Não encontrado"}), 404
+    if not autorizar_acesso_entrega(reg, get_current_user()):
+        return jsonify({"ok": False, "msg": "Acesso negado a esta entrega"}), 403
+    chassi = reg.get("chassi", "")
+    ok     = excluir_entrega(id, chassi)
+    return jsonify({"ok": ok})
+
+
+@entregas_bp.post("/api/<int:id>/entregar")
+@perm_required("entregar_veiculo")
+def api_entregar(id):
+    reg = buscar_registro_completo(id)
+    if not reg:
+        return jsonify({"ok": False, "msg": "Não encontrado"}), 404
+    if not autorizar_acesso_entrega(reg, get_current_user()):
+        return jsonify({"ok": False, "msg": "Acesso negado a esta entrega"}), 403
+    ok = mudar_status_entrega(id, "entregue")
+    return jsonify({"ok": ok})
+
+
+@entregas_bp.post("/api/<int:id>/retornar")
+@perm_required("editar_entrega")
+def api_retornar(id):
+    reg = buscar_registro_completo(id)
+    if not reg:
+        return jsonify({"ok": False, "msg": "Não encontrado"}), 404
+    if not autorizar_acesso_entrega(reg, get_current_user()):
+        return jsonify({"ok": False, "msg": "Acesso negado a esta entrega"}), 403
+    ok = mudar_status_entrega(id, "agendado")
+    return jsonify({"ok": ok})
+
+
+@entregas_bp.post("/api/enviar-forms")
+@perm_required("enviar_forms")
+def api_enviar_forms():
+    """Envia uma ou mais entregas diretamente para o Google Forms da loja."""
+    body = request.get_json(silent=True) or {}
+    raw_ids = body.get("ids")
+    if raw_ids is None and body.get("id") is not None:
+        raw_ids = [body.get("id")]
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return jsonify({"ok": False, "msg": "Informe ao menos uma entrega para envio."}), 400
+
+    ids_validos: list[int] = []
+    for item in raw_ids:
+        try:
+            eid = int(item)
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "msg": "ID de entrega inválido."}), 400
+        if eid not in ids_validos:
+            ids_validos.append(eid)
+
+    user = get_current_user()
+    for eid in ids_validos:
+        reg = buscar_registro_completo(eid)
+        if not reg:
+            return jsonify({"ok": False, "msg": f"Entrega #{eid} não encontrada."}), 404
+        if not autorizar_acesso_entrega(reg, user):
+            return jsonify({"ok": False, "msg": f"Acesso negado à entrega #{eid}."}), 403
+
+    entregador = (body.get("entregador") or (user or {}).get("nome") or "").strip()
+    if not entregador:
+        return jsonify({"ok": False, "msg": "Informe o nome do responsável pela entrega."}), 400
+    telefone_entregador = (body.get("telefone_entregador") or (user or {}).get("telefone") or "").strip()
+
+    _OPCOES_PERMITIDAS = (
+        "genero",
+        "teste_drive",
+        "recomendaria",
+        "status_entrega_forms",
+        "nota_1",
+        "nota_2",
+        "nota_4",
+        "observacoes_forms",
+    )
+    opcoes = {}
+    for k in _OPCOES_PERMITIDAS:
+        if k in body and body[k] is not None:
+            opcoes[k] = str(body[k]).strip() if k != "observacoes_forms" else str(body[k])
+
+    from services.forms_sender import enviar_lote
+    res = enviar_lote(
+        ids_validos,
+        loja="",
+        entregador=entregador,
+        telefone_entregador=telefone_entregador,
+        opcoes=opcoes,
+    )
+    ok_geral = res["erros"] == 0 and res["sucessos"] > 0
+    return jsonify({"ok": ok_geral, **res}), (200 if res["sucessos"] > 0 else 502)
+
+
+@entregas_bp.get("/api/exportar")
+@perm_required("exportar_dados")
+def api_exportar():
+    """Retorna CSV dos IDs solicitados."""
+    import csv, io
+    ids_raw = request.args.get("ids", "")
+    if not ids_raw:
+        return jsonify({"ok": False, "msg": "IDs não informados"}), 400
+
+    ids = [int(x) for x in ids_raw.split(",") if x.strip().isdigit()]
+    if not ids:
+        return jsonify({"ok": False, "msg": "Nenhum ID válido informado"}), 400
+
+    with get_db_conn() as conn:
+        cur = conn.cursor()
+        ph  = ",".join("?" for _ in ids)
+        cur.execute(f"SELECT * FROM entregas WHERE id IN ({ph})", ids)
+        cols = [d[0] for d in cur.description]
+        rows = cur.fetchall()
+
+    user = get_current_user()
+    idx_loja = cols.index("loja") if "loja" in cols else None
+    idx_vend = cols.index("vendedor") if "vendedor" in cols else None
+    rows = [
+        r for r in rows
+        if autorizar_acesso_entrega({
+            "loja": r[idx_loja] if idx_loja is not None else "",
+            "vendedor": r[idx_vend] if idx_vend is not None else "",
+        }, user)
+    ]
+
+    buf = io.StringIO()
+    w   = csv.writer(buf, delimiter=";")
+    w.writerow(cols)
+    w.writerows(rows)
+    buf.seek(0)
+
+    from flask import Response
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=exportacao.csv"}
+    )
+
+
+@entregas_bp.put("/api/<int:id>/campo")
+@login_required
+def api_atualizar_campo(id):
+    user = get_current_user()
+    perms = set(user.get("perms", [])) if user else set()
+    dados = request.get_json() or {}
+    campo = dados.get("campo")
+    valor = dados.get("valor")
+    if not campo:
+        return jsonify({"ok": False, "msg": "Campo não informado"}), 400
+
+    from services.database import atualizar_campo_entrega, _CAMPOS_INLINE
+    if campo not in _CAMPOS_INLINE:
+        return jsonify({"ok": False, "msg": f"Campo '{campo}' não é editável inline."}), 400
+
+    if campo in ("acessorios", "acessorios_ok"):
+        if "editar_acessorios" not in perms and "editar_entrega" not in perms:
+            return jsonify({"ok": False, "msg": "Sem permissão: editar_acessorios"}), 403
+        if campo == "acessorios":
+            valor = str(valor or "").strip().upper()
+        else:
+            valor = 1 if valor in (1, True, "1", "true", "True") else 0
+    elif "editar_entrega" not in perms:
+        return jsonify({"ok": False, "msg": "Sem permissão: editar_entrega"}), 403
+
+    reg = buscar_registro_completo(id)
+    if not reg:
+        return jsonify({"ok": False, "msg": "Não encontrado"}), 404
+    if not autorizar_acesso_entrega(reg, user):
+        return jsonify({"ok": False, "msg": "Acesso negado a esta entrega"}), 403
+
+    ok = atualizar_campo_entrega(id, campo, valor)
+    return jsonify({"ok": ok})
+
+
+@entregas_bp.post("/api/<int:id>/resolver")
+@perm_required("editar_entrega")
+def api_resolver_pendencias(id):
+    from services.database import resolver_pendencias_entrega
+    ok = resolver_pendencias_entrega(id)
+    return jsonify({"ok": ok})
+
+
+@entregas_bp.get("/revisoes")
+@login_required
+def revisoes():
+    return render_template("entregas/revisoes.html", lojas=_lojas_visiveis_ui())
+
+
+def _filtrar_rows_por_escopo(rows: list[dict], loja_param: str | None = None) -> list[dict]:
+    user = get_current_user()
+    nivel = user.get("nivel", "")
+    loja = (user.get("loja") or "").strip().upper()
+    nome = (user.get("nome") or "").strip().upper()
+
+    if nivel == "admin":
+        if loja_param:
+            return [r for r in rows if (r.get("loja") or "").strip().upper() == loja_param.strip().upper()]
+        return rows
+    if nivel == "entrega-tecnica":
+        if not loja:
+            return []
+        return [r for r in rows if (r.get("loja") or "").strip().upper() == loja]
+    if nivel in ("consultor", "acessorio"):
+        lojas_user = user.get("lojas")
+        if loja_param:
+            lp = loja_param.strip().upper()
+            if lojas_user is not None and lp not in lojas_user:
+                return []
+            return [r for r in rows if (r.get("loja") or "").strip().upper() == lp]
+        if lojas_user is None:
+            return rows
+        return [r for r in rows if (r.get("loja") or "").strip().upper() in lojas_user]
+    return [r for r in rows if (r.get("vendedor") or "").strip().upper() == nome]
+
+
+@entregas_bp.get("/api/revisoes-pendentes")
+@login_required
+def api_revisoes_pendentes():
+    from services.database import get_revisoes_pendentes
+    return jsonify(_filtrar_rows_por_escopo(get_revisoes_pendentes(), request.args.get("loja")))
+
+
+@entregas_bp.get("/pendencias")
+@login_required
+def pendencias():
+    return render_template("entregas/pendencias.html", lojas=_lojas_visiveis_ui())
+
+
+@entregas_bp.get("/api/pendencias-entregues")
+@login_required
+def api_pendencias_entregues():
+    from services.database import get_pendencias_entregues
+    return jsonify(_filtrar_rows_por_escopo(get_pendencias_entregues(), request.args.get("loja")))
+
+
+@entregas_bp.get("/api/pendencias-exportar")
+@login_required
+def api_pendencias_exportar():
+    import csv, io
+    from services.database import get_pendencias_entregues
+    rows = _filtrar_rows_por_escopo(get_pendencias_entregues(), request.args.get("loja"))
+        
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    w.writerow(["ID", "Data", "Hora", "Veiculo", "Cliente", "Chassi", "Vendedor", "Pendencias"])
+    for r in rows:
+        w.writerow([
+            r.get("id"), r.get("data_entrega"), r.get("hora"), r.get("veiculo"),
+            r.get("nome"), r.get("chassi"), r.get("vendedor"), r.get("pendencias")
+        ])
+    buf.seek(0)
+    
+    from flask import Response
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=relatorio_pendencias.csv"}
+    )
+
+
+@entregas_bp.get("/relatorio-impressao")
+@login_required
+def relatorio_impressao():
+    from services.database import get_pendencias_entregues
+    loja_param = request.args.get("loja")
+    rows = _filtrar_rows_por_escopo(get_pendencias_entregues(), loja_param)
+    loja = session.get("loja", "")
+
+    from datetime import datetime
+    data_geracao = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+
+    return render_template("entregas/relatorio_pendencias.html", rows=rows, data_geracao=data_geracao, loja_selecionada=loja_param or loja or "Todas")

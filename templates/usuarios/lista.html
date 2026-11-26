@@ -1,0 +1,497 @@
+{% extends "base.html" %}
+{% block title %}Usuários — AutoDocs{% endblock %}
+
+{% block content %}
+<div x-data="usuarios()" x-init="init()">
+
+  <!-- Cabeçalho -->
+  <div class="flex items-center gap-4 mb-4">
+    <h1 class="text-gold font-bold" style="font-size:16px;">👥 Gerenciamento de Usuários</h1>
+    <div style="margin-left:auto; display:flex; gap:8px;">
+      <button @click="aba = 'usuarios'" class="btn btn-sm"
+              :class="aba === 'usuarios' ? 'btn-primary' : 'btn-neutral'">Usuários</button>
+      <button @click="aba = 'logs'; carregarLogs()" class="btn btn-sm"
+              :class="aba === 'logs' ? 'btn-primary' : 'btn-neutral'">📋 Logs de Acesso</button>
+      <button x-show="aba === 'usuarios'" @click="abrirModalConvite()"
+              class="btn btn-neutral btn-sm" style="border: 1px solid var(--jeep-gold); color: var(--jeep-gold);">🔗 Link de Convite</button>
+      <button x-show="aba === 'usuarios'" @click="abrirModal()"
+              class="btn btn-primary btn-sm">＋ Novo Usuário</button>
+    </div>
+  </div>
+
+  <!-- Aba: Usuários -->
+  <div x-show="aba === 'usuarios'">
+    <!-- Busca -->
+    <div class="card mb-3">
+      <input type="text" x-model="busca" placeholder="Buscar por nome, login ou nível..."
+             style="width:100%; max-width:400px;">
+    </div>
+
+    <div class="table-wrapper">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Nome</th>
+            <th>Login</th>
+            <th>Nível</th>
+            <th>Loja</th>
+            <th>Entrega Técnica</th>
+            <th>Status</th>
+            <th>Último Login</th>
+            <th class="text-center">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-if="filtrados.length === 0">
+            <tr>
+              <td colspan="9" class="text-center text-muted" style="padding:24px;">
+                Nenhum usuário encontrado.
+              </td>
+            </tr>
+          </template>
+          <template x-for="u in filtrados" :key="u.id">
+            <tr>
+              <td class="text-muted text-xs" x-text="u.id"></td>
+              <td x-text="u.nome"></td>
+              <td class="font-mono text-xs" x-text="u.login"></td>
+              <td>
+                <span class="badge"
+                  :class="{
+                    'badge-cancelado': u.nivel === 'admin',
+                    'badge-entregue':  u.nivel === 'entrega-tecnica',
+                    'badge-agendado':  u.nivel === 'consultor' || u.nivel === 'vendedor',
+                  }"
+                  x-text="u.nivel === 'entrega-tecnica' ? 'ENTREGA TÉCNICA' : u.nivel.toUpperCase()">
+                </span>
+              </td>
+              <td class="text-muted text-xs" x-text="u.loja || '—'"></td>
+              <td class="text-muted text-xs"
+                  x-text="u.gerentes_nomes || (u.nivel === 'vendedor' ? '⚠ Sem Entrega Técnica' : '—')"></td>
+              <td>
+                <span class="badge"
+                  :class="u.ativo ? 'badge-entregue' : 'badge-cancelado'"
+                  x-text="u.ativo ? 'Ativo' : 'Inativo'">
+                </span>
+              </td>
+              <td class="text-muted text-xs" x-text="u.ultimo_login || 'Nunca'"></td>
+              <td>
+                <div class="flex gap-1 justify-center">
+                  <button @click="abrirModal(u)" class="btn btn-neutral btn-xs" title="Editar">✏️</button>
+                  {% if session_nivel == 'admin' %}
+                  <button @click="abrirRedefinirSenha(u)" class="btn btn-gold btn-xs" title="Redefinir Senha">🔑</button>
+                  {% endif %}
+                  <button @click="excluir(u.id)" class="btn btn-danger btn-xs" title="Excluir">🗑️</button>
+                </div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+    <p class="text-muted text-xs mt-2"
+       x-text="filtrados.length + (filtrados.length !== rows.length ? ' de ' + rows.length : '') + ' usuário(s) cadastrado(s)'"></p>
+  </div>
+
+  <!-- Aba: Logs de Acesso -->
+  <div x-show="aba === 'logs'">
+    <div class="table-wrapper">
+      <table>
+        <thead>
+          <tr>
+            <th>Data/Hora</th>
+            <th>Login</th>
+            <th>Ação</th>
+            <th>Detalhe</th>
+          </tr>
+        </thead>
+        <tbody>
+          <template x-if="logs.length === 0">
+            <tr>
+              <td colspan="4" class="text-center text-muted" style="padding:24px;">
+                Nenhum log encontrado.
+              </td>
+            </tr>
+          </template>
+          <template x-for="(l, i) in logs" :key="i">
+            <tr>
+              <td class="text-muted text-xs" x-text="l.timestamp"></td>
+              <td class="font-mono" x-text="l.login"></td>
+              <td>
+                <span class="badge"
+                  :class="{
+                    'badge-entregue':  l.acao === 'LOGIN_OK',
+                    'badge-cancelado': l.acao.includes('FALHA'),
+                    'badge-agendado':  l.acao === 'LOGOUT',
+                  }"
+                  x-text="l.acao">
+                </span>
+              </td>
+              <td class="text-muted text-xs" x-text="l.detalhe || '—'"></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+    <p class="text-muted text-xs mt-2" x-text="logs.length + ' registro(s) de acesso'"></p>
+  </div>
+
+
+  <!-- ══ MODAL: Novo / Editar Usuário ══════════════════════ -->
+  <div x-show="modal.aberto" x-cloak class="modal-overlay" @click.self="modal.aberto = false">
+    <div class="modal-box" style="max-width:460px;">
+      <div class="modal-title"
+           x-text="modal.id ? '✏️ Editar Usuário' : '＋ Novo Usuário'">
+      </div>
+
+      <form @submit.prevent="salvar()">
+        <div class="form-grid mb-4">
+          <div class="form-row col-span-2">
+            <label>Nome Completo *</label>
+            <input type="text" x-model="modal.form.nome" required
+                   placeholder="Nome do usuário">
+          </div>
+          <div class="form-row">
+            <label>Login *</label>
+            <input type="text" x-model="modal.form.login" required
+                   :disabled="!!modal.id"
+                   placeholder="nome.sobrenome">
+          </div>
+          <div class="form-row">
+            <label>Nível de Acesso</label>
+            <select x-model="modal.form.nivel">
+              {% for n in niveis %}
+              <option value="{{ n }}">{{ n | capitalize }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-row col-span-2" x-show="!['consultor', 'acessorio'].includes(modal.form.nivel)">
+            <label>Loja</label>
+            <select x-model="modal.form.loja">
+              <option value="">— Sem loja —</option>
+              <template x-for="l in lojas" :key="l">
+                <option :value="l" x-text="l"></option>
+              </template>
+            </select>
+          </div>
+          <!-- Múltiplas lojas / Todas as lojas para consultor e acessorio -->
+          <div class="form-row col-span-2" x-show="['consultor', 'acessorio'].includes(modal.form.nivel)">
+            <label>Lojas Autorizadas</label>
+            <div style="border:1px solid var(--border); border-radius:6px; padding:8px; max-height:160px; overflow-y:auto;">
+              <label style="display:flex; align-items:center; gap:8px; padding:4px 0; cursor:pointer; border-bottom:1px solid var(--border); margin-bottom:4px;">
+                <input type="checkbox"
+                       :checked="modal.form.todas_lojas"
+                       @change="toggleTodasLojas($event.target.checked)">
+                <span class="text-sm font-bold text-gold">Todas as Lojas (*)</span>
+              </label>
+              <template x-for="l in lojas" :key="l">
+                <label style="display:flex; align-items:center; gap:8px; padding:4px 0; cursor:pointer;" :style="modal.form.todas_lojas ? 'opacity:0.5;' : ''">
+                  <input type="checkbox"
+                         :disabled="modal.form.todas_lojas"
+                         :checked="modal.form.todas_lojas || (modal.form.lojas_sel || []).includes(l)"
+                         @change="toggleLojaUsuario(l, $event.target.checked)">
+                  <span class="text-sm" x-text="l"></span>
+                </label>
+              </template>
+            </div>
+          </div>
+          <!-- Gerentes: exibido quando nível é vendedor (múltipla seleção) -->
+          <div x-show="modal.form.nivel === 'vendedor'" class="form-row col-span-2">
+            <label>Entregas Técnicas Responsáveis</label>
+            <div style="border:1px solid var(--border); border-radius:6px; padding:8px; max-height:140px; overflow-y:auto;">
+              <template x-if="gerentes.length === 0">
+                <p class="text-muted text-xs">Nenhuma Entrega Técnica cadastrada.</p>
+              </template>
+              <template x-for="g in gerentes" :key="g.id">
+                <label style="display:flex; align-items:center; gap:8px; padding:4px 0; cursor:pointer;">
+                  <input type="checkbox"
+                         :checked="(modal.form.gerente_ids || []).includes(g.id)"
+                         @change="toggleGerente(g.id, $event.target.checked)">
+                  <span class="text-sm" x-text="g.nome"></span>
+                </label>
+              </template>
+            </div>
+          </div>
+          <template x-if="!modal.id">
+            <div class="form-row col-span-2">
+              <label>Senha * (mínimo 6 caracteres)</label>
+              <input type="password" x-model="modal.form.senha"
+                     required minlength="6" placeholder="••••••••">
+            </div>
+          </template>
+          <template x-if="modal.id">
+            <div class="form-row col-span-2" style="flex-direction:row; align-items:center; gap:8px;">
+              <input type="checkbox" x-model="modal.form.ativo" id="ativo-check">
+              <label for="ativo-check" style="text-transform:none; font-size:13px; color:var(--text-main);">
+                Conta ativa
+              </label>
+            </div>
+          </template>
+        </div>
+
+        <div x-show="modal.id" class="alert-banner mb-4" style="font-size:12px;">
+          ℹ️ Para alterar a senha, use o botão 🔑 na tabela (admin) ou <strong>Configurações → Trocar Senha</strong>.
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" @click="modal.aberto = false" class="btn btn-neutral">Cancelar</button>
+          <button type="submit" class="btn btn-primary">✔ Salvar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+
+  <!-- ══ MODAL: Redefinir Senha (admin) ════════════════════ -->
+  {% if session_nivel == 'admin' %}
+  <div x-show="redef.aberto" x-cloak class="modal-overlay" @click.self="redef.aberto = false">
+    <div class="modal-box" style="max-width:400px;">
+      <div class="modal-title">🔑 Redefinir Senha</div>
+      <p class="text-muted text-sm mb-4">
+        Definindo nova senha para: <strong x-text="redef.nome"></strong>
+      </p>
+      <form @submit.prevent="confirmarRedefinirSenha()">
+        <div class="form-row mb-3">
+          <label>Nova Senha * (mínimo 6 caracteres)</label>
+          <input type="password" x-model="redef.nova" required minlength="6" placeholder="••••••••">
+        </div>
+        <div class="form-row mb-4">
+          <label>Confirmar Senha *</label>
+          <input type="password" x-model="redef.confirmar" required minlength="6" placeholder="••••••••">
+        </div>
+        <div class="modal-footer">
+          <button type="button" @click="redef.aberto = false" class="btn btn-neutral">Cancelar</button>
+          <button type="submit" class="btn btn-gold">🔑 Redefinir</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- ══ MODAL: Link de Convite de Cadastro ════════════════════ -->
+  <div x-show="conviteModal.aberto" x-cloak class="modal-overlay" @click.self="conviteModal.aberto = false">
+    <div class="modal-box" style="max-width:480px;">
+      <div style="display:flex; align-items:center; margin-bottom:12px;">
+        <div class="modal-title" style="color:var(--jeep-gold); margin-bottom:0;">🔗 Enviar Link de Convite</div>
+        <button type="button" @click="conviteModal.aberto = false" class="btn btn-sm btn-neutral" style="margin-left:auto;">✕</button>
+      </div>
+      <p class="text-muted text-sm mb-4">
+        Copie o link abaixo ou envie via WhatsApp para que novos usuários solicitem o cadastro no sistema:
+      </p>
+      
+      <div class="form-row mb-4">
+        <label>Link de Cadastro Público</label>
+        <div style="display:flex; gap:8px;">
+          <input type="text" :value="linkConvite" readonly style="font-family:monospace; font-size:12px; flex:1;">
+          <button type="button" @click="copiarLinkConvite()" class="btn btn-primary btn-sm" style="white-space:nowrap;">
+            <span x-text="conviteModal.copiado ? '✓ Copiado!' : '📋 Copiar'"></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="justify-content:space-between;">
+        <button type="button" @click="enviarConviteWhatsApp()" class="btn btn-sm" style="background-color:#25D366; color:#ffffff; font-weight:bold;">
+          💬 Enviar via WhatsApp
+        </button>
+        <button type="button" @click="conviteModal.aberto = false" class="btn btn-neutral btn-sm">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function usuarios() {
+  return {
+    rows:    [],
+    logs:    [],
+    gerentes:[],
+    lojas:   [],
+    aba:     'usuarios',
+    busca:   '',
+    modal: {
+      aberto: false,
+      id:     null,
+      form:   { nivel: 'vendedor', ativo: true, gerente_id: '' },
+    },
+    redef: {
+      aberto: false,
+      id:     null,
+      nome:   '',
+      nova:   '',
+      confirmar: '',
+    },
+    conviteModal: { aberto: false, copiado: false },
+    get linkConvite() {
+      return window.location.origin + '/auth/cadastrar';
+    },
+    abrirModalConvite() {
+      this.conviteModal = { aberto: true, copiado: false };
+    },
+    async copiarLinkConvite() {
+      let ok = false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(this.linkConvite);
+          ok = true;
+        } catch (e) {}
+      }
+      if (!ok) {
+        const input = document.createElement('textarea');
+        input.value = this.linkConvite;
+        input.style.position = 'fixed';
+        input.style.left = '-9999px';
+        document.body.appendChild(input);
+        input.select();
+        try { ok = document.execCommand('copy'); } catch (e) {}
+        document.body.removeChild(input);
+      }
+      if (ok) {
+        this.conviteModal.copiado = true;
+        toast('Link de convite copiado!', 'success');
+        setTimeout(() => { this.conviteModal.copiado = false; }, 2000);
+      } else {
+        toast('Selecione e copie o texto manualmente.', 'error');
+      }
+    },
+    enviarConviteWhatsApp() {
+      const msg = `Olá! Acesse o link para solicitar seu cadastro no AutoDocs: ${this.linkConvite}`;
+      window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`, '_blank');
+    },
+
+    get filtrados() {
+      const q = this.busca.toLowerCase().trim();
+      if (!q) return this.rows;
+      return this.rows.filter(u =>
+        (u.nome  || '').toLowerCase().includes(q) ||
+        (u.login || '').toLowerCase().includes(q) ||
+        (u.nivel || '').toLowerCase().includes(q)
+      );
+    },
+
+    async init() {
+      await Promise.all([this.carregar(), this.carregarGerentes(), this.carregarLojas()]);
+    },
+
+    async carregar() {
+      const res = await fetch('/usuarios/api/');
+      this.rows = await res.json();
+    },
+
+    async carregarGerentes() {
+      const res    = await fetch('/usuarios/api/gerentes');
+      this.gerentes = await res.json();
+    },
+
+    async carregarLojas() {
+      try {
+        const res  = await fetch('/configuracoes/lojas/api/lista');
+        this.lojas = await res.json();
+      } catch(e) { this.lojas = []; }
+    },
+
+    async carregarLogs() {
+      const res = await fetch('/usuarios/api/logs?limite=200');
+      this.logs = await res.json();
+    },
+
+    async abrirModal(u = null) {
+      await this.carregarLojas();
+      if (u) {
+        const rawLoja = (u.loja || '').trim();
+        const todas = rawLoja === '*';
+        const sel = (!todas && rawLoja) ? rawLoja.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) : [];
+        this.modal = {
+          aberto: true, id: u.id,
+          form: { ...u, ativo: !!u.ativo, gerente_ids: u.gerentes_ids || [], todas_lojas: todas, lojas_sel: sel },
+        };
+      } else {
+        this.modal = { aberto: true, id: null, form: { nivel: 'vendedor', ativo: true, gerente_ids: [], loja: '', todas_lojas: false, lojas_sel: [] } };
+      }
+    },
+
+    toggleTodasLojas(checked) {
+      this.modal.form.todas_lojas = checked;
+      this.modal.form.loja = checked ? '*' : (this.modal.form.lojas_sel || []).join(',');
+    },
+
+    toggleLojaUsuario(loja, checked) {
+      if (!this.modal.form.lojas_sel) this.modal.form.lojas_sel = [];
+      const u = loja.toUpperCase();
+      if (checked) {
+        if (!this.modal.form.lojas_sel.includes(u)) this.modal.form.lojas_sel.push(u);
+      } else {
+        this.modal.form.lojas_sel = this.modal.form.lojas_sel.filter(x => x !== u);
+      }
+      this.modal.form.loja = this.modal.form.lojas_sel.join(',');
+    },
+
+    toggleGerente(id, checked) {
+      if (!this.modal.form.gerente_ids) this.modal.form.gerente_ids = [];
+      if (checked) {
+        if (!this.modal.form.gerente_ids.includes(id)) this.modal.form.gerente_ids.push(id);
+      } else {
+        this.modal.form.gerente_ids = this.modal.form.gerente_ids.filter(x => x !== id);
+      }
+    },
+
+    async salvar() {
+      const url    = this.modal.id ? '/usuarios/api/' + this.modal.id : '/usuarios/api/';
+      const method = this.modal.id ? 'PUT' : 'POST';
+      const body   = { ...this.modal.form };
+      if (['consultor', 'acessorio'].includes(body.nivel)) {
+        body.loja = body.todas_lojas ? '*' : (body.lojas_sel || []).join(',');
+      }
+      body.gerente_ids = body.gerente_ids || [];
+      const res    = await fetch(url, {
+        method,
+        headers: jsonHeaders(),
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        this.modal.aberto = false;
+        toast(data.msg || 'Usuário salvo.', 'success');
+        this.carregar();
+      } else {
+        toast(data.msg || 'Erro ao salvar.', 'error');
+      }
+    },
+
+    async excluir(id) {
+      if (!confirm('Excluir este usuário? Esta ação não pode ser desfeita.')) return;
+      const res  = await fetch('/usuarios/api/' + id, {
+        method: 'DELETE',
+        headers: { 'X-CSRFToken': csrfToken() },
+      });
+      const data = await res.json();
+      if (data.ok) { toast('Usuário excluído.', 'success'); this.carregar(); }
+      else toast(data.msg || 'Erro ao excluir.', 'error');
+    },
+
+    abrirRedefinirSenha(u) {
+      this.redef = { aberto: true, id: u.id, nome: u.nome, nova: '', confirmar: '' };
+    },
+
+    async confirmarRedefinirSenha() {
+      if (this.redef.nova.length < 6) { toast('Mínimo 6 caracteres.', 'error'); return; }
+      if (this.redef.nova !== this.redef.confirmar) { toast('Senhas não coincidem.', 'error'); return; }
+      const res = await fetch('/usuarios/api/' + this.redef.id + '/redefinir-senha', {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ nova_senha: this.redef.nova }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        this.redef.aberto = false;
+        toast('Senha redefinida com sucesso.', 'success');
+      } else {
+        toast(data.msg || 'Erro ao redefinir senha.', 'error');
+      }
+    },
+  };
+}
+</script>
+{% endblock %}

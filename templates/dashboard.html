@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — AutoDocs{% endblock %}
+
+{% block content %}
+<div x-data="dashboard()" x-init="init()">
+
+  {% if session_nivel in ('admin', 'consultor') and lojas %}
+  <!-- Filtro de loja para admin/consultor -->
+  <div class="card mb-4" style="padding: 10px 16px;">
+    <div class="flex gap-3 items-center">
+      <span class="text-muted text-sm">Filtrar por loja:</span>
+      <select x-model="lojaFiltro" @change="init()" style="min-width:160px;">
+        <option value="">Todas as lojas</option>
+        {% for l in lojas %}
+        <option value="{{ l }}">{{ l }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Alerta 48h -->
+  <template x-if="pendentes.length > 0">
+    <div class="alert-banner mb-4">
+      ⚠️ <strong x-text="pendentes.length + ' entrega(s)'"></strong> nas próximas 48h sem confirmação enviada.
+      <a href="{{ url_for('entregas.lista') }}" class="text-gold underline" style="margin-left:8px;">Ver agendamentos →</a>
+    </div>
+  </template>
+
+  <!-- Cards de Métricas -->
+  <div class="grid-4 mb-6">
+    <div class="metric-card">
+      <span class="metric-label">📅 Agendados</span>
+      <span class="metric-value" x-text="metricas.agendados ?? '—'"></span>
+      <span class="text-muted text-xs">aguardando entrega</span>
+    </div>
+    <div class="metric-card">
+      <span class="metric-label">✅ Entregues</span>
+      <span class="metric-value" x-text="metricas.entregues ?? '—'"></span>
+      <span class="text-muted text-xs">total entregue</span>
+    </div>
+    <div class="metric-card">
+      <span class="metric-label">🕐 Hoje</span>
+      <span class="metric-value" x-text="metricas.hoje ?? '—'"></span>
+      <span class="text-muted text-xs">agendados para hoje</span>
+    </div>
+    <div class="metric-card">
+      <span class="metric-label">⚠️ Pendentes 48h</span>
+      <span class="metric-value" x-text="pendentes.length" style="color: var(--jeep-gold)"></span>
+      <span class="text-muted text-xs">sem confirmação</span>
+    </div>
+  </div>
+
+  <div class="grid-2 mb-4">
+    <!-- Entregas de Hoje -->
+    <div class="card">
+      <div class="card-title">📅 Agendamentos de Hoje</div>
+      <template x-if="hoje.length === 0">
+        <p class="text-muted text-sm">Nenhum agendamento para hoje.</p>
+      </template>
+      <template x-if="hoje.length > 0">
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Hora</th>
+                <th>Veículo</th>
+                <th>Cliente</th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-for="e in hoje" :key="e.id">
+                <tr>
+                  <td x-text="e.hora"></td>
+                  <td x-text="e.veiculo"></td>
+                  <td x-text="e.nome"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+      </template>
+    </div>
+
+    <!-- Top Vendedores -->
+    <div class="card">
+      <div class="card-title">🏆 Top Vendedores (Entregues)</div>
+      <template x-if="!metricas.top_vendedores || metricas.top_vendedores.length === 0">
+        <p class="text-muted text-sm">Sem dados disponíveis.</p>
+      </template>
+      <template x-for="([nome, qtd], idx) in (metricas.top_vendedores || [])" :key="nome || idx">
+        <div class="flex items-center gap-3 mb-3">
+          <span class="text-gold font-bold" style="width:20px;" x-text="idx + 1 + 'º'"></span>
+          <span class="text-sm flex-1" x-text="nome"></span>
+          <span class="badge badge-entregue" x-text="qtd + ' entregas'"></span>
+        </div>
+      </template>
+    </div>
+  </div>
+
+  <!-- Top Veículos -->
+  <div class="card mb-4">
+    <div class="card-title">🚙 Top Veículos Entregues</div>
+    <template x-if="!metricas.top_veiculos || metricas.top_veiculos.length === 0">
+      <p class="text-muted text-sm">Sem dados disponíveis.</p>
+    </template>
+    <div class="flex gap-4 flex-wrap">
+      <template x-for="([veiculo, qtd], idx) in (metricas.top_veiculos || [])" :key="(veiculo || '') + '-' + idx">
+        <div class="card" style="min-width:160px; text-align:center;">
+          <div class="text-gold font-bold" style="font-size:24px;" x-text="qtd"></div>
+          <div class="text-sm" x-text="veiculo"></div>
+        </div>
+      </template>
+    </div>
+  </div>
+
+  <!-- Log de Atividade Recente -->
+  {% if 'ver_todos_logs' in session_perms %}
+  <div class="card">
+    <div class="card-title">📋 Atividade Recente</div>
+    <template x-if="logs.length === 0">
+      <p class="text-muted text-sm">Sem atividade registrada.</p>
+    </template>
+    <template x-if="logs.length > 0">
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Data/Hora</th>
+              <th>Usuário</th>
+              <th>Ação</th>
+              <th>ID Entrega</th>
+              <th>Detalhe</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="(log, i) in logs" :key="i">
+              <tr>
+                <td class="text-muted text-xs" x-text="log.timestamp"></td>
+                <td x-text="log.usuario"></td>
+                <td>
+                  <span class="badge"
+                    :class="{
+                      'badge-entregue':  log.acao === 'INSERIR' || log.acao === 'STATUS',
+                      'badge-agendado':  log.acao === 'EDITAR',
+                      'badge-cancelado': log.acao === 'EXCLUIR',
+                    }"
+                    x-text="log.acao">
+                  </span>
+                </td>
+                <td class="text-muted" x-text="log.entrega_id || '—'"></td>
+                <td class="text-muted text-xs" x-text="log.detalhe || '—'"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </div>
+  {% endif %}
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function dashboard() {
+  return {
+    metricas:   {},
+    hoje:       [],
+    pendentes:  [],
+    logs:       [],
+    lojaFiltro: '',
+
+    async init() {
+      try {
+        const qs = this.lojaFiltro ? '?loja=' + encodeURIComponent(this.lojaFiltro) : '';
+        const fetchJson = async (url) => {
+          const r = await fetch(url);
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        };
+        const reqs = [
+          fetchJson('/dashboard/api/metricas' + qs),
+          fetchJson('/dashboard/api/hoje' + qs),
+          fetchJson('/dashboard/api/pendentes' + qs),
+          {% if 'ver_todos_logs' in session_perms %}
+          fetchJson('/dashboard/api/logs?limite=30'),
+          {% else %}
+          Promise.resolve([]),
+          {% endif %}
+        ];
+        const [m, h, p, l] = await Promise.all(reqs);
+        this.metricas  = m;
+        this.hoje      = h;
+        this.pendentes = p;
+        this.logs      = l;
+      } catch(e) {
+        toast('Erro ao carregar dashboard.', 'error');
+      }
+    },
+  };
+}
+</script>
+{% endblock %}
