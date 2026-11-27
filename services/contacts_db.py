@@ -110,6 +110,16 @@ def setup_contacts_db():
                 templates_padrao,
             )
 
+        for idx_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_confirmacoes_entrega_id ON confirmacoes_entrega(entrega_id)",
+            "CREATE INDEX IF NOT EXISTS idx_confirmacoes_entrega_status ON confirmacoes_entrega(entrega_id, status)",
+            "CREATE INDEX IF NOT EXISTS idx_contatos_tipo_nome ON contatos(tipo, nome)",
+        ):
+            try:
+                c.execute(idx_sql)
+            except Exception:
+                pass
+
     logger.info("Tabelas de contatos/confirmações verificadas/criadas.")
 
 
@@ -404,29 +414,23 @@ def entregas_pendentes_48h(loja_filtro=None) -> list[dict]:
                 if not lojas:
                     return []
                 lph = ",".join("?" for _ in lojas)
-                extra = f" AND UPPER(loja) IN ({lph})"
+                extra = f" AND UPPER(e.loja) IN ({lph})"
                 params.extend(lojas)
             else:
-                extra = " AND UPPER(loja)=UPPER(?)"
+                extra = " AND UPPER(e.loja)=UPPER(?)"
                 params.append(loja_filtro)
 
         c.execute(
-            f"SELECT id, hora, data_entrega, veiculo, nome, chassi, vendedor "
-            f"FROM entregas WHERE status='agendado' AND data_entrega IN ({ph}){extra}",
+            f"SELECT e.id, e.hora, e.data_entrega, e.veiculo, e.nome, e.chassi, e.vendedor "
+            f"FROM entregas e "
+            f"WHERE e.status='agendado' AND e.data_entrega IN ({ph}){extra} "
+            f"AND NOT EXISTS ("
+            f"  SELECT 1 FROM confirmacoes_entrega c "
+            f"  WHERE c.entrega_id = e.id AND c.status != 'Falhou'"
+            f")",
             params,
         )
         cols = ["id", "hora", "data_entrega", "veiculo", "nome", "chassi", "vendedor"]
-        todas = [dict(zip(cols, row)) for row in c.fetchall()]
-
-        # Filtra as que ainda não têm confirmação
-        pendentes = []
-        for e in todas:
-            c.execute(
-                "SELECT COUNT(*) FROM confirmacoes_entrega "
-                "WHERE entrega_id=? AND status != 'Falhou'",
-                (e["id"],),
-            )
-            if c.fetchone()[0] == 0:
-                pendentes.append(e)
+        pendentes = [dict(zip(cols, row)) for row in c.fetchall()]
 
     return pendentes

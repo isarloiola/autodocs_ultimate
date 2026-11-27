@@ -1,11 +1,17 @@
 """
 blueprints/docs_bp.py — Geração de Word, ZIP, PDF e relatório HTML
 """
-import os, io, zipfile
+from contextlib import contextmanager
+import os, io, tempfile, zipfile
 
 from flask import Blueprint, request, jsonify, send_file, session
 from blueprints.auth_bp import login_required, perm_required
-from core.security import autorizar_acesso_entrega, get_current_user
+from core.security import (
+    autorizar_acesso_entrega,
+    autorizar_loja_templates,
+    get_current_user,
+    resolver_escopo_usuario,
+)
 from core.paths import (
     PASTA_ARQUIVOS as PASTA_ARQ,
     caminho_seguro,
@@ -129,7 +135,7 @@ def listar_templates(veiculo):
     nivel = user.get("nivel") or session.get("nivel", "vendedor")
     loja_req = (request.args.get("loja") or "").strip()
     user_lojas = user.get("lojas") if user.get("lojas") is not None else (session.get("lojas") or [])
-    if nivel == "admin" or not user_lojas or (
+    if nivel in ("admin", "admin-operacional") or not user_lojas or (
         loja_req and loja_req.upper() in [l.upper() for l in user_lojas]
     ):
         loja = loja_req or (user_lojas[0] if user_lojas else "")
@@ -223,21 +229,63 @@ def _soffice_exe() -> str | None:
     return None
 
 
+@contextmanager
+def _libreoffice_slot(max_slots: int = 2):
+    """Limita processos simultâneos do LibreOffice entre workers Gunicorn via flock POSIX."""
+    if os.name != "posix":
+        yield
+        return
+    import fcntl
+
+    tmp_dir = tempfile.gettempdir()
+    fds = [
+        open(os.path.join(tmp_dir, f"autodocs_lo_slot_{i}.lock"), "w")
+        for i in range(max_slots)
+    ]
+    adquirido = None
+    try:
+        for fd in fds:
+            try:
+                fcntl.flock(fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                adquirido = fd
+                break
+            except BlockingIOError:
+                continue
+        if adquirido is None:
+            # Todos os slots ocupados: aguarda de forma determinística pelo slot conforme PID
+            idx = os.getpid() % max_slots
+            adquirido = fds[idx]
+            fcntl.flock(adquirido.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        if adquirido is not None:
+            try:
+                fcntl.flock(adquirido.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        for fd in fds:
+            try:
+                fd.close()
+            except OSError:
+                pass
+
+
 def _converter_arquivo_para_pdf(exe: str, arquivo_path: str, out_dir: str, profile_dir: str) -> str:
     """Converte arquivo (.docx, .odt, .ods, .xlsx) para PDF via LibreOffice com perfil isolado."""
     from pathlib import Path
     import subprocess
     profile_uri = Path(profile_dir).resolve().as_uri()
-    subprocess.run(
-        [
-            exe, "--headless", "--norestore",
-            f"-env:UserInstallation={profile_uri}",
-            "--convert-to", "pdf",
-            "--outdir", out_dir,
-            arquivo_path,
-        ],
-        capture_output=True, timeout=60, check=True,
-    )
+    with _libreoffice_slot():
+        subprocess.run(
+            [
+                exe, "--headless", "--norestore",
+                f"-env:UserInstallation={profile_uri}",
+                "--convert-to", "pdf",
+                "--outdir", out_dir,
+                arquivo_path,
+            ],
+            capture_output=True, timeout=60, check=True,
+        )
     base_stem = os.path.splitext(os.path.basename(arquivo_path))[0]
     return os.path.join(out_dir, base_stem + ".pdf")
 
@@ -353,7 +401,12 @@ def relatorio_html():
     data_param = request.args.get("data", "")
     data_br = converter_data_iso_para_br(data_param) or _dt.now().strftime("%d/%m/%Y")
 
-    html_str = _montar_html(data_br)
+    escopo = resolver_escopo_usuario(get_current_user(), request.args.get("loja"))
+    html_str = _montar_html(
+        data_br,
+        loja_filtro=escopo["loja_filtro"],
+        nome_usuario=escopo["nome_usuario"],
+    )
     buf = io.BytesIO(html_str.encode("utf-8"))
     buf.seek(0)
     return send_file(
@@ -367,34 +420,53 @@ def relatorio_html():
 @docs_bp.post("/upload-template/<veiculo>")
 @perm_required("gerenciar_templates")
 def upload_template(veiculo):
+    user = get_current_user() or {}
+    loja = (request.form.get("loja") or user.get("loja") or session.get("loja") or "").strip()
+
+    if not validar_nome_segmento(veiculo) or (loja and not validar_nome_segmento(loja)):
+        return jsonify({"ok": False, "msg": "Nome inválido."}), 400
+    if not autorizar_loja_templates(loja, user):
+        return jsonify({"ok": False, "msg": "Sem permissão para esta loja."}), 403
+
     arquivo = request.files.get("template")
     if not arquivo or not extensao_valida_upload(arquivo.filename):
         return jsonify({"ok": False, "msg": "Envie um arquivo .docx, .odt, .ods ou .xlsx"}), 400
 
     from werkzeug.utils import secure_filename
-    loja  = request.form.get("loja", session.get("loja", ""))
-    nome  = secure_filename(arquivo.filename)
+    nome = secure_filename(arquivo.filename)
     if not nome or not extensao_valida_upload(nome):
         return jsonify({"ok": False, "msg": "Nome de arquivo inválido."}), 400
-    pasta = _pasta_veiculo(loja, veiculo)
+
+    pasta = _caminho_seguro(_pasta_veiculo(loja, veiculo))
+    destino = _caminho_seguro(pasta, nome) if pasta else None
+    if pasta is None or destino is None:
+        return jsonify({"ok": False, "msg": "Caminho inválido."}), 400
+
     os.makedirs(pasta, exist_ok=True)
-    arquivo.save(os.path.join(pasta, nome))
+    arquivo.save(destino)
     return jsonify({"ok": True, "arquivo": nome})
 
 
 @docs_bp.delete("/template/<veiculo>/<nome>")
 @perm_required("gerenciar_templates")
 def excluir_template(veiculo, nome):
-    if not eh_template_suportado(nome):
+    user = get_current_user() or {}
+    loja = (request.args.get("loja") or user.get("loja") or session.get("loja") or "").strip()
+
+    if (
+        not validar_nome_segmento(veiculo)
+        or not validar_nome_segmento(nome)
+        or (loja and not validar_nome_segmento(loja))
+        or not eh_template_suportado(nome)
+    ):
         return jsonify({"ok": False, "msg": "Arquivo inválido."}), 400
-    loja = request.args.get("loja", session.get("loja", ""))
-    # Valida que o caminho final fica dentro de PASTA_ARQ (anti path-traversal)
+    if not autorizar_loja_templates(loja, user):
+        return jsonify({"ok": False, "msg": "Sem permissão para esta loja."}), 403
+
     caminho = _caminho_seguro(_pasta_veiculo(loja, veiculo), nome)
-    if caminho is None or not os.path.exists(caminho):
-        # Fallback: legacy path sem loja
-        if loja:
-            pasta_legado = _resolver_dir_ci(PASTA_ARQ, veiculo) or os.path.join(PASTA_ARQ, veiculo.upper())
-            caminho = _caminho_seguro(pasta_legado, nome)
+    if (caminho is None or not os.path.exists(caminho)) and user.get("nivel") == "admin" and loja:
+        pasta_legado = _resolver_dir_ci(PASTA_ARQ, veiculo) or os.path.join(PASTA_ARQ, veiculo.upper())
+        caminho = _caminho_seguro(pasta_legado, nome)
     if caminho is None or not os.path.exists(caminho):
         return jsonify({"ok": False, "msg": "Arquivo não encontrado"}), 404
     os.remove(caminho)

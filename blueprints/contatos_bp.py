@@ -1,7 +1,9 @@
 """blueprints/contatos_bp.py — CRUD de contatos e templates de mensagem"""
 import logging
+import secrets
 from flask import Blueprint, request, jsonify, render_template, session
 from blueprints.auth_bp import login_required, perm_required
+from core.security import get_current_user
 from services.auth import (
     buscar_usuarios_para_autocomplete,
     listar_nomes_vendedores_usuarios,
@@ -104,14 +106,15 @@ def api_criar_usuario(id):
         
     # Validar lógica do cargo logado:
     # Se for entrega-tecnica, herda a loja da sessão.
-    # Se for admin, usa a loja do payload.
-    nivel_criador = session.get("nivel", "")
-    id_criador = session.get("usuario_id")
+    # Se for admin/admin-operacional, usa a loja do payload.
+    user = get_current_user() or {}
+    nivel_criador = user.get("nivel") or session.get("nivel", "")
+    id_criador = user.get("id") or session.get("usuario_id")
     
     if nivel_criador == "entrega-tecnica":
-        loja = session.get("loja", "")
+        loja = user.get("loja") or session.get("loja", "")
         gerente_ids = [id_criador]
-    elif nivel_criador == "admin":
+    elif nivel_criador in ("admin", "admin-operacional"):
         g_loja = buscar_gerentes_por_loja(loja)
         gerente_ids = g_loja if g_loja else [id_criador]
     else:
@@ -190,8 +193,9 @@ def api_excluir(id):
 @contatos_bp.post("/api/importar-vendedores")
 @perm_required("gerenciar_contatos")
 def api_importar():
-    nivel = session.get("nivel", "")
-    loja  = session.get("loja", "") if nivel != "admin" else None
+    user = get_current_user() or {}
+    nivel = user.get("nivel") or session.get("nivel", "")
+    loja  = (user.get("loja") or session.get("loja", "")) if nivel not in ("admin", "admin-operacional") else None
     n = importar_vendedores_existentes(loja=loja)
     return jsonify({"ok": True, "importados": n})
 
@@ -204,8 +208,9 @@ def api_buscar_vendedor_externo():
         return jsonify([])
     try:
         return jsonify(buscar_vendedores_externos(q))
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        logger.exception("Erro ao buscar vendedor externo")
+        return jsonify({"error": "Erro interno ao buscar vendedor."}), 500
 
 
 @contatos_bp.post("/api/importar-vendedor")
@@ -214,8 +219,9 @@ def api_importar_vendedor_externo():
     dados = request.get_json() or {}
     usuario_id = dados.get("usuario_id")
     
-    nivel_criador = session.get("nivel", "")
-    id_criador = session.get("usuario_id")
+    user = get_current_user() or {}
+    nivel_criador = user.get("nivel") or session.get("nivel", "")
+    id_criador = user.get("id") or session.get("usuario_id")
     gerente_id = id_criador
     
     if usuario_id:
@@ -269,7 +275,7 @@ def api_importar_vendedor_externo():
                         cpfcnpj=cpf_final
                     )
                 
-                if nivel_criador == "admin":
+                if nivel_criador in ("admin", "admin-operacional"):
                     # Admin vincula direto
                     cur.execute(
                         "INSERT OR IGNORE INTO vendedor_gerentes(vendedor_id, gerente_id) VALUES(?,?)",
@@ -293,8 +299,9 @@ def api_importar_vendedor_externo():
                     criar_solicitacao_vinculo(vendedor_id, gerente_id, session.get("loja", ""))
                     return jsonify({"ok": True, "msg": f"Solicitação de importação para '{nome}' enviada para aprovação do administrador!"})
                     
-        except Exception as e:
-            return jsonify({"ok": False, "msg": f"Erro na importação: {str(e)}"}), 500
+        except Exception:
+            logger.exception("Erro na importação de vendedor")
+            return jsonify({"ok": False, "msg": "Erro interno ao importar vendedor."}), 500
             
     else:
         # Modo B: Cadastro rápido e Importação de novo vendedor
@@ -342,10 +349,10 @@ def api_importar_vendedor_externo():
                     idx += 1
             
             from services.auth import criar_usuario
-            senha_padrao = "123456"
+            senha_padrao = secrets.token_urlsafe(9)
             loja = session.get("loja", "")
             
-            if nivel_criador == "admin":
+            if nivel_criador in ("admin", "admin-operacional"):
                 # Admin cria e vincula direto
                 ok, msg = criar_usuario(
                     nome=nome, login=login, senha=senha_padrao, nivel="vendedor",
@@ -387,8 +394,9 @@ def api_importar_vendedor_externo():
                 else:
                     return jsonify({"ok": False, "msg": msg}), 400
                 
-        except Exception as e:
-            return jsonify({"ok": False, "msg": f"Erro ao criar vendedor: {str(e)}"}), 500
+        except Exception:
+            logger.exception("Erro ao criar vendedor")
+            return jsonify({"ok": False, "msg": "Erro interno ao criar vendedor."}), 500
 
 
 @contatos_bp.get("/api/templates")

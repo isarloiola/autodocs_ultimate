@@ -7,7 +7,7 @@
   <!-- Filtro de status -->
   <div class="card mb-4">
     <div class="flex gap-3 flex-wrap items-center">
-      {% if session_nivel == 'admin' %}
+      {% if 'aprovar_vinculos' in session_perms %}
       <div class="flex gap-2 border-b border-gray-700 w-full mb-3 pb-2">
         <button @click="aba = 'agendamentos'; carregar();" 
                 class="px-4 py-2 text-sm font-semibold rounded-t-lg transition"
@@ -243,9 +243,12 @@
   </div>
 
   <!-- Modal: Confirmar -->
-  <div x-show="confirmar.aberto" class="modal-overlay" @click.self="confirmar.aberto=false">
+  <div x-show="confirmar.aberto" class="modal-overlay">
     <div class="modal-box" style="max-width:440px;">
-      <div class="modal-title">✔ Confirmar Agendamento</div>
+      <div class="modal-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span>✔ Confirmar Agendamento</span>
+        <button type="button" @click="!confirmar.salvando && (confirmar.aberto=false)" :disabled="confirmar.salvando" class="btn btn-neutral btn-xs" title="Fechar">✕</button>
+      </div>
 
       <!-- Resumo da solicitação -->
       <div class="card mb-4" style="background:var(--bg-card); font-size:12px;">
@@ -314,9 +317,12 @@
   </div>
 
   <!-- Modal: Recusar -->
-  <div x-show="recusar.aberto" class="modal-overlay" @click.self="recusar.aberto=false">
+  <div x-show="recusar.aberto" class="modal-overlay">
     <div class="modal-box" style="max-width:400px;">
-      <div class="modal-title">✕ Recusar Solicitação</div>
+      <div class="modal-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span>✕ Recusar Solicitação</span>
+        <button type="button" @click="!recusar.salvando && (recusar.aberto=false)" :disabled="recusar.salvando" class="btn btn-neutral btn-xs" title="Fechar">✕</button>
+      </div>
       <p class="text-sm text-muted mb-3">
         Recusar solicitação de <b x-text="recusar.row?.nome_cliente"></b>
         — <span x-text="recusar.row?.veiculo"></span>

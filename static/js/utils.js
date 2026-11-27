@@ -41,11 +41,13 @@ function mascaraCpfCnpj(valor) {
   return v;
 }
 
-/** Aplica máscara de telefone (XX) XXXXX-XXXX */
+/** Aplica máscara de telefone (XX) XXXX-XXXX ou (XX) XXXXX-XXXX */
 function mascaraTelefone(valor) {
   let v = valor.replace(/\D/g, '').slice(0, 11);
-  if (v.length > 6) {
-    v = v.replace(/^(\d{2})(\d{5})(\d{0,4}).*/, '($1) $2-$3');
+  if (v.length === 11) {
+    v = v.replace(/^(\d{2})(\d{5})(\d{4})$/, '($1) $2-$3');
+  } else if (v.length > 6) {
+    v = v.replace(/^(\d{2})(\d{4})(\d{0,4}).*/, '($1) $2-$3');
   } else if (v.length > 2) {
     v = v.replace(/^(\d{2})(\d{0,5})/, '($1) $2');
   } else if (v.length > 0) {
@@ -74,8 +76,3 @@ function brParaISO(br) {
   const [d, m, y] = br.split('/');
   return `${y}-${m}-${d}`;
 }
-
-/** Configura HTMX para incluir CSRF token automaticamente */
-document.addEventListener('htmx:configRequest', function(evt) {
-  evt.detail.headers['X-CSRFToken'] = csrfToken();
-});

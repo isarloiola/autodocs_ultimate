@@ -1,7 +1,7 @@
 """blueprints/confirmacoes_bp.py — Confirmações de entrega via WhatsApp e E-mail"""
 from flask import Blueprint, request, jsonify, render_template, session
 from blueprints.auth_bp import login_required, perm_required
-from core.security import autorizar_acesso_entrega, get_current_user
+from core.security import autorizar_acesso_entrega, get_current_user, resolver_escopo_usuario
 from services.contacts_db import (
     listar_confirmacoes, registrar_confirmacao,
     listar_templates, entregas_pendentes_48h,
@@ -115,7 +115,16 @@ def api_email(entrega_id):
 @confirmacoes_bp.get("/api/pendentes-48h")
 @login_required
 def api_pendentes():
-    return jsonify(entregas_pendentes_48h())
+    escopo = resolver_escopo_usuario(get_current_user(), request.args.get("loja"))
+    if escopo["vazio"]:
+        return jsonify([])
+    if escopo["nome_usuario"]:
+        nome_up = escopo["nome_usuario"].strip().upper()
+        return jsonify([
+            e for e in entregas_pendentes_48h()
+            if (e.get("vendedor") or "").strip().upper() == nome_up
+        ])
+    return jsonify(entregas_pendentes_48h(loja_filtro=escopo["loja_filtro"]))
 
 
 @confirmacoes_bp.get("/api/templates")

@@ -6,7 +6,7 @@ Configuração centralizada de logging para o AutoDocs.
 import logging
 import os
 import sys
-from logging.handlers import RotatingFileHandler
+from logging.handlers import RotatingFileHandler, WatchedFileHandler
 from core.paths import BASE_DIR as _BASE, LOG_FILE
 
 LOG_MAX_BYTES    = 5 * 1024 * 1024   # 5 MB
@@ -17,29 +17,32 @@ def setup_logging(nivel: str = "INFO"):
     nivel_numerico = getattr(logging, nivel.upper(), logging.INFO)
     os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
 
-    fmt = logging.Formatter(
-        fmt="%(asctime)s | %(levelname)-8s | %(name)-25s | %(message)s",
-        datefmt="%d/%m/%Y %H:%M:%S",
-    )
-
-    fh = RotatingFileHandler(
-        LOG_FILE,
-        maxBytes=LOG_MAX_BYTES,
-        backupCount=LOG_BACKUP_COUNT,
-        encoding="utf-8",
-        delay=False,
-    )
-    fh.setLevel(nivel_numerico)
-    fh.setFormatter(fmt)
-
-    ch = logging.StreamHandler()
-    ch.setLevel(logging.WARNING)
-    ch.setFormatter(fmt)
-
     root = logging.getLogger()
     root.setLevel(nivel_numerico)
 
     if not root.handlers:
+        fmt = logging.Formatter(
+            fmt="%(asctime)s | %(levelname)-8s | %(name)-25s | %(message)s",
+            datefmt="%d/%m/%Y %H:%M:%S",
+        )
+
+        if os.name == "posix":
+            fh = WatchedFileHandler(LOG_FILE, encoding="utf-8", delay=False)
+        else:
+            fh = RotatingFileHandler(
+                LOG_FILE,
+                maxBytes=LOG_MAX_BYTES,
+                backupCount=LOG_BACKUP_COUNT,
+                encoding="utf-8",
+                delay=False,
+            )
+        fh.setLevel(nivel_numerico)
+        fh.setFormatter(fmt)
+
+        ch = logging.StreamHandler()
+        ch.setLevel(logging.WARNING)
+        ch.setFormatter(fmt)
+
         root.addHandler(fh)
         root.addHandler(ch)
 

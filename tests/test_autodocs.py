@@ -1467,6 +1467,1233 @@ class AutoDocsTestCase(unittest.TestCase):
                 ).get_json()
                 self.assertEqual(tmpls_b, ["doc_loja_b.docx"])
 
+    def test_consultor_readonly_multiloja_cadastro_aprovacao_e_modal(self):
+        import io
+        from core.security import gerar_api_token
+
+        client = self.app.test_client()
+
+        def _criar_e_login(nome, login, senha, nivel, loja):
+            ok, msg = auth.criar_usuario(nome, login, senha, nivel, loja=loja)
+            self.assertTrue(ok, msg)
+            ok_l, msg_l = auth.autenticar(login, senha)
+            self.assertTrue(ok_l, msg_l)
+            uid = auth.Sessao.usuario_id()
+            auth.Sessao.encerrar()
+            auth.alterar_senha(uid, senha)
+            udb = auth.buscar_usuario_para_zero_trust(uid)
+            with self.app.app_context():
+                tok = gerar_api_token(udb["id"], udb["senha_hash"])
+            return uid, tok
+
+        _, tok_adm = _criar_e_login("Admin Consultor Test", "adm_cons_t", "SenhaAdm123!", "admin", "")
+        _, tok_ent_a = _criar_e_login("Ent Consultor A", "ent_cons_a", "SenhaEnt123!", "entrega-tecnica", "LOJA ALPHA")
+
+        # 1. Auto-cadastro de consultor: sem loja falha (400); múltiplas lojas (lista/string) e '*' funcionam
+        r_sem_loja = client.post("/auth/cadastrar", json={
+            "nome": "Consultor Sem Loja",
+            "login": "cons_sem_loja",
+            "senha": "SenhaCons123!",
+            "nivel": "consultor",
+            "loja": "",
+            "cpf": "333.444.555-00",
+            "email": "sem@teste.com",
+            "telefone": "(11) 98888-0000",
+        })
+        self.assertEqual(r_sem_loja.status_code, 400)
+
+        r_lista = client.post("/auth/cadastrar", json={
+            "nome": "Consultor Multi Cadastro",
+            "login": "cons_multi_cad",
+            "senha": "SenhaCons123!",
+            "nivel": "consultor",
+            "loja": ["LOJA ALPHA", "LOJA BETA", "LOJA GAMMA"],
+            "cpf": "333.444.555-66",
+            "email": "multi.cons@teste.com",
+            "telefone": "(11) 98888-1111",
+        })
+        self.assertEqual(r_lista.status_code, 200, r_lista.get_json())
+
+        r_str = client.post("/auth/cadastrar", json={
+            "nome": "Consultor String Cadastro",
+            "login": "cons_str_cad",
+            "senha": "SenhaCons123!",
+            "nivel": "consultor",
+            "loja": "LOJA ALPHA,LOJA BETA",
+            "cpf": "333.444.555-77",
+            "email": "str.cons@teste.com",
+            "telefone": "(11) 98888-2222",
+        })
+        self.assertEqual(r_str.status_code, 200, r_str.get_json())
+
+        r_all = client.post("/auth/cadastrar", json={
+            "nome": "Consultor Todas Cadastro",
+            "login": "cons_all_cad",
+            "senha": "SenhaCons123!",
+            "nivel": "consultor",
+            "loja": "*",
+            "cpf": "333.444.555-88",
+            "email": "all.cons@teste.com",
+            "telefone": "(11) 98888-3333",
+        })
+        self.assertEqual(r_all.status_code, 200, r_all.get_json())
+
+        sols_adm = client.get("/usuarios/api/solicitacoes?status=pendente", headers={"Authorization": f"Bearer {tok_adm}"}).get_json()
+        sol_multi = next(s for s in sols_adm if s["login"] == "cons_multi_cad")
+        self.assertEqual(sol_multi["loja"], "LOJA ALPHA,LOJA BETA,LOJA GAMMA")
+        sol_str = next(s for s in sols_adm if s["login"] == "cons_str_cad")
+        self.assertEqual(sol_str["loja"], "LOJA ALPHA,LOJA BETA")
+        sol_all = next(s for s in sols_adm if s["login"] == "cons_all_cad")
+        self.assertEqual(sol_all["loja"], "*")
+
+        # 2. Entregador não vê nem aprova solicitação de consultor; Admin aprova apenas LOJA ALPHA e LOJA BETA
+        sols_ent = client.get("/usuarios/api/solicitacoes?status=pendente", headers={"Authorization": f"Bearer {tok_ent_a}"}).get_json()
+        self.assertFalse(any(s["login"] == "cons_multi_cad" for s in sols_ent))
+
+        r_aprov_ent = client.post(
+            f"/usuarios/api/solicitacoes/{sol_multi['id']}/processar",
+            json={"acao": "aprovado", "dados": {"loja": "LOJA ALPHA"}},
+            headers={"Authorization": f"Bearer {tok_ent_a}"},
+        )
+        self.assertEqual(r_aprov_ent.status_code, 400)
+
+        r_aprov_adm = client.post(
+            f"/usuarios/api/solicitacoes/{sol_multi['id']}/processar",
+            json={"acao": "aprovado", "dados": {"nivel": "consultor", "loja": ["LOJA ALPHA", "LOJA BETA"]}},
+            headers={"Authorization": f"Bearer {tok_adm}"},
+        )
+        self.assertEqual(r_aprov_adm.status_code, 200, r_aprov_adm.get_json())
+
+        usuarios_lista = client.get("/usuarios/api/", headers={"Authorization": f"Bearer {tok_adm}"}).get_json()
+        cons_user = next(u for u in usuarios_lista if u["login"] == "cons_multi_cad")
+        self.assertEqual(cons_user["loja"], "LOJA ALPHA,LOJA BETA")
+        self.assertEqual(cons_user["cpf"], "333.444.555-66")
+        self.assertEqual(cons_user["email"], "multi.cons@teste.com")
+        self.assertEqual(cons_user["telefone"], "(11) 98888-1111")
+        self.assertEqual(cons_user["gerentes_ids"], [])
+
+        # 3. Cria entregas em LOJA ALPHA, LOJA BETA e LOJA GAMMA para testar isolamento e somente leitura
+        def _criar_entrega(chassi, loja, cliente, data="27/11/2026", status_alvo="agendado"):
+            ok_s, msg_s = database.salvar_entrega({
+                "hora": "10:00",
+                "data_entrega": data,
+                "veiculo": "SUV TESTE",
+                "cor": "BRANCO",
+                "chassi": chassi,
+                "vendedor": "Vend Teste",
+                "nome": cliente,
+                "loja": loja,
+            }, "novo", status_alvo=status_alvo)
+            self.assertTrue(ok_s, msg_s)
+            return database.buscar_entregas(status=status_alvo, termo_busca=chassi)[0][0]
+
+        eid_a = _criar_entrega("9BFCONS0000000001", "LOJA ALPHA", "Cliente Cons Alpha")
+        eid_b = _criar_entrega("9BFCONS0000000002", "LOJA BETA", "Cliente Cons Beta")
+        eid_g = _criar_entrega("9BFCONS0000000003", "LOJA GAMMA", "Cliente Cons Gamma")
+
+        # Login web (sessão) e Bearer para o consultor aprovado
+        c_cons = self.app.test_client()
+        r_login_web = c_cons.post("/auth/login", json={"login": "cons_multi_cad", "senha": "SenhaCons123!"})
+        self.assertEqual(r_login_web.status_code, 200)
+        cons_db = auth.buscar_usuario_para_zero_trust(cons_user["id"])
+        with self.app.app_context():
+            tok_cons = gerar_api_token(cons_db["id"], cons_db["senha_hash"])
+        hdr_cons = {"Authorization": f"Bearer {tok_cons}"}
+
+        # Consultor vê Alpha e Beta, mas NÃO Gamma
+        lista_web = client.get("/entregas/api/", headers=hdr_cons).get_json()
+        chassis_vis = {r["chassi"] for r in lista_web}
+        self.assertIn("9BFCONS0000000001", chassis_vis)
+        self.assertIn("9BFCONS0000000002", chassis_vis)
+        self.assertNotIn("9BFCONS0000000003", chassis_vis)
+
+        lista_v1 = client.get("/api/v1/entregas", headers=hdr_cons).get_json()["data"]
+        self.assertNotIn("9BFCONS0000000003", {r["chassi"] for r in lista_v1})
+
+        lista_f_alpha = client.get("/entregas/api/?loja=LOJA%20ALPHA", headers=hdr_cons).get_json()
+        self.assertTrue(all(r["loja"] == "LOJA ALPHA" for r in lista_f_alpha))
+        self.assertIn("9BFCONS0000000001", {r["chassi"] for r in lista_f_alpha})
+        self.assertEqual(client.get("/entregas/api/?loja=LOJA%20GAMMA", headers=hdr_cons).get_json(), [])
+
+        self.assertEqual(client.get(f"/entregas/api/{eid_a}", headers=hdr_cons).status_code, 200)
+        self.assertEqual(client.get(f"/entregas/api/{eid_b}", headers=hdr_cons).status_code, 200)
+        self.assertEqual(client.get(f"/entregas/api/{eid_g}", headers=hdr_cons).status_code, 403)
+
+        self.assertEqual(client.get("/dashboard/api/metricas", headers=hdr_cons).status_code, 200)
+        self.assertEqual(client.get("/dashboard/api/hoje", headers=hdr_cons).status_code, 200)
+        self.assertEqual(client.get("/dashboard/api/pendentes", headers=hdr_cons).status_code, 200)
+
+        revs = client.get("/entregas/api/revisoes-pendentes", headers=hdr_cons).get_json()
+        self.assertNotIn("9BFCONS0000000003", {r["chassi"] for r in revs})
+        pends = client.get("/entregas/api/pendencias-entregues", headers=hdr_cons).get_json()
+        self.assertNotIn("9BFCONS0000000003", {r["chassi"] for r in pends})
+
+        rel_html = client.get("/docs/relatorio?data=2026-11-27", headers=hdr_cons)
+        self.assertEqual(rel_html.status_code, 200)
+        self.assertIn(b"CLIENTE CONS ALPHA", rel_html.data)
+        self.assertIn(b"CLIENTE CONS BETA", rel_html.data)
+        self.assertNotIn(b"CLIENTE CONS GAMMA", rel_html.data)
+
+        csv_resp = client.get(f"/entregas/api/exportar?ids={eid_a},{eid_g}", headers=hdr_cons)
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertIn(b"9BFCONS0000000001", csv_resp.data)
+        self.assertNotIn(b"9BFCONS0000000003", csv_resp.data)
+
+        # Consultor é estritamente somente leitura (403 em chat, mutações e administração)
+        self.assertEqual(c_cons.get("/chat/").status_code, 403)
+        self.assertEqual(c_cons.post("/chat/api/iniciar", json={"sessao_id": 0}).status_code, 403)
+        self.assertEqual(c_cons.post("/chat/api/mensagem", json={"texto": "oi", "sessao_id": 0}).status_code, 403)
+        self.assertEqual(c_cons.post("/chat/api/upload", data={"file": (io.BytesIO(b"%PDF-1.4"), "a.pdf")}, content_type="multipart/form-data").status_code, 403)
+
+        self.assertEqual(client.post("/entregas/api/", json={"nome": "X"}, headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.put(f"/entregas/api/{eid_a}", json={"nome": "X"}, headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.delete(f"/entregas/api/{eid_a}", headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.put(f"/entregas/api/{eid_a}/campo", json={"campo": "revisao", "valor": 1}, headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.post(f"/entregas/api/{eid_a}/entregar", headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.post(f"/entregas/api/{eid_a}/retornar", headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.post(f"/entregas/api/{eid_a}/resolver", headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.post("/entregas/api/enviar-forms", json={"ids": [eid_a]}, headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.post(f"/confirmacoes/api/{eid_a}/whatsapp", json={"telefone": "11999999999"}, headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.get("/contatos/api/", headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.get("/solicitacoes/api/", headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.get("/usuarios/api/", headers=hdr_cons).status_code, 403)
+
+        # 4. Admin altera lojas do consultor dinamicamente (preservando CPF/e-mail/telefone)
+        r_upd = client.put(
+            f"/usuarios/api/{cons_user['id']}",
+            json={"nome": cons_user["nome"], "nivel": "consultor", "ativo": True, "loja": "LOJA GAMMA"},
+            headers={"Authorization": f"Bearer {tok_adm}"},
+        )
+        self.assertEqual(r_upd.status_code, 200, r_upd.get_json())
+        cons_atualizado = client.get(f"/usuarios/api/{cons_user['id']}", headers={"Authorization": f"Bearer {tok_adm}"}).get_json()
+        self.assertEqual(cons_atualizado["loja"], "LOJA GAMMA")
+        self.assertEqual(cons_atualizado["cpf"], "333.444.555-66")
+        self.assertEqual(cons_atualizado["email"], "multi.cons@teste.com")
+        self.assertEqual(cons_atualizado["telefone"], "(11) 98888-1111")
+
+        # Zero Trust reflete imediatamente a troca de loja
+        self.assertEqual(client.get(f"/entregas/api/{eid_a}", headers=hdr_cons).status_code, 403)
+        self.assertEqual(client.get(f"/entregas/api/{eid_g}", headers=hdr_cons).status_code, 200)
+
+        # 5. Renderização HTML: cadastro multi-loja, modal protegido contra clique fora e UI read-only do consultor
+        html_cad = client.get("/auth/cadastrar").data.decode("utf-8")
+        self.assertIn("Lojas para Consulta *", html_cad)
+        self.assertIn("Todas as Lojas (*)", html_cad)
+
+        c_ent = self.app.test_client()
+        self.assertEqual(c_ent.post("/auth/login", json={"login": "ent_cons_a", "senha": "SenhaEnt123!"}).status_code, 200)
+        html_ent = c_ent.get("/entregas/").data.decode("utf-8")
+        self.assertNotIn('@click.self="modal.aberto = false"', html_ent)
+        self.assertIn("fecharModal()", html_ent)
+        self.assertIn("limparRascunhoNovo()", html_ent)
+
+        html_cons_ent = c_cons.get("/entregas/").data.decode("utf-8")
+        self.assertNotIn("/chat", html_cons_ent)
+        self.assertNotIn("＋ Nova Entrega", html_cons_ent)
+        self.assertNotIn("abrirModal('editar'", html_cons_ent)
+        self.assertNotIn("excluir(r.id)", html_cons_ent)
+        self.assertIn("Todas as lojas autorizadas", html_cons_ent)
+
+        html_cons_pend = c_cons.get("/entregas/pendencias").data.decode("utf-8")
+        self.assertNotIn("resolver(r.id)", html_cons_pend)
+        self.assertIn("Todas as lojas autorizadas", html_cons_pend)
+
+        html_cons_rev = c_cons.get("/entregas/revisoes").data.decode("utf-8")
+        self.assertNotIn("marcarRevisaoAgendada(r.id)", html_cons_rev)
+        self.assertIn("Todas as lojas autorizadas", html_cons_rev)
+
+    def test_p0_security_fixes(self):
+        import io
+        import json
+        from unittest.mock import patch
+        from docx import Document
+        from core.security import gerar_api_token
+        from services import email_sender
+        import blueprints.docs_bp as docs_bp
+        import blueprints.configuracoes_bp as cfg_bp
+        import blueprints.entregas_bp as ent_bp
+
+        client = self.app.test_client()
+
+        def _criar_token(nome, login, senha, nivel, loja, gerente_ids=None):
+            ok, msg = auth.criar_usuario(nome, login, senha, nivel, gerente_ids=gerente_ids, loja=loja)
+            self.assertTrue(ok, msg)
+            ok_l, msg_l = auth.autenticar(login, senha)
+            self.assertTrue(ok_l, msg_l)
+            uid = auth.Sessao.usuario_id()
+            auth.Sessao.encerrar()
+            udb = auth.buscar_usuario_para_zero_trust(uid)
+            with self.app.app_context():
+                return uid, gerar_api_token(udb["id"], udb["senha_hash"])
+
+        _, tok_adm = _criar_token("Admin P0", "adm_p0", "SenhaP0Admin123", "admin", "")
+        uid_ent_a, tok_ent_a = _criar_token("Ent P0 Alpha", "ent_p0_a", "SenhaP0Ent123", "entrega-tecnica", "LOJA ALPHA")
+        _, tok_ent_g = _criar_token("Ent P0 Gamma", "ent_p0_g", "SenhaP0Ent123", "entrega-tecnica", "LOJA GAMMA")
+        _, tok_con = _criar_token("Cons P0", "cons_p0", "SenhaP0Cons123", "consultor", "LOJA ALPHA")
+        _, tok_vend = _criar_token("Vend P0", "vend_p0", "SenhaP0Vend123", "vendedor", "LOJA ALPHA", gerente_ids=[uid_ent_a])
+
+        # 1. Proteção de /configuracoes/lojas/api/params e mascaramento de smtp_pass
+        for tok in (tok_vend, tok_con, tok_ent_a):
+            self.assertEqual(
+                client.get("/configuracoes/lojas/api/params", headers={"Authorization": f"Bearer {tok}"}).status_code,
+                403,
+            )
+
+        with tempfile.TemporaryDirectory() as loja_tmp:
+            with patch.object(paths, "PASTA_ARQUIVOS", loja_tmp), \
+                 patch.object(database, "PASTA_ARQUIVOS", loja_tmp), \
+                 patch.object(docs_bp, "PASTA_ARQ", loja_tmp), \
+                 patch.object(cfg_bp, "PASTA_ARQ", loja_tmp), \
+                 patch.object(ent_bp, "PASTA_ARQ", loja_tmp):
+
+                r_save_p = client.post(
+                    "/configuracoes/lojas/api/params",
+                    json={
+                        "loja": "LOJA P0",
+                        "cnpj": "11.111.111/0001-11",
+                        "smtp_host": "smtp.loja.local",
+                        "smtp_port": "587",
+                        "smtp_user": "loja@teste.com",
+                        "smtp_pass": "SenhaSecretaSmtp123",
+                        "smtp_from": "loja@teste.com",
+                        "smtp_nome": "Loja P0",
+                    },
+                    headers={"Authorization": f"Bearer {tok_adm}"},
+                )
+                self.assertEqual(r_save_p.status_code, 200)
+
+                r_get_p = client.get("/configuracoes/lojas/api/params", headers={"Authorization": f"Bearer {tok_adm}"})
+                self.assertEqual(r_get_p.status_code, 200)
+                params_adm = r_get_p.get_json()
+                self.assertEqual(params_adm["LOJA P0"]["smtp_pass"], "")
+                self.assertTrue(params_adm["LOJA P0"]["smtp_pass_definida"])
+
+                # Re-salvar outro campo com smtp_pass vazio preserva a senha existente
+                client.post(
+                    "/configuracoes/lojas/api/params",
+                    json={
+                        "loja": "LOJA P0",
+                        "cnpj": "22.222.222/0001-22",
+                        "smtp_host": "smtp.loja.local",
+                        "smtp_port": "587",
+                        "smtp_user": "loja@teste.com",
+                        "smtp_pass": "",
+                    },
+                    headers={"Authorization": f"Bearer {tok_adm}"},
+                )
+                self.assertEqual(
+                    database.carregar_configs_lojas()["LOJA P0"]["smtp_pass"],
+                    "SenhaSecretaSmtp123",
+                )
+
+                # 2. Mascaramento de smtp_pass global em /configuracoes/api/
+                client.post(
+                    "/configuracoes/api/",
+                    json={
+                        "smtp_host": "smtp.global.local",
+                        "smtp_port": "587",
+                        "smtp_user": "global@teste.com",
+                        "smtp_pass": "GlobalPass123",
+                        "smtp_from": "global@teste.com",
+                    },
+                    headers={"Authorization": f"Bearer {tok_adm}"},
+                )
+                cfg_global = client.get("/configuracoes/api/", headers={"Authorization": f"Bearer {tok_adm}"}).get_json()
+                self.assertEqual(cfg_global["smtp_pass"], "")
+                self.assertTrue(cfg_global["smtp_pass_definida"])
+                cfg_key = client.get("/configuracoes/api/?chave=smtp_pass", headers={"Authorization": f"Bearer {tok_adm}"}).get_json()
+                self.assertEqual(cfg_key["valor"], "")
+                self.assertTrue(cfg_key["definida"])
+                client.post(
+                    "/configuracoes/api/",
+                    json={"smtp_host": "smtp2.global.local", "smtp_pass": ""},
+                    headers={"Authorization": f"Bearer {tok_adm}"},
+                )
+                self.assertEqual(database.get_config("smtp_pass"), "GlobalPass123")
+
+                # 3. email_sender lê chaves globais EN, fallback PT e config.json da loja
+                cfg_en = email_sender.get_smtp_config(database.get_config)
+                self.assertEqual(cfg_en["host"], "smtp2.global.local")
+                self.assertEqual(cfg_en["porta"], 587)
+                self.assertEqual(cfg_en["usuario"], "global@teste.com")
+                self.assertEqual(cfg_en["senha"], "GlobalPass123")
+
+                os.makedirs(os.path.join(loja_tmp, "LOJA DISCO SMTP"), exist_ok=True)
+                with open(os.path.join(loja_tmp, "LOJA DISCO SMTP", "config.json"), "w", encoding="utf-8") as f:
+                    json.dump({
+                        "smtp_host": "smtp.disco.local",
+                        "smtp_port": "465",
+                        "smtp_user": "disco@teste.com",
+                        "smtp_pass": "DiscoPass465",
+                        "smtp_from": "disco@teste.com",
+                        "smtp_nome": "Loja Disco",
+                    }, f)
+                cfg_loja = email_sender.get_smtp_config(database.get_config, loja="LOJA DISCO SMTP")
+                self.assertEqual(cfg_loja["host"], "smtp.disco.local")
+                self.assertEqual(cfg_loja["porta"], 465)
+                self.assertFalse(cfg_loja["tls"])
+                self.assertEqual(cfg_loja["senha"], "DiscoPass465")
+
+                pt_only = {
+                    "smtp_host": "smtp.pt.local",
+                    "smtp_porta": "587",
+                    "smtp_usuario": "pt@teste.com",
+                    "smtp_senha": "PtPass123",
+                    "smtp_remetente": "pt@teste.com",
+                }
+                cfg_pt = email_sender.get_smtp_config(lambda k, d="": pt_only.get(k, d))
+                self.assertEqual(cfg_pt["usuario"], "pt@teste.com")
+                self.assertEqual(cfg_pt["senha"], "PtPass123")
+
+                # 4. Path traversal e Anti-IDOR em /docs/upload-template e DELETE /docs/template
+                buf_doc = io.BytesIO()
+                d_tmp = Document()
+                d_tmp.add_paragraph("Teste")
+                d_tmp.save(buf_doc)
+                doc_bytes = buf_doc.getvalue()
+
+                r_cross_up = client.post(
+                    "/docs/upload-template/RANGER",
+                    data={"loja": "LOJA GAMMA", "template": (io.BytesIO(doc_bytes), "t.docx")},
+                    content_type="multipart/form-data",
+                    headers={"Authorization": f"Bearer {tok_ent_a}"},
+                )
+                self.assertEqual(r_cross_up.status_code, 403)
+
+                r_trav_up = client.post(
+                    "/docs/upload-template/..",
+                    data={"loja": "LOJA ALPHA", "template": (io.BytesIO(doc_bytes), "t.docx")},
+                    content_type="multipart/form-data",
+                    headers={"Authorization": f"Bearer {tok_adm}"},
+                )
+                self.assertEqual(r_trav_up.status_code, 400)
+
+                r_adm_up = client.post(
+                    "/docs/upload-template/RANGER",
+                    data={"loja": "LOJA GAMMA", "template": (io.BytesIO(doc_bytes), "termo_p0.docx")},
+                    content_type="multipart/form-data",
+                    headers={"Authorization": f"Bearer {tok_adm}"},
+                )
+                self.assertEqual(r_adm_up.status_code, 200)
+
+                r_cross_del = client.delete(
+                    "/docs/template/RANGER/termo_p0.docx?loja=LOJA%20GAMMA",
+                    headers={"Authorization": f"Bearer {tok_ent_a}"},
+                )
+                self.assertEqual(r_cross_del.status_code, 403)
+
+                r_same_del = client.delete(
+                    "/docs/template/RANGER/termo_p0.docx?loja=LOJA%20GAMMA",
+                    headers={"Authorization": f"Bearer {tok_ent_g}"},
+                )
+                self.assertEqual(r_same_del.status_code, 200)
+
+        # 5. Anti-XSS no chat (bot escapa payload sem remover tags de formatação + template usa x-text para user)
+        hdr_vend = {"Authorization": f"Bearer {tok_vend}"}
+        html_chat = client.get("/chat/", headers=hdr_vend).data.decode("utf-8")
+        self.assertIn("msg.role === 'user'", html_chat)
+        self.assertIn('x-text="msg.text"', html_chat)
+        r_chat_init = client.post("/chat/api/iniciar", json={"sessao_id": 0}, headers=hdr_vend)
+        self.assertEqual(r_chat_init.status_code, 200)
+        self.assertEqual(r_chat_init.get_json()["step"], "nome")
+        xss_nome = "<img src=x onerror=alert(1)>"
+        for msg_txt in [xss_nome, "não", "xss@teste.com", "CARRO_XSS_TESTE", "não", "VD", "29/11/2026", "14:00", "não", "não", "não"]:
+            resp_c = client.post("/chat/api/mensagem", json={"texto": msg_txt, "sessao_id": 0}, headers=hdr_vend)
+            self.assertEqual(resp_c.status_code, 200)
+        resumo_json = resp_c.get_json()
+        self.assertEqual(resumo_json["step"], "resumo")
+        resumo_txt = resumo_json["resposta"]
+        self.assertNotIn("<img src=x onerror=alert(1)>", resumo_txt)
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt;", resumo_txt)
+        self.assertIn("<b>Resumo do agendamento:</b>", resumo_txt)
+
+        # 6. Anti-IDOR cross-store em POST /solicitacoes/api/<id>/recusar
+        ag_gamma_id = database.criar_agendamento_chat(
+            criado_por="vend_p0", nome_vendedor="Vend P0", nome_cliente="Cliente Recusa",
+            veiculo="RANGER", data_desejada="30/11/2026", hora_desejada="10:00",
+            loja="LOJA GAMMA",
+        )
+        self.assertEqual(
+            client.post(
+                f"/solicitacoes/api/{ag_gamma_id}/recusar",
+                json={"motivo": "Tentativa cross-store"},
+                headers={"Authorization": f"Bearer {tok_ent_a}"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            client.post(
+                f"/solicitacoes/api/{ag_gamma_id}/recusar",
+                json={"motivo": "Recusado pela loja correta"},
+                headers={"Authorization": f"Bearer {tok_ent_g}"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(database.get_agendamento_chat(ag_gamma_id)["status"], "recusado")
+
+    def test_p1_scalability_backup_audit_and_hardening(self):
+        import sqlite3
+        from datetime import datetime, timedelta
+        from unittest.mock import patch
+        from core import config as cfg_mod
+        from core.security import gerar_api_token
+
+        client = self.app.test_client()
+
+        def _criar_token(nome, login, senha, nivel, loja):
+            ok, msg = auth.criar_usuario(nome, login, senha, nivel, loja=loja)
+            self.assertTrue(ok, msg)
+            ok_l, msg_l = auth.autenticar(login, senha)
+            self.assertTrue(ok_l, msg_l)
+            uid = auth.Sessao.usuario_id()
+            auth.Sessao.encerrar()
+            udb = auth.buscar_usuario_para_zero_trust(uid)
+            with self.app.app_context():
+                return uid, gerar_api_token(udb["id"], udb["senha_hash"])
+
+        adm_id, tok_adm = _criar_token("Admin P1", "adm_p1", "SenhaP1Adm123", "admin", "")
+        _, tok_ent = _criar_token("Entregador Auditor P1", "ent_p1", "SenhaP1Ent123", "entrega-tecnica", "LOJA P1")
+
+        # 1. registrar_log grava nome do usuário autenticado na requisição Flask
+        r_cr = client.post(
+            "/entregas/api/",
+            json={
+                "hora": "09:00",
+                "data_entrega": "28/11/2026",
+                "veiculo": "RANGER",
+                "cor": "BRANCA",
+                "chassi": "9BFP1AUDITOR00001",
+                "vendedor": "Vend Auditor",
+                "nome": "Cliente Auditoria",
+                "loja": "LOJA P1",
+            },
+            headers={"Authorization": f"Bearer {tok_ent}"},
+        )
+        self.assertEqual(r_cr.status_code, 200)
+        logs = database.get_logs(10)
+        self.assertTrue(any(l[1] == "Entregador Auditor P1" and l[2] == "INSERIR" for l in logs))
+
+        # 2. Impede autoexclusão do admin via API
+        r_self_del = client.delete(f"/usuarios/api/{adm_id}", headers={"Authorization": f"Bearer {tok_adm}"})
+        self.assertEqual(r_self_del.status_code, 400)
+        self.assertIsNotNone(auth.buscar_usuario(adm_id))
+
+        # 3. Senha mínima de 8 caracteres em criar_usuario, /auth/cadastrar e /usuarios/api/criar-vendedor
+        ok_curta, msg_curta = auth.criar_usuario("Curta", "curta_u", "123456", "vendedor", loja="LOJA P1")
+        self.assertFalse(ok_curta)
+        self.assertIn("8", msg_curta)
+
+        r_cad_curta = client.post(
+            "/auth/cadastrar",
+            json={
+                "nome": "Cad Curta", "login": "cad_curta", "senha": "123456",
+                "nivel": "vendedor", "loja": "LOJA P1",
+                "cpf": "444.555.666-01", "email": "curta@teste.com", "telefone": "11999990001",
+            },
+            environ_base={"REMOTE_ADDR": "10.250.0.21"},
+        )
+        self.assertEqual(r_cad_curta.status_code, 400)
+
+        r_vend_curta = client.post(
+            "/usuarios/api/criar-vendedor",
+            json={
+                "nome": "Vend Curta", "login": "vend_curta", "senha": "123456",
+                "cpf": "444.555.666-02", "email": "vcurta@teste.com", "telefone": "11999990002",
+            },
+            headers={"Authorization": f"Bearer {tok_ent}"},
+        )
+        self.assertEqual(r_vend_curta.status_code, 400)
+
+        # 4. fazer_backup WAL-safe cria entregas e config válidos com integrity_check OK
+        with tempfile.TemporaryDirectory() as bkp_tmp:
+            with patch.object(database, "BACKUPS_DIR", bkp_tmp):
+                bkp_path = database.fazer_backup()
+                self.assertTrue(os.path.isfile(bkp_path))
+                arqs = os.listdir(bkp_tmp)
+                self.assertTrue(any(f.startswith("entregas_") and f.endswith(".db") for f in arqs))
+                self.assertTrue(any(f.startswith("config_") and f.endswith(".db") for f in arqs))
+
+                c_bkp = sqlite3.connect(bkp_path)
+                try:
+                    self.assertEqual(c_bkp.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                    self.assertGreater(c_bkp.execute("SELECT COUNT(*) FROM entregas").fetchone()[0], 0)
+                finally:
+                    c_bkp.close()
+
+        # 5. Paginação opcional ?limit=1&offset=0 em /api/v1/entregas e /entregas/api/
+        r_v1_pag = client.get("/api/v1/entregas?limit=1&offset=0", headers={"Authorization": f"Bearer {tok_adm}"})
+        self.assertEqual(r_v1_pag.status_code, 200)
+        d_v1_pag = r_v1_pag.get_json()
+        self.assertEqual(len(d_v1_pag["data"]), 1)
+        self.assertEqual(d_v1_pag["meta"]["limit"], 1)
+        self.assertEqual(d_v1_pag["meta"]["offset"], 0)
+
+        r_web_pag = client.get("/entregas/api/?limit=1&offset=0", headers={"Authorization": f"Bearer {tok_adm}"})
+        self.assertEqual(r_web_pag.status_code, 200)
+        self.assertEqual(len(r_web_pag.get_json()), 1)
+
+        # 6. entregas_pendentes_48h() sem N+1 e ignorando confirmação status='Falhou'
+        hoje_br = datetime.now().strftime("%d/%m/%Y")
+        amanha_br = (datetime.now() + timedelta(days=1)).strftime("%d/%m/%Y")
+        database.salvar_entrega({
+            "hora": "10:00", "data_entrega": hoje_br, "veiculo": "RANGER",
+            "cor": "AZUL", "chassi": "9BFP148HFALHOU001", "vendedor": "Vend 48h",
+            "nome": "Cliente Pendente Falhou", "loja": "LOJA 48H",
+        }, "novo")
+        database.salvar_entrega({
+            "hora": "11:00", "data_entrega": amanha_br, "veiculo": "RANGER",
+            "cor": "PRETA", "chassi": "9BFP148HOK0000002", "vendedor": "Vend 48h",
+            "nome": "Cliente Confirmado", "loja": "LOJA 48H",
+        }, "novo")
+        eid_falhou = database.buscar_entregas(termo_busca="9BFP148HFALHOU001")[0][0]
+        eid_ok = database.buscar_entregas(termo_busca="9BFP148HOK0000002")[0][0]
+        contacts_db.registrar_confirmacao(eid_falhou, None, "Cli Falhou", "Email", "msg", status="Falhou")
+        contacts_db.registrar_confirmacao(eid_ok, None, "Cli OK", "Email", "msg", status="Enviado")
+
+        pends = contacts_db.entregas_pendentes_48h(loja_filtro="LOJA 48H")
+        pend_ids = {p["id"] for p in pends}
+        self.assertIn(eid_falhou, pend_ids)
+        self.assertNotIn(eid_ok, pend_ids)
+
+        # 7. Chunking em buscar_campos_extras_entregas (>500 IDs)
+        extras = database.buscar_campos_extras_entregas(list(range(1, 650)))
+        self.assertIn(eid_ok, extras)
+
+        # 8. Rate limit em POST /auth/cadastrar (IP dedicado para não afetar outros testes)
+        codes = []
+        for _ in range(12):
+            r_rl = client.post(
+                "/auth/cadastrar",
+                json={"nome": "", "login": ""},
+                environ_base={"REMOTE_ADDR": "10.250.0.99"},
+            )
+            codes.append(r_rl.status_code)
+        self.assertIn(429, codes)
+
+        # 9. ProductionConfig exige SECRET_KEY explícito (fail-fast)
+        with patch.object(cfg_mod.ProductionConfig, "SECRET_KEY", ""):
+            with self.assertRaises(RuntimeError):
+                create_app("production")
+
+    def test_nfe_xml_and_multibrand_pdf_extraction(self):
+        import io
+        from unittest.mock import patch, MagicMock
+        from core.security import gerar_api_token
+        from services.nfe_xml_extractor import extract_data_from_nfe_xml
+        from services.pdf_extractor import extract_data_from_pdf
+
+        xml_navegador = """- <nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+- <NFe xmlns="http://www.portalfiscal.inf.br/nfe">
+- <infNFe versao="4.00" Id="NFe33261155555555000155550010000000101000000010">
+- <ide>
+  <nNF>10</nNF>
+  </ide>
+- <emit>
+  <CNPJ>55555555000155</CNPJ>
+  <xNome>LOJA GAC EXEMPLO LTDA</xNome>
+- <enderEmit>
+  <CEP>20771001</CEP>
+  <fone>2130001000</fone>
+  </enderEmit>
+  </emit>
+- <dest>
+  <CPF>12345678900</CPF>
+  <xNome>MARIANA OLIVEIRA SANTOS</xNome>
+- <enderDest>
+  <xLgr>RUA TESTE EXEMPLO</xLgr>
+  <nro>120</nro>
+  <xCpl>BLOCO B APTO 302</xCpl>
+  <xBairro>CENTRO</xBairro>
+  <xMun>RIO DE JANEIRO</xMun>
+  <UF>RJ</UF>
+  <CEP>20010000</CEP>
+  <fone>9284001122</fone>
+  </enderDest>
+  <email>mariana.teste@exemplo.com</email>
+  </dest>
+- <det nItem="1">
+- <prod>
+  <xProd>GS3 ELITE</xProd>
+- <veicProd>
+  <chassi>9BWZZZ377VT110123</chassi>
+  <xCor>Branco Marfim</xCor>
+  </veicProd>
+  </prod>
+  <infAdProd>VEICULO NOVO|MODELO: GS3 ELITE|CHASSI: 9BWZZZ377VT110123|COR EXTERNA: Branco Marfim|</infAdProd>
+  </det>
+- <infAdic>
+  <infCpl>* VENDEDOR: GB Lucas Pereira Vend VN CPF: 999.888.777-00 * PROCON CEP: 20040-000 TEL: 21 2333-0021</infCpl>
+  </infAdic>
+  </infNFe>
+  </NFe>
+  </nfeProc>"""
+
+        with tempfile.TemporaryDirectory() as loja_tmp:
+            os.makedirs(os.path.join(loja_tmp, "LOJA GAC TESTE", "GS3 ELITE"), exist_ok=True)
+            with patch.object(database, "PASTA_ARQUIVOS", loja_tmp):
+                # 1. Sem vendedor cadastrado com CPF -> nome limpo sem sigla/cargo
+                res_sem_cad = extract_data_from_nfe_xml(xml_navegador, loja="LOJA GAC TESTE")
+                self.assertEqual(res_sem_cad.get("vendedor"), "Lucas Pereira")
+                self.assertEqual(res_sem_cad.get("nome"), "MARIANA OLIVEIRA SANTOS")
+                self.assertEqual(res_sem_cad.get("cpfcnpj"), "123.456.789-00")
+                self.assertEqual(res_sem_cad.get("email"), "mariana.teste@exemplo.com")
+                self.assertEqual(res_sem_cad.get("telefone"), "9284001122")
+                self.assertEqual(res_sem_cad.get("endereco"), "RUA TESTE EXEMPLO, 120 - BLOCO B APTO 302 - CENTRO")
+                self.assertEqual(res_sem_cad.get("cep"), "20010000")
+                self.assertEqual(res_sem_cad.get("cidade"), "RIO DE JANEIRO")
+                self.assertEqual(res_sem_cad.get("estado"), "RJ")
+                self.assertEqual(res_sem_cad.get("chassi"), "9BWZZZ377VT110123")
+                self.assertEqual(res_sem_cad.get("cor"), "Branco Marfim")
+                self.assertEqual(res_sem_cad.get("veiculo"), "GS3 ELITE")
+                self.assertNotIn("proposta", res_sem_cad)
+                self.assertNotIn("observacoes", res_sem_cad)
+
+                # 2. Com vendedor oficial cadastrado com o CPF -> resolve nome oficial do usuário
+                ok_ent, _ = auth.criar_usuario("Ent GAC", "ent_gac", "SenhaGac123!", "entrega-tecnica", loja="LOJA GAC TESTE")
+                self.assertTrue(ok_ent)
+                auth.autenticar("ent_gac", "SenhaGac123!")
+                ent_gac_id = auth.Sessao.usuario_id()
+                auth.Sessao.encerrar()
+
+                ok_vend, _ = auth.criar_usuario(
+                    "Lucas Oficial Teste", "vend_gac_cpf", "SenhaGac123!", "vendedor",
+                    gerente_ids=[ent_gac_id], loja="LOJA GAC TESTE", cpf="999.888.777-00",
+                )
+                self.assertTrue(ok_vend)
+                auth.autenticar("vend_gac_cpf", "SenhaGac123!")
+                vend_gac_id = auth.Sessao.usuario_id()
+                auth.Sessao.encerrar()
+
+                res_com_cad = extract_data_from_nfe_xml(xml_navegador, loja="LOJA GAC TESTE")
+                self.assertEqual(res_com_cad.get("vendedor"), "Lucas Oficial Teste")
+
+                # 3. Bloqueio anti-XXE
+                xxe_payload = '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><nfeProc/>'
+                res_xxe = extract_data_from_nfe_xml(xxe_payload)
+                self.assertIn("erro", res_xxe)
+
+                # 4. Endpoints HTTP: /entregas/api/extrair-pdf (.xml e XML colado) + /chat/api/upload
+                with self.app.app_context():
+                    ent_db = auth.buscar_usuario_para_zero_trust(ent_gac_id)
+                    vend_db = auth.buscar_usuario_para_zero_trust(vend_gac_id)
+                    tok_ent = gerar_api_token(ent_db["id"], ent_db["senha_hash"])
+                    tok_vend = gerar_api_token(vend_db["id"], vend_db["senha_hash"])
+
+                client = self.app.test_client()
+                r_up_xml = client.post(
+                    "/entregas/api/extrair-pdf",
+                    data={"file": (io.BytesIO(xml_navegador.encode("utf-8")), "nota_gac.xml")},
+                    content_type="multipart/form-data",
+                    headers={"Authorization": f"Bearer {tok_ent}"},
+                )
+                self.assertEqual(r_up_xml.status_code, 200, r_up_xml.get_json())
+                self.assertEqual(r_up_xml.get_json()["origem"], "xml")
+                self.assertEqual(r_up_xml.get_json()["campos"]["chassi"], "9BWZZZ377VT110123")
+                self.assertEqual(r_up_xml.get_json()["campos"]["vendedor"], "Lucas Oficial Teste")
+                self.assertNotIn("proposta", r_up_xml.get_json()["campos"])
+
+                r_paste_xml = client.post(
+                    "/entregas/api/extrair-documento",
+                    json={"xml_texto": xml_navegador},
+                    headers={"Authorization": f"Bearer {tok_ent}"},
+                )
+                self.assertEqual(r_paste_xml.status_code, 200)
+                self.assertEqual(r_paste_xml.get_json()["campos"]["email"], "mariana.teste@exemplo.com")
+
+                # Chat aceita XML colado com 1 clique e já traz e-mail sem aviso de e-mail ausente
+                hdr_vend = {"Authorization": f"Bearer {tok_vend}"}
+                self.assertEqual(client.post("/chat/api/iniciar", json={"sessao_id": 0}, headers=hdr_vend).status_code, 200)
+                r_chat_xml = client.post(
+                    "/chat/api/upload",
+                    json={"xml_texto": xml_navegador, "sessao_id": 0},
+                    headers=hdr_vend,
+                )
+                self.assertEqual(r_chat_xml.status_code, 200, r_chat_xml.get_json())
+                body_chat = r_chat_xml.get_json()
+                self.assertTrue(body_chat["ok"])
+                self.assertEqual(body_chat["origem"], "xml")
+                self.assertEqual(body_chat["step"], "conferir_pdf")
+                self.assertIn("mariana.teste@exemplo.com", body_chat["mensagem"])
+                self.assertNotIn("Não encontramos o e-mail", body_chat["mensagem"])
+
+                # 5. Melhorias multi-marca no PDF DANFE (pipe '|', telefone destinatário, vendedor com acento, proposta/obs vazios)
+                danfe_gac_pdf = (
+                    "DANFE NF-e Número: 000010 Série: 1\n"
+                    "FONE EMITENTE: (21) 3000-1000\n"
+                    "DESTINATÁRIO / REMETENTE\n"
+                    "NOME/RAZÃO SOCIAL\n"
+                    "MARIANA OLIVEIRA SANTOS\n"
+                    "CPF / CNPJ: 123.456.789-00\n"
+                    "FONE: (92) 98888-7766 RJ\n"
+                    "DADOS DOS PRODUTOS / SERVIÇOS\n"
+                    "MODELO: GS3 ELITE|CHASSI: 9BWZZZ377VT110999|COR EXTERNA: Azul Eclipse|PORTAS: 5|\n"
+                    "DADOS ADICIONAIS\n"
+                    "VENDEDOR: GB João André Vend VN\n"
+                    "PROCON TEL: (21) 2333-0021\n"
+                )
+                page = MagicMock()
+                page.extract_text.return_value = danfe_gac_pdf
+                pdf = MagicMock()
+                pdf.pages = [page]
+                ctx = MagicMock()
+                ctx.__enter__.return_value = pdf
+                ctx.__exit__.return_value = False
+
+                with patch("pdfplumber.open", return_value=ctx):
+                    pdf_res = extract_data_from_pdf(b"%PDF-1.4 fake", loja="LOJA GAC TESTE")
+
+                self.assertEqual(pdf_res.get("veiculo"), "GS3 ELITE")
+                self.assertEqual(pdf_res.get("cor"), "Azul Eclipse")
+                self.assertEqual(pdf_res.get("chassi"), "9BWZZZ377VT110999")
+                self.assertEqual(pdf_res.get("telefone"), "92988887766")
+                self.assertEqual(pdf_res.get("vendedor"), "João André")
+                self.assertNotIn("proposta", pdf_res)
+                self.assertNotIn("observacoes", pdf_res)
+
+    def test_admin_operacional_permissoes_e_anti_escalonamento(self):
+        import io
+        from unittest.mock import patch
+        from docx import Document
+        from blueprints import docs_bp, configuracoes_bp as cfg_bp, entregas_bp as ent_bp
+        from core.security import gerar_api_token
+
+        client = self.app.test_client()
+
+        # Proteção contra rebaixar/desativar o último Admin Principal ativo
+        ativos_adm = [u for u in auth.listar_usuarios() if u["nivel"] == "admin" and u["ativo"]]
+        if len(ativos_adm) == 1:
+            ultimo_id = ativos_adm[0]["id"]
+            ok_reb, msg_reb = auth.atualizar_usuario(
+                ultimo_id, ativos_adm[0]["nome"], "vendedor", True, executor_nivel="admin"
+            )
+            self.assertFalse(ok_reb)
+            self.assertIn("último", msg_reb.lower())
+            ok_des, _ = auth.atualizar_usuario(
+                ultimo_id, ativos_adm[0]["nome"], "admin", False, executor_nivel="admin"
+            )
+            self.assertFalse(ok_des)
+
+        def _criar_user_token(nome, login, senha, nivel, loja=""):
+            ok, msg = auth.criar_usuario(nome, login, senha, nivel, loja=loja)
+            self.assertTrue(ok, msg)
+            ok_l, msg_l = auth.autenticar(login, senha)
+            self.assertTrue(ok_l, msg_l)
+            uid = auth.Sessao.usuario_id()
+            auth.Sessao.encerrar()
+            auth.alterar_senha(uid, senha)
+            udb = auth.buscar_usuario_para_zero_trust(uid)
+            with self.app.app_context():
+                return uid, gerar_api_token(udb["id"], udb["senha_hash"])
+
+        adm_id, tok_adm = _criar_user_token("Admin Principal Op", "adm_princ_op", "SenhaAdmPrinc123!", "admin", "")
+        op_id, tok_op = _criar_user_token("Admin Operacional", "adm_oper_1", "SenhaAdmOp123!", "admin-operacional", "")
+        hdr_adm = {"Authorization": f"Bearer {tok_adm}"}
+        hdr_op = {"Authorization": f"Bearer {tok_op}"}
+
+        # 1. Acesso operacional multi-loja (entregas, dashboard, logs, vínculos, solicitações)
+        database.salvar_entrega({
+            "hora": "09:00", "data_entrega": "05/12/2026", "veiculo": "RANGER",
+            "cor": "PRATA", "chassi": "9BFOP000000000001", "vendedor": "Vend A",
+            "nome": "Cli Op A", "loja": "LOJA OP A",
+        }, "novo")
+        database.salvar_entrega({
+            "hora": "10:00", "data_entrega": "05/12/2026", "veiculo": "COMPASS",
+            "cor": "PRETA", "chassi": "9BFOP000000000002", "vendedor": "Vend B",
+            "nome": "Cli Op B", "loja": "LOJA OP B",
+        }, "novo")
+
+        r_ent = client.get("/api/v1/entregas", headers=hdr_op)
+        self.assertEqual(r_ent.status_code, 200)
+        chassis = {item["chassi"] for item in r_ent.get_json()["data"]}
+        self.assertIn("9BFOP000000000001", chassis)
+        self.assertIn("9BFOP000000000002", chassis)
+
+        self.assertEqual(client.get("/dashboard/api/metricas", headers=hdr_op).status_code, 200)
+        self.assertEqual(client.get("/dashboard/api/logs?limite=10", headers=hdr_op).status_code, 200)
+        self.assertEqual(client.get("/usuarios/api/logs?limite=10", headers=hdr_op).status_code, 200)
+
+        # Aprovação de auto-cadastro (entrega-tecnica e consultor) por admin-operacional
+        ok_s1, msg_s1 = auth.criar_solicitacao_cadastro(
+            "Entregador Via Op", "ent_via_op", "SenhaEntOp123!", "entrega-tecnica",
+            "LOJA OP A", "601.100.200-01", "entop@teste.com", "11988881001"
+        )
+        ok_s2, msg_s2 = auth.criar_solicitacao_cadastro(
+            "Consultor Via Op", "cons_via_op", "SenhaConsOp123!", "consultor",
+            "LOJA OP A,LOJA OP B", "601.100.200-02", "consop@teste.com", "11988881002"
+        )
+        self.assertTrue(ok_s1 and ok_s2, f"{msg_s1} | {msg_s2}")
+
+        sols = client.get("/usuarios/api/solicitacoes?status=pendente", headers=hdr_op).get_json()
+        for login_sol in ("ent_via_op", "cons_via_op"):
+            sid = next(s["id"] for s in sols if s["login"] == login_sol)
+            r_ap = client.post(
+                f"/usuarios/api/solicitacoes/{sid}/processar",
+                json={"acao": "aprovado"},
+                headers=hdr_op,
+            )
+            self.assertEqual(r_ap.status_code, 200, r_ap.get_json())
+
+        # Aprovação de vínculo de vendedor por admin-operacional
+        ok_v, _ = auth.criar_usuario("Vend Vinc Op", "vend_vinc_op", "SenhaVendOp123!", "vendedor", loja="LOJA OP A")
+        self.assertTrue(ok_v)
+        lista_u = client.get("/usuarios/api/", headers=hdr_op).get_json()
+        vend_vinc_id = next(u["id"] for u in lista_u if u["login"] == "vend_vinc_op")
+        ent_via_id = next(u["id"] for u in lista_u if u["login"] == "ent_via_op")
+        database.criar_solicitacao_vinculo(vend_vinc_id, ent_via_id, "LOJA OP A")
+        vincs = client.get("/solicitacoes/api/vinculos?status=pendente", headers=hdr_op).get_json()
+        vid = next(v["id"] for v in vincs if v["login_vendedor"] == "vend_vinc_op")
+        self.assertEqual(client.post(f"/solicitacoes/api/vinculos/{vid}/aprovar", headers=hdr_op).status_code, 200)
+
+        # CRUD de usuários comuns por admin-operacional
+        r_cr_u = client.post(
+            "/usuarios/api/",
+            json={
+                "nome": "Vend Criado Op",
+                "login": "vend_criado_op",
+                "senha": "SenhaVendCriado123!",
+                "nivel": "vendedor",
+                "loja": "LOJA OP A",
+            },
+            headers=hdr_op,
+        )
+        self.assertEqual(r_cr_u.status_code, 200, r_cr_u.get_json())
+        vend_cr_id = next(u["id"] for u in client.get("/usuarios/api/", headers=hdr_op).get_json() if u["login"] == "vend_criado_op")
+        self.assertEqual(
+            client.put(
+                f"/usuarios/api/{vend_cr_id}",
+                json={"nome": "Vend Criado Op Edit", "nivel": "vendedor", "ativo": True, "loja": "LOJA OP B"},
+                headers=hdr_op,
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            client.post(
+                f"/usuarios/api/{vend_cr_id}/redefinir-senha",
+                json={"nova_senha": "NovaSenhaVend123!"},
+                headers=hdr_op,
+            ).status_code,
+            200,
+        )
+
+        # 2. Anti-Escalonamento de Privilégios (403)
+        for nivel_proibido in ("admin", "admin-operacional"):
+            self.assertEqual(
+                client.post(
+                    "/usuarios/api/",
+                    json={
+                        "nome": "Escalonamento",
+                        "login": f"esc_{nivel_proibido}",
+                        "senha": "SenhaEsc123!",
+                        "nivel": nivel_proibido,
+                    },
+                    headers=hdr_op,
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                client.put(
+                    f"/usuarios/api/{vend_cr_id}",
+                    json={"nome": "Promovido", "nivel": nivel_proibido, "ativo": True, "loja": ""},
+                    headers=hdr_op,
+                ).status_code,
+                403,
+            )
+
+        self.assertEqual(
+            client.put(
+                f"/usuarios/api/{adm_id}",
+                json={"nome": "Hack", "nivel": "vendedor", "ativo": True, "loja": ""},
+                headers=hdr_op,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            client.post(
+                f"/usuarios/api/{adm_id}/redefinir-senha",
+                json={"nova_senha": "HackSenha123!"},
+                headers=hdr_op,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(client.delete(f"/usuarios/api/{adm_id}", headers=hdr_op).status_code, 403)
+        self.assertEqual(client.delete(f"/usuarios/api/{vend_cr_id}", headers=hdr_op).status_code, 200)
+
+        # 3. Modo Consulta em Lojas e bloqueio de rotas críticas (403)
+        with tempfile.TemporaryDirectory() as loja_tmp, tempfile.TemporaryDirectory() as bkp_tmp:
+            with patch.object(paths, "PASTA_ARQUIVOS", loja_tmp), \
+                 patch.object(database, "PASTA_ARQUIVOS", loja_tmp), \
+                 patch.object(database, "BACKUPS_DIR", bkp_tmp), \
+                 patch.object(docs_bp, "PASTA_ARQ", loja_tmp), \
+                 patch.object(cfg_bp, "PASTA_ARQ", loja_tmp), \
+                 patch.object(ent_bp, "PASTA_ARQ", loja_tmp):
+
+                self.assertEqual(client.post("/configuracoes/lojas/api/", json={"nome": "LOJA CONSULTA"}, headers=hdr_adm).status_code, 200)
+                self.assertEqual(
+                    client.post(
+                        "/configuracoes/lojas/api/params",
+                        json={"loja": "LOJA CONSULTA", "cnpj": "99.999.999/0001-99", "smtp_pass": "SegredoConsulta123"},
+                        headers=hdr_adm,
+                    ).status_code,
+                    200,
+                )
+                self.assertEqual(
+                    client.post("/configuracoes/lojas/api/LOJA%20CONSULTA/veiculos", json={"nome": "CARRO_C"}, headers=hdr_adm).status_code,
+                    200,
+                )
+                buf_doc = io.BytesIO()
+                d_tmp = Document()
+                d_tmp.add_paragraph("Modelo Consulta")
+                d_tmp.save(buf_doc)
+                doc_bytes = buf_doc.getvalue()
+                self.assertEqual(
+                    client.post(
+                        "/configuracoes/lojas/api/LOJA%20CONSULTA/templates/CARRO_C",
+                        data={"template": (io.BytesIO(doc_bytes), "doc.docx")},
+                        content_type="multipart/form-data",
+                        headers=hdr_adm,
+                    ).status_code,
+                    200,
+                )
+
+                # Consultas liberadas (200) para admin-operacional
+                self.assertIn("LOJA CONSULTA", client.get("/configuracoes/lojas/api/", headers=hdr_op).get_json())
+                r_params_op = client.get("/configuracoes/lojas/api/params", headers=hdr_op)
+                self.assertEqual(r_params_op.status_code, 200)
+                params_op = r_params_op.get_json()
+                self.assertEqual(params_op["LOJA CONSULTA"]["smtp_pass"], "")
+                self.assertTrue(params_op["LOJA CONSULTA"]["smtp_pass_definida"])
+                self.assertEqual(client.get("/configuracoes/lojas/api/LOJA%20CONSULTA/veiculos", headers=hdr_op).get_json(), ["CARRO_C"])
+                self.assertEqual(client.get("/configuracoes/lojas/api/LOJA%20CONSULTA/templates/CARRO_C", headers=hdr_op).get_json(), ["doc.docx"])
+                r_dl = client.get("/configuracoes/lojas/api/LOJA%20CONSULTA/templates/CARRO_C/doc.docx", headers=hdr_op)
+                self.assertEqual(r_dl.status_code, 200)
+                r_dl.close()
+
+                # Sessão Web HTML: admin-operacional vê modo consulta e não vê criação/exclusão nem opções admin
+                c_web = self.app.test_client()
+                self.assertEqual(c_web.post("/auth/login", json={"login": "adm_oper_1", "senha": "SenhaAdmOp123!"}).status_code, 200)
+                html_cfg = c_web.get("/configuracoes/").data.decode("utf-8")
+                self.assertIn("Modo Consulta (Admin Operacional)", html_cfg)
+                self.assertNotIn("Nova Loja", html_cfg)
+                self.assertNotIn("Zona de Perigo", html_cfg)
+                self.assertNotIn("Sistema &amp; Backups", html_cfg)
+
+                html_usr = c_web.get("/usuarios/").data.decode("utf-8")
+                self.assertNotIn('<option value="admin">', html_usr)
+                self.assertNotIn('<option value="admin-operacional">', html_usr)
+
+                # Mutações críticas bloqueadas (403)
+                self.assertEqual(client.post("/configuracoes/lojas/api/", json={"nome": "LOJA PROIBIDA"}, headers=hdr_op).status_code, 403)
+                self.assertEqual(client.post("/configuracoes/lojas/api/params", json={"loja": "LOJA CONSULTA", "cnpj": "00"}, headers=hdr_op).status_code, 403)
+                self.assertEqual(client.get("/configuracoes/lojas/api/LOJA%20CONSULTA/impacto", headers=hdr_op).status_code, 403)
+                self.assertEqual(client.delete("/configuracoes/lojas/api/LOJA%20CONSULTA", json={"confirmacao_nome": "LOJA CONSULTA", "senha_atual": "SenhaAdmOp123!"}, headers=hdr_op).status_code, 403)
+                self.assertEqual(client.get("/configuracoes/lojas/api/quarentena", headers=hdr_op).status_code, 403)
+                self.assertEqual(client.post("/configuracoes/lojas/api/quarentena/restaurar", json={"arquivo": "x.zip"}, headers=hdr_op).status_code, 403)
+                self.assertEqual(client.post("/configuracoes/api/testar-smtp", json={"loja": "LOJA CONSULTA"}, headers=hdr_op).status_code, 403)
+                self.assertEqual(client.post("/configuracoes/lojas/api/LOJA%20CONSULTA/veiculos", json={"nome": "OUTRO"}, headers=hdr_op).status_code, 403)
+                self.assertEqual(client.delete("/configuracoes/lojas/api/LOJA%20CONSULTA/veiculos/CARRO_C", headers=hdr_op).status_code, 403)
+                self.assertEqual(
+                    client.post(
+                        "/configuracoes/lojas/api/LOJA%20CONSULTA/templates/CARRO_C",
+                        data={"template": (io.BytesIO(doc_bytes), "novo.docx")},
+                        content_type="multipart/form-data",
+                        headers=hdr_op,
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(client.delete("/configuracoes/lojas/api/LOJA%20CONSULTA/templates/CARRO_C/doc.docx", headers=hdr_op).status_code, 403)
+                self.assertEqual(
+                    client.post(
+                        "/docs/upload-template/CARRO_C",
+                        data={"loja": "LOJA CONSULTA", "template": (io.BytesIO(doc_bytes), "novo.docx")},
+                        content_type="multipart/form-data",
+                        headers=hdr_op,
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(client.delete("/docs/template/CARRO_C/doc.docx?loja=LOJA%20CONSULTA", headers=hdr_op).status_code, 403)
+                self.assertEqual(client.post("/configuracoes/api/backup", headers=hdr_op).status_code, 403)
+                self.assertEqual(client.get("/configuracoes/api/backups", headers=hdr_op).status_code, 403)
+                self.assertEqual(client.get("/configuracoes/api/", headers=hdr_op).status_code, 403)
+                self.assertEqual(client.post("/configuracoes/api/", json={"smtp_host": "x"}, headers=hdr_op).status_code, 403)
+
+    def test_protecao_exclusao_loja_quarentena_e_restauracao(self):
+        import io
+        from unittest.mock import patch
+        from docx import Document
+        from blueprints import docs_bp, configuracoes_bp as cfg_bp, entregas_bp as ent_bp
+        from core.security import gerar_api_token
+
+        client = self.app.test_client()
+        senha_adm = "SenhaExcAdmin123!"
+        ok_adm, msg_adm = auth.criar_usuario("Admin Exclusao", "adm_exc", senha_adm, "admin", "")
+        self.assertTrue(ok_adm, msg_adm)
+        auth.autenticar("adm_exc", senha_adm)
+        adm_id = auth.Sessao.usuario_id()
+        auth.Sessao.encerrar()
+        auth.alterar_senha(adm_id, senha_adm)
+        udb = auth.buscar_usuario_para_zero_trust(adm_id)
+        with self.app.app_context():
+            tok_adm = gerar_api_token(udb["id"], udb["senha_hash"])
+        hdr_adm = {"Authorization": f"Bearer {tok_adm}"}
+
+        with tempfile.TemporaryDirectory() as loja_tmp, tempfile.TemporaryDirectory() as bkp_tmp:
+            with patch.object(paths, "PASTA_ARQUIVOS", loja_tmp), \
+                 patch.object(database, "PASTA_ARQUIVOS", loja_tmp), \
+                 patch.object(database, "BACKUPS_DIR", bkp_tmp), \
+                 patch.object(docs_bp, "PASTA_ARQ", loja_tmp), \
+                 patch.object(cfg_bp, "PASTA_ARQ", loja_tmp), \
+                 patch.object(ent_bp, "PASTA_ARQ", loja_tmp):
+
+                # Cria loja completa com parâmetros, modelo e template
+                self.assertEqual(client.post("/configuracoes/lojas/api/", json={"nome": "LOJA PROTEGIDA"}, headers=hdr_adm).status_code, 200)
+                self.assertEqual(
+                    client.post(
+                        "/configuracoes/lojas/api/params",
+                        json={
+                            "loja": "LOJA PROTEGIDA",
+                            "cnpj": "12.345.678/0001-99",
+                            "app_name": "App Protegida",
+                            "forms_url": "https://docs.google.com/forms/d/e/test/formResponse",
+                        },
+                        headers=hdr_adm,
+                    ).status_code,
+                    200,
+                )
+                self.assertEqual(client.post("/configuracoes/lojas/api/LOJA%20PROTEGIDA/veiculos", json={"nome": "SUV_P"}, headers=hdr_adm).status_code, 200)
+
+                buf_doc = io.BytesIO()
+                d_tmp = Document()
+                d_tmp.add_paragraph("Termo Protegido {{nome}}")
+                d_tmp.save(buf_doc)
+                self.assertEqual(
+                    client.post(
+                        "/configuracoes/lojas/api/LOJA%20PROTEGIDA/templates/SUV_P",
+                        data={"template": (io.BytesIO(buf_doc.getvalue()), "termo_p.docx")},
+                        content_type="multipart/form-data",
+                        headers=hdr_adm,
+                    ).status_code,
+                    200,
+                )
+
+                # Verifica UI do admin principal: sem forms_url global e com Zona de Perigo + Sistema & Backups
+                c_web = self.app.test_client()
+                self.assertEqual(c_web.post("/auth/login", json={"login": "adm_exc", "senha": senha_adm}).status_code, 200)
+                html_adm = c_web.get("/configuracoes/").data.decode("utf-8")
+                self.assertIn("Nova Loja", html_adm)
+                self.assertIn("Sistema &amp; Backups", html_adm)
+                self.assertIn("Zona de Perigo", html_adm)
+                self.assertNotIn('x-model="form.forms_url"', html_adm)
+
+                # 1. Diagnóstico de impacto inicial
+                r_imp1 = client.get("/configuracoes/lojas/api/LOJA%20PROTEGIDA/impacto", headers=hdr_adm)
+                self.assertEqual(r_imp1.status_code, 200)
+                imp1 = r_imp1.get_json()
+                self.assertEqual(imp1["modelos_qtd"], 1)
+                self.assertEqual(imp1["templates_qtd"], 1)
+                self.assertFalse(imp1["bloqueado"])
+
+                # 2. Bloqueios de confirmação nominal e senha (400 / 403)
+                env_ip = {"REMOTE_ADDR": "10.250.0.77"}
+                self.assertEqual(
+                    client.delete("/configuracoes/lojas/api/LOJA%20PROTEGIDA", json={}, headers=hdr_adm, environ_base=env_ip).status_code,
+                    400,
+                )
+                self.assertEqual(
+                    client.delete(
+                        "/configuracoes/lojas/api/LOJA%20PROTEGIDA",
+                        json={"confirmacao_nome": "ERRADA", "senha_atual": senha_adm},
+                        headers=hdr_adm,
+                        environ_base=env_ip,
+                    ).status_code,
+                    400,
+                )
+                self.assertEqual(
+                    client.delete(
+                        "/configuracoes/lojas/api/LOJA%20PROTEGIDA",
+                        json={"confirmacao_nome": "LOJA PROTEGIDA", "senha_atual": "SenhaErrada123"},
+                        headers=hdr_adm,
+                        environ_base=env_ip,
+                    ).status_code,
+                    403,
+                )
+
+                # 3. Bloqueio de integridade (409) com usuário ativo na loja
+                ok_ent, _ = auth.criar_usuario("Ent Protegida", "ent_prot", "SenhaEntP123!", "entrega-tecnica", loja="LOJA PROTEGIDA")
+                self.assertTrue(ok_ent)
+                ent_id = next(u["id"] for u in auth.listar_usuarios() if u["login"] == "ent_prot")
+                r_blk_u = client.delete(
+                    "/configuracoes/lojas/api/LOJA%20PROTEGIDA",
+                    json={"confirmacao_nome": "LOJA PROTEGIDA", "senha_atual": senha_adm, "ciente": True},
+                    headers=hdr_adm,
+                    environ_base=env_ip,
+                )
+                self.assertEqual(r_blk_u.status_code, 409)
+                self.assertTrue(r_blk_u.get_json()["impacto"]["bloqueado"])
+                self.assertTrue(auth.atualizar_usuario(ent_id, "Ent Protegida", "entrega-tecnica", False, loja="LOJA PROTEGIDA")[0])
+
+                # 4. Bloqueio de integridade (409) com entrega agendada em aberto
+                ok_e, msg_e = database.salvar_entrega({
+                    "hora": "11:00", "data_entrega": "10/12/2026", "veiculo": "SUV_P",
+                    "cor": "BRANCA", "chassi": "9BFPROT0000000001", "vendedor": "Vend Prot",
+                    "nome": "Cliente Prot", "loja": "LOJA PROTEGIDA",
+                }, "novo")
+                self.assertTrue(ok_e, msg_e)
+                eid = database.buscar_entregas(termo_busca="9BFPROT0000000001")[0][0]
+                r_blk_e = client.delete(
+                    "/configuracoes/lojas/api/LOJA%20PROTEGIDA",
+                    json={"confirmacao_nome": "LOJA PROTEGIDA", "senha_atual": senha_adm, "ciente": True},
+                    headers=hdr_adm,
+                    environ_base=env_ip,
+                )
+                self.assertEqual(r_blk_e.status_code, 409)
+
+                # Conclui entrega (apenas histórico entregue restante) -> agora permite arquivar na quarentena
+                self.assertTrue(database.mudar_status_entrega(eid, "entregue"))
+
+                r_del_ok = client.delete(
+                    "/configuracoes/lojas/api/LOJA%20PROTEGIDA",
+                    json={"confirmacao_nome": "LOJA PROTEGIDA", "senha_atual": senha_adm, "ciente": True},
+                    headers=hdr_adm,
+                    environ_base=env_ip,
+                )
+                self.assertEqual(r_del_ok.status_code, 200, r_del_ok.get_json())
+                del_data = r_del_ok.get_json()
+                zip_name = del_data["arquivo_quarentena"]
+
+                # Pasta e config.db limpos (sem loja fantasma), backups criados e histórico preservado
+                self.assertFalse(os.path.exists(os.path.join(loja_tmp, "LOJA PROTEGIDA")))
+                self.assertNotIn("LOJA PROTEGIDA", database.carregar_configs_lojas())
+                self.assertNotIn("LOJA PROTEGIDA", client.get("/configuracoes/lojas/api/", headers=hdr_adm).get_json())
+                self.assertTrue(os.path.isfile(os.path.join(bkp_tmp, "lojas_excluidas", zip_name)))
+                self.assertTrue(os.path.isfile(os.path.join(bkp_tmp, del_data["backup_db"])))
+                self.assertIsNotNone(database.buscar_registro_completo(eid))
+
+                logs_alt = database.get_logs(20)
+                self.assertTrue(any(l[2] == "EXCLUIR_LOJA" and "LOJA PROTEGIDA" in (l[4] or "") for l in logs_alt))
+                logs_acc = auth.get_log_acesso(20)
+                self.assertTrue(any(l["acao"] == "EXCLUIR_LOJA" and "LOJA PROTEGIDA" in (l["detalhe"] or "") for l in logs_acc))
+
+                # 5. Listagem na quarentena e restauração integral
+                quarentena = client.get("/configuracoes/lojas/api/quarentena", headers=hdr_adm).get_json()
+                item_q = next(q for q in quarentena if q["arquivo"] == zip_name)
+                self.assertEqual(item_q["loja"], "LOJA PROTEGIDA")
+                self.assertEqual(item_q["modelos_qtd"], 1)
+                self.assertEqual(item_q["templates_qtd"], 1)
+
+                r_rest = client.post(
+                    "/configuracoes/lojas/api/quarentena/restaurar",
+                    json={"arquivo": zip_name},
+                    headers=hdr_adm,
+                )
+                self.assertEqual(r_rest.status_code, 200, r_rest.get_json())
+                self.assertTrue(os.path.isfile(os.path.join(loja_tmp, "LOJA PROTEGIDA", "SUV_P", "termo_p.docx")))
+                self.assertTrue(os.path.isfile(os.path.join(loja_tmp, "LOJA PROTEGIDA", "config.json")))
+                cfg_rest = database.carregar_configs_lojas().get("LOJA PROTEGIDA", {})
+                self.assertEqual(cfg_rest.get("cnpj"), "12.345.678/0001-99")
+                self.assertEqual(cfg_rest.get("app_name"), "App Protegida")
+                self.assertIn("LOJA PROTEGIDA", client.get("/configuracoes/lojas/api/", headers=hdr_adm).get_json())
+                self.assertFalse(os.path.exists(os.path.join(bkp_tmp, "lojas_excluidas", zip_name)))
+
 
 if __name__ == "__main__":
     unittest.main()

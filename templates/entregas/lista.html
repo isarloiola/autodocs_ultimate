@@ -23,9 +23,9 @@
         <option value="todos">Todos</option>
       </select>
       <input type="date" x-model="filtros.data" @change="carregar()" style="min-width:150px;">
-      {% if session_nivel == 'admin' and lojas %}
+      {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') and lojas %}
       <select x-model="filtros.loja" @change="carregar()" style="min-width:130px;">
-        <option value="">Todas as lojas</option>
+        <option value="">{{ 'Todas as lojas' if session_nivel in ('admin', 'admin-operacional') else 'Todas as lojas autorizadas' }}</option>
         {% for l in lojas %}
         <option value="{{ l }}">{{ l }}</option>
         {% endfor %}
@@ -95,7 +95,12 @@
             <td class="text-muted text-xs" x-text="r.id"></td>
             <td x-text="r.hora"></td>
             <td x-text="r.data"></td>
-            <td x-text="r.veiculo"></td>
+            <td>
+              <div x-text="r.veiculo"></div>
+              {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') %}
+              <div class="text-muted text-xs" x-show="r.loja" x-text="'🏪 ' + r.loja"></div>
+              {% endif %}
+            </td>
             <td x-text="r.cliente"></td>
             <td class="font-mono text-xs" x-text="r.chassi || '—'"></td>
             <td x-text="r.vendedor || '—'"></td>
@@ -111,9 +116,16 @@
             <!-- FordPass toggle switch -->
             <td class="text-center">
               <label class="switch" :title="'Ativar/Desativar ' + getAppName(r.loja)" style="position:relative; display:inline-block; width:34px; height:20px; vertical-align:middle;">
-                <input type="checkbox" :checked="r.fordpass == 1" @change="toggleCampo(r.id, 'fordpass', $event.target.checked)" style="opacity:0; width:0; height:0;">
+                <input type="checkbox"
+                       :disabled="!{{ 'true' if 'editar_entrega' in session_perms else 'false' }}"
+                       :checked="r.fordpass == 1"
+                       {% if 'editar_entrega' in session_perms %}@change="toggleCampo(r.id, 'fordpass', $event.target.checked)"{% endif %}
+                       style="opacity:0; width:0; height:0;">
                 <span class="slider" :style="{
-                  position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                  position: 'absolute',
+                  cursor: {{ "'pointer'" if 'editar_entrega' in session_perms else "'default'" }},
+                  opacity: {{ '1' if 'editar_entrega' in session_perms else '0.85' }},
+                  top: 0, left: 0, right: 0, bottom: 0,
                   backgroundColor: r.fordpass == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
                   transition: '.4s', borderRadius: '20px'
                 }">
@@ -127,9 +139,16 @@
             <!-- Revisão toggle switch -->
             <td class="text-center">
               <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px; vertical-align:middle;">
-                <input type="checkbox" :checked="r.revisao == 1" @change="toggleCampo(r.id, 'revisao', $event.target.checked)" style="opacity:0; width:0; height:0;">
+                <input type="checkbox"
+                       :disabled="!{{ 'true' if 'editar_entrega' in session_perms else 'false' }}"
+                       :checked="r.revisao == 1"
+                       {% if 'editar_entrega' in session_perms %}@change="toggleCampo(r.id, 'revisao', $event.target.checked)"{% endif %}
+                       style="opacity:0; width:0; height:0;">
                 <span class="slider" :style="{
-                  position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                  position: 'absolute',
+                  cursor: {{ "'pointer'" if 'editar_entrega' in session_perms else "'default'" }},
+                  opacity: {{ '1' if 'editar_entrega' in session_perms else '0.85' }},
+                  top: 0, left: 0, right: 0, bottom: 0,
                   backgroundColor: r.revisao == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
                   transition: '.4s', borderRadius: '20px'
                 }">
@@ -143,9 +162,16 @@
             <!-- Financeiro toggle switch -->
             <td class="text-center">
               <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px; vertical-align:middle;">
-                <input type="checkbox" :checked="r.pend_financeiro == 1" @change="toggleCampo(r.id, 'pend_financeiro', $event.target.checked)" style="opacity:0; width:0; height:0;">
+                <input type="checkbox"
+                       :disabled="!{{ 'true' if 'editar_entrega' in session_perms else 'false' }}"
+                       :checked="r.pend_financeiro == 1"
+                       {% if 'editar_entrega' in session_perms %}@change="toggleCampo(r.id, 'pend_financeiro', $event.target.checked)"{% endif %}
+                       style="opacity:0; width:0; height:0;">
                 <span class="slider" :style="{
-                  position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                  position: 'absolute',
+                  cursor: {{ "'pointer'" if 'editar_entrega' in session_perms else "'default'" }},
+                  opacity: {{ '1' if 'editar_entrega' in session_perms else '0.85' }},
+                  top: 0, left: 0, right: 0, bottom: 0,
                   backgroundColor: r.pend_financeiro == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
                   transition: '.4s', borderRadius: '20px'
                 }">
@@ -159,9 +185,16 @@
             <!-- Oficina toggle switch -->
             <td class="text-center">
               <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px; vertical-align:middle;">
-                <input type="checkbox" :checked="r.pend_oficina == 1" @change="toggleCampo(r.id, 'pend_oficina', $event.target.checked)" style="opacity:0; width:0; height:0;">
+                <input type="checkbox"
+                       :disabled="!{{ 'true' if 'editar_entrega' in session_perms else 'false' }}"
+                       :checked="r.pend_oficina == 1"
+                       {% if 'editar_entrega' in session_perms %}@change="toggleCampo(r.id, 'pend_oficina', $event.target.checked)"{% endif %}
+                       style="opacity:0; width:0; height:0;">
                 <span class="slider" :style="{
-                  position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                  position: 'absolute',
+                  cursor: {{ "'pointer'" if 'editar_entrega' in session_perms else "'default'" }},
+                  opacity: {{ '1' if 'editar_entrega' in session_perms else '0.85' }},
+                  top: 0, left: 0, right: 0, bottom: 0,
                   backgroundColor: r.pend_oficina == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
                   transition: '.4s', borderRadius: '20px'
                 }">
@@ -182,7 +215,10 @@
                          @change="toggleCampo(r.id, 'acessorios_ok', $event.target.checked)"
                          style="opacity:0; width:0; height:0;">
                   <span class="slider" :style="{
-                    position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                    position: 'absolute',
+                    cursor: {{ "'pointer'" if ('editar_acessorios' in session_perms or 'editar_entrega' in session_perms) else "'default'" }},
+                    opacity: {{ '1' if ('editar_acessorios' in session_perms or 'editar_entrega' in session_perms) else '0.85' }},
+                    top: 0, left: 0, right: 0, bottom: 0,
                     backgroundColor: r.acessorios_ok == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
                     transition: '.4s', borderRadius: '20px'
                   }">
@@ -205,6 +241,7 @@
             </td>
             <td>
               <div class="flex gap-1 justify-center flex-wrap">
+                <button type="button" @click="verDetalhes(r.id)" class="btn btn-neutral btn-xs" title="Ver detalhes">🔍</button>
                 {% if 'editar_entrega' in session_perms %}
                 <button @click="abrirModal('editar', r.id)" class="btn btn-neutral btn-xs" title="Editar">✏️</button>
                 {% endif %}
@@ -259,6 +296,9 @@
             <span class="text-xs text-slate-500 font-mono" x-text="'#' + r.id"></span>
             <div class="font-bold text-white text-base" x-text="r.cliente"></div>
             <div class="text-sm text-slate-300 font-semibold" x-text="r.veiculo"></div>
+            {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') %}
+            <div class="text-xs text-slate-400" x-show="r.loja" x-text="'🏪 ' + r.loja"></div>
+            {% endif %}
           </div>
           <span class="badge"
                 :class="{
@@ -285,9 +325,16 @@
           <div class="flex items-center justify-between bg-[#121212] p-2 rounded border border-[#3a3a3a]">
             <span class="font-semibold text-slate-300 text-[10px] uppercase truncate" x-text="getAppName(r.loja)"></span>
             <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px;">
-              <input type="checkbox" :checked="r.fordpass == 1" @change="toggleCampo(r.id, 'fordpass', $event.target.checked)" style="opacity:0; width:0; height:0;">
+              <input type="checkbox"
+                     :disabled="!{{ 'true' if 'editar_entrega' in session_perms else 'false' }}"
+                     :checked="r.fordpass == 1"
+                     {% if 'editar_entrega' in session_perms %}@change="toggleCampo(r.id, 'fordpass', $event.target.checked)"{% endif %}
+                     style="opacity:0; width:0; height:0;">
               <span class="slider" :style="{
-                position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                position: 'absolute',
+                cursor: {{ "'pointer'" if 'editar_entrega' in session_perms else "'default'" }},
+                opacity: {{ '1' if 'editar_entrega' in session_perms else '0.85' }},
+                top: 0, left: 0, right: 0, bottom: 0,
                 backgroundColor: r.fordpass == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
                 transition: '.4s', borderRadius: '20px'
               }">
@@ -303,9 +350,16 @@
           <div class="flex items-center justify-between bg-[#121212] p-2 rounded border border-[#3a3a3a]">
             <span class="font-semibold text-slate-300 text-[10px] uppercase">Revisão</span>
             <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px;">
-              <input type="checkbox" :checked="r.revisao == 1" @change="toggleCampo(r.id, 'revisao', $event.target.checked)" style="opacity:0; width:0; height:0;">
+              <input type="checkbox"
+                     :disabled="!{{ 'true' if 'editar_entrega' in session_perms else 'false' }}"
+                     :checked="r.revisao == 1"
+                     {% if 'editar_entrega' in session_perms %}@change="toggleCampo(r.id, 'revisao', $event.target.checked)"{% endif %}
+                     style="opacity:0; width:0; height:0;">
               <span class="slider" :style="{
-                position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                position: 'absolute',
+                cursor: {{ "'pointer'" if 'editar_entrega' in session_perms else "'default'" }},
+                opacity: {{ '1' if 'editar_entrega' in session_perms else '0.85' }},
+                top: 0, left: 0, right: 0, bottom: 0,
                 backgroundColor: r.revisao == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
                 transition: '.4s', borderRadius: '20px'
               }">
@@ -321,9 +375,16 @@
           <div class="flex items-center justify-between bg-[#121212] p-2 rounded border border-[#3a3a3a]">
             <span class="font-semibold text-slate-300 text-[10px] uppercase">Financ.</span>
             <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px;">
-              <input type="checkbox" :checked="r.pend_financeiro == 1" @change="toggleCampo(r.id, 'pend_financeiro', $event.target.checked)" style="opacity:0; width:0; height:0;">
+              <input type="checkbox"
+                     :disabled="!{{ 'true' if 'editar_entrega' in session_perms else 'false' }}"
+                     :checked="r.pend_financeiro == 1"
+                     {% if 'editar_entrega' in session_perms %}@change="toggleCampo(r.id, 'pend_financeiro', $event.target.checked)"{% endif %}
+                     style="opacity:0; width:0; height:0;">
               <span class="slider" :style="{
-                position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
+                position: 'absolute',
+                cursor: {{ "'pointer'" if 'editar_entrega' in session_perms else "'default'" }},
+                opacity: {{ '1' if 'editar_entrega' in session_perms else '0.85' }},
+                top: 0, left: 0, right: 0, bottom: 0,
                 backgroundColor: r.pend_financeiro == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
                 transition: '.4s', borderRadius: '20px'
               }">
@@ -339,14 +400,21 @@
           <div class="flex items-center justify-between bg-[#121212] p-2 rounded border border-[#3a3a3a]">
             <span class="font-semibold text-slate-300 text-[10px] uppercase">Oficina</span>
             <label class="switch" style="position:relative; display:inline-block; width:34px; height:20px;">
-              <input type="checkbox" :checked="r.oficina == 1" @change="toggleCampo(r.id, 'oficina', $event.target.checked)" style="opacity:0; width:0; height:0;">
+              <input type="checkbox"
+                     :disabled="!{{ 'true' if 'editar_entrega' in session_perms else 'false' }}"
+                     :checked="r.pend_oficina == 1"
+                     {% if 'editar_entrega' in session_perms %}@change="toggleCampo(r.id, 'pend_oficina', $event.target.checked)"{% endif %}
+                     style="opacity:0; width:0; height:0;">
               <span class="slider" :style="{
-                position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0,
-                backgroundColor: r.oficina == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
+                position: 'absolute',
+                cursor: {{ "'pointer'" if 'editar_entrega' in session_perms else "'default'" }},
+                opacity: {{ '1' if 'editar_entrega' in session_perms else '0.85' }},
+                top: 0, left: 0, right: 0, bottom: 0,
+                backgroundColor: r.pend_oficina == 1 ? 'var(--verde, #10b981)' : '#cbd5e1',
                 transition: '.4s', borderRadius: '20px'
               }">
                 <span class="slider-button" :style="{
-                  position: 'absolute', content: '', height: '14px', width: '14px', left: r.oficina == 1 ? '16px' : '3px', bottom: '3px',
+                  position: 'absolute', content: '', height: '14px', width: '14px', left: r.pend_oficina == 1 ? '16px' : '3px', bottom: '3px',
                   backgroundColor: 'white', transition: '.4s', borderRadius: '50%'
                 }"></span>
               </span>
@@ -360,15 +428,17 @@
         </div>
 
         <div class="flex flex-wrap gap-2 w-full pt-2 border-t border-[#2d2d2d]">
-          <a :href="'/entregas/ficha/' + r.id" class="flex-1 bg-[#262626] hover:bg-[#333333] text-white text-center py-2 rounded text-xs font-semibold border border-[#3a3a3a] transition">📄 Ficha</a>
+          <button type="button" @click="verDetalhes(r.id)" class="flex-1 bg-[#262626] hover:bg-[#333333] text-white text-center py-2 rounded text-xs font-semibold border border-[#3a3a3a] transition">🔍 Detalhes</button>
 
           {% if 'editar_entrega' in session_perms %}
-          <button @click="abrirModal('editar', r)" class="bg-[#1E4B22] hover:bg-[#133015] text-[#6fcf97] px-3 py-2 rounded text-xs font-semibold transition">✏️ Editar</button>
+          <button @click="abrirModal('editar', r.id)" class="bg-[#1E4B22] hover:bg-[#133015] text-[#6fcf97] px-3 py-2 rounded text-xs font-semibold transition">✏️ Editar</button>
           {% endif %}
 
-          <template x-if="r.status === 'agendado' && r.pendencia_concluida && r.oficina && r.revisao && r.fordpass">
+          {% if 'entregar_veiculo' in session_perms %}
+          <template x-if="r.status === 'agendado' && r.pendencia_concluida && r.pend_oficina && r.revisao && r.fordpass">
             <button @click="entregar(r.id)" class="flex-1 bg-[#D4AF37] hover:bg-[#B8962E] text-black text-center py-2 rounded text-xs font-bold transition">🚚 Entregar</button>
           </template>
+          {% endif %}
           
           {% if 'excluir_entrega' in session_perms %}
           <button @click="excluir(r.id)" class="bg-[#8B0000] hover:bg-[#5C0000] text-[#e07a7a] px-3.5 py-2 rounded text-xs font-bold transition">✕</button>
@@ -382,36 +452,62 @@
 
 
   <!-- ══ MODAL: Nova / Editar Entrega ════════════════════════ -->
-  <div x-show="modal.aberto" x-cloak class="modal-overlay" @click.self="modal.aberto = false">
+  {% if 'criar_entrega' in session_perms or 'editar_entrega' in session_perms %}
+  <div x-show="modal.aberto" x-cloak class="modal-overlay">
     <div class="modal-box">
-      <div class="modal-title">
-        <span x-text="modal.modo === 'novo' ? '＋ Nova Entrega' : '✏️ Editar Entrega'"></span>
-        <span class="text-muted text-xs" x-show="modal.id" x-text="'ID #' + modal.id"></span>
+      <div class="modal-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div>
+          <span x-text="modal.modo === 'novo' ? '＋ Nova Entrega' : '✏️ Editar Entrega'"></span>
+          <span class="text-muted text-xs" x-show="modal.id" x-text="'ID #' + modal.id" style="margin-left:6px;"></span>
+        </div>
+        <button type="button" @click="fecharModal()" :disabled="modal.salvando" class="btn btn-neutral btn-xs" title="Fechar">✕</button>
       </div>
 
-      <form @submit.prevent="salvar()">
+      <div x-show="modal.modo === 'novo' && modal.rascunhoRestaurado" x-cloak
+           class="alert-banner mb-3" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span>📝 Rascunho não salvo recuperado automaticamente.</span>
+        <button type="button" @click="limparRascunhoNovo()" class="btn btn-neutral btn-xs">🗑️ Limpar rascunho</button>
+      </div>
 
-        <!-- Importar Nota Fiscal / Proposta (PDF) -->
+      <form @submit.prevent="salvar()" @input="salvarRascunhoSeNovo()" @change="salvarRascunhoSeNovo()">
+
+        <!-- Importar Nota Fiscal / Proposta (PDF ou XML) -->
         <div x-show="modal.modo === 'novo'"
              @dragover.prevent="pdfDrag = true"
              @dragleave.prevent="pdfDrag = false"
              @drop.prevent="extrairPdfDrop($event)"
              :style="pdfDrag ? 'border-color: var(--jeep-gold); background: rgba(212,175,55,0.08);' : ''"
-             class="mb-4 p-3 rounded-lg border border-dashed border-slate-600 bg-slate-900/40 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div class="text-sm font-semibold">📄 Preenchimento rápido via Nota Fiscal / Proposta (PDF)</div>
-            <div class="text-muted text-xs">Envie ou arraste o PDF para preencher cliente, veículo, chassi, cor e endereço automaticamente.</div>
-            <div x-show="pdfStatus" x-text="pdfStatus" class="text-xs mt-1"
-                 :style="pdfErro ? 'color:#f87171;' : 'color:#4ade80;'"></div>
+             class="mb-4 p-3 rounded-lg border border-dashed border-slate-600 bg-slate-900/40">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="text-sm font-semibold">📄 Preenchimento rápido via Nota Fiscal / Proposta (PDF ou XML)</div>
+              <div class="text-muted text-xs">Envie ou arraste o PDF/XML, ou cole o XML da NF-e para preencher cliente, veículo, chassi, cor e vendedor automaticamente.</div>
+              <div x-show="pdfStatus" x-text="pdfStatus" class="text-xs mt-1"
+                   :style="pdfErro ? 'color:#f87171;' : 'color:#4ade80;'"></div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <input type="file" x-ref="pdfInput" accept=".pdf,.xml,application/pdf,application/xml,text/xml"
+                     style="display:none;" @change="extrairPdf($event)">
+              <button type="button" @click="$refs.pdfInput.click()"
+                      class="btn btn-gold btn-sm" :disabled="pdfExtraindo">
+                <span x-show="pdfExtraindo" class="spinner"></span>
+                <span x-text="pdfExtraindo ? 'Extraindo...' : '📤 Selecionar PDF / XML'"></span>
+              </button>
+              <button type="button" @click="xmlColarAberto = !xmlColarAberto"
+                      class="btn btn-neutral btn-sm" :disabled="pdfExtraindo">
+                📋 Colar XML
+              </button>
+            </div>
           </div>
-          <div class="flex items-center gap-2">
-            <input type="file" x-ref="pdfInput" accept=".pdf,application/pdf"
-                   style="display:none;" @change="extrairPdf($event)">
-            <button type="button" @click="$refs.pdfInput.click()"
-                    class="btn btn-gold btn-sm" :disabled="pdfExtraindo">
-              <span x-show="pdfExtraindo" class="spinner"></span>
-              <span x-text="pdfExtraindo ? 'Extraindo...' : '📤 Selecionar PDF'"></span>
-            </button>
+
+          <div x-show="xmlColarAberto" x-cloak class="mt-3 pt-3 border-t border-slate-700/80">
+            <textarea x-model="xmlTexto" rows="4"
+                      placeholder="Cole aqui o conteúdo do XML da NF-e (funciona mesmo copiado do navegador)..."
+                      style="width:100%; font-family:monospace; font-size:11px; background:#0f1419; border:1px solid #3a424d; color:#e5e7eb; border-radius:6px; padding:8px;"></textarea>
+            <div class="flex justify-end gap-2 mt-2">
+              <button type="button" @click="xmlColarAberto = false" class="btn btn-neutral btn-xs" :disabled="pdfExtraindo">Cancelar</button>
+              <button type="button" @click="extrairXmlColado()" class="btn btn-gold btn-xs" :disabled="pdfExtraindo || !xmlTexto.trim()">✔ Extrair XML</button>
+            </div>
           </div>
         </div>
 
@@ -597,7 +693,7 @@
         </div>
 
         <div class="modal-footer">
-          <button type="button" @click="modal.aberto = false" class="btn btn-neutral">Cancelar</button>
+          <button type="button" @click="fecharModal()" :disabled="modal.salvando" class="btn btn-neutral">Cancelar</button>
           <button type="submit" class="btn btn-primary" :disabled="modal.salvando">
             <span x-show="modal.salvando" class="spinner"></span>
             <span x-text="modal.salvando ? 'Salvando...' : '✔ Salvar'"></span>
@@ -606,23 +702,32 @@
       </form>
     </div>
   </div>
+  {% endif %}
 
 
-  <!-- ══ MODAL: Editar Pendências ═══════════════════════════ -->
-  <div x-show="pendenciaModal.aberto" x-cloak class="modal-overlay" @click.self="pendenciaModal.aberto = false">
+  <!-- ══ MODAL: Pendências ═══════════════════════════════════ -->
+  <div x-show="pendenciaModal.aberto" x-cloak class="modal-overlay">
     <div class="modal-box" style="max-width:620px; width:95%;">
-      <div class="modal-title">⚠️ Editar Pendências</div>
-      <form @submit.prevent="salvarPendenciaModal()">
+      <div class="modal-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span>{{ '⚠️ Editar Pendências' if 'editar_entrega' in session_perms else '⚠️ Pendências' }}</span>
+        <button type="button" @click="pendenciaModal.aberto = false" class="btn btn-neutral btn-xs" title="Fechar">✕</button>
+      </div>
+      <form @submit.prevent="{% if 'editar_entrega' in session_perms %}salvarPendenciaModal(){% endif %}">
         <div class="form-row mb-4">
           <label>Descrição das Pendências</label>
           <textarea x-model="pendenciaModal.texto" rows="7"
+                    {% if 'editar_entrega' not in session_perms %}readonly{% endif %}
                     style="min-height: 160px; font-size: 14px; line-height: 1.5;"
-                    placeholder="Escreva as pendências aqui..."></textarea>
+                    placeholder="{{ 'Escreva as pendências aqui...' if 'editar_entrega' in session_perms else 'Nenhuma pendência registrada.' }}"></textarea>
         </div>
         <div class="modal-footer">
+          {% if 'editar_entrega' in session_perms %}
           <button type="button" @click="pendenciaModal.aberto = false" class="btn btn-neutral">Cancelar</button>
           <button type="button" @click="limparPendenciasModal()" class="btn btn-danger" style="background:#8B0000; color:white;">Cancelar Pendências</button>
           <button type="submit" class="btn btn-gold">✔ Salvar</button>
+          {% else %}
+          <button type="button" @click="pendenciaModal.aberto = false" class="btn btn-neutral">Fechar</button>
+          {% endif %}
         </div>
       </form>
     </div>
@@ -794,9 +899,12 @@
   </div>
 
   <!-- ══ MODAL: Editar Acessórios ════════════════════════════ -->
-  <div x-show="acessorioModal.aberto" x-cloak class="modal-overlay" @click.self="acessorioModal.aberto = false">
+  <div x-show="acessorioModal.aberto" x-cloak class="modal-overlay">
     <div class="modal-box" style="max-width:480px;">
-      <div class="modal-title">🧩 Acessórios da Entrega</div>
+      <div class="modal-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <span>🧩 Acessórios da Entrega</span>
+        <button type="button" @click="acessorioModal.aberto = false" class="btn btn-neutral btn-xs" title="Fechar">✕</button>
+      </div>
       <p class="text-muted text-xs mb-3">
         <strong x-text="acessorioModal.cliente"></strong> — <span x-text="acessorioModal.veiculo"></span>
       </p>
@@ -879,6 +987,79 @@
     </div>
   </div>
   {% endif %}
+
+  <!-- ══ MODAL: Ver Detalhes (somente leitura) ═══════════════ -->
+  <template x-if="detalhe.aberto">
+    <div class="modal-overlay" @click.self="detalhe.aberto = false">
+      <div class="modal-box" style="max-width:640px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; padding-bottom:12px; border-bottom:1px solid var(--border);">
+          <span class="modal-title" style="margin-bottom:0; border-bottom:none; padding-bottom:0;">📋 Detalhes da Entrega #<span x-text="detalhe.dados.id"></span></span>
+          <button type="button" @click="detalhe.aberto = false" class="btn btn-neutral btn-xs">✕</button>
+        </div>
+
+        <div style="max-height:65vh; overflow-y:auto; padding-right:4px;">
+          <div class="detail-section">
+            <div class="detail-section-title">🚙 Veículo</div>
+            <div class="detail-grid">
+              <div class="detail-row"><span class="detail-label">Loja</span><span class="detail-value" x-text="detalhe.dados.loja || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Veículo</span><span class="detail-value" x-text="detalhe.dados.veiculo || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Cor</span><span class="detail-value" x-text="detalhe.dados.cor || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Chassi</span><span class="detail-value font-mono" x-text="detalhe.dados.chassi || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Proposta</span><span class="detail-value" x-text="(detalhe.dados.tipo_proposta ? detalhe.dados.tipo_proposta + ' ' : '') + (detalhe.dados.proposta || '—')"></span></div>
+              <div class="detail-row"><span class="detail-label">VU</span><span class="detail-value" x-text="detalhe.dados.vu || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Acessórios</span><span class="detail-value" x-text="detalhe.dados.acessorios || '—'"></span></div>
+            </div>
+          </div>
+
+          <div class="detail-section">
+            <div class="detail-section-title">📅 Agendamento</div>
+            <div class="detail-grid">
+              <div class="detail-row"><span class="detail-label">Data</span><span class="detail-value" x-text="detalhe.dados.data_entrega || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Hora</span><span class="detail-value" x-text="detalhe.dados.hora || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Vendedor</span><span class="detail-value" x-text="detalhe.dados.vendedor || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Emplacamento</span><span class="detail-value" x-text="detalhe.dados.emplacamento ? '✓ Sim' : 'Não'"></span></div>
+              <div class="detail-row"><span class="detail-label" x-text="getAppName(detalhe.dados.loja)"></span><span class="detail-value" x-text="detalhe.dados.fordpass ? '✓ Sim' : 'Não'"></span></div>
+            </div>
+          </div>
+
+          <div class="detail-section">
+            <div class="detail-section-title">👤 Cliente</div>
+            <div class="detail-grid">
+              <div class="detail-row"><span class="detail-label">Nome</span><span class="detail-value" x-text="detalhe.dados.nome || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">CPF/CNPJ</span><span class="detail-value font-mono" x-text="detalhe.dados.cpfcnpj || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Telefone</span><span class="detail-value" x-text="detalhe.dados.telefone || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">E-mail</span><span class="detail-value" x-text="detalhe.dados.email || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Endereço</span><span class="detail-value" x-text="[detalhe.dados.endereco, detalhe.dados.cidade, detalhe.dados.estado].filter(Boolean).join(', ') || '—'"></span></div>
+            </div>
+          </div>
+
+          <template x-if="detalhe.dados.observacoes || detalhe.dados.pendencias || detalhe.dados.pend_financeiro || detalhe.dados.pend_oficina">
+            <div class="detail-section">
+              <div class="detail-section-title">⚠️ Pendências / Observações</div>
+              <div class="detail-grid">
+                <template x-if="detalhe.dados.observacoes">
+                  <div class="detail-row"><span class="detail-label">Observações</span><span class="detail-value" x-text="detalhe.dados.observacoes"></span></div>
+                </template>
+                <template x-if="detalhe.dados.pendencias">
+                  <div class="detail-row"><span class="detail-label">Pendências</span><span class="detail-value" x-text="detalhe.dados.pendencias"></span></div>
+                </template>
+                <template x-if="detalhe.dados.pend_financeiro">
+                  <div class="detail-row"><span class="detail-label">Fin.</span><span class="detail-value badge badge-cancelado">Pendente</span></div>
+                </template>
+                <template x-if="detalhe.dados.pend_oficina">
+                  <div class="detail-row"><span class="detail-label">Oficina</span><span class="detail-value badge badge-cancelado">Pendente</span></div>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" @click="detalhe.aberto = false" class="btn btn-neutral">Fechar</button>
+        </div>
+      </div>
+    </div>
+  </template>
 
 </div>
 {% endblock %}

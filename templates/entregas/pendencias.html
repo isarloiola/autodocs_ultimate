@@ -20,9 +20,9 @@
         <p class="text-sm text-slate-400">Agendamentos e entregas com App, Revisão, Financeiro, Oficina ou observação pendente.</p>
       </div>
       <div class="flex gap-2 items-center flex-wrap">
-        {% if session_nivel in ('admin', 'consultor') and lojas %}
+        {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') and lojas %}
         <select x-model="filtroLoja" @change="carregar()" style="min-width: 150px;">
-          <option value="">Todas as lojas</option>
+          <option value="">{{ 'Todas as lojas' if session_nivel in ('admin', 'admin-operacional') else 'Todas as lojas autorizadas' }}</option>
           {% for l in lojas %}
           <option value="{{ l }}">{{ l }}</option>
           {% endfor %}
@@ -48,13 +48,15 @@
           <th>Status</th>
           <th>Vendedor</th>
           <th style="min-width: 250px;">Pendências</th>
+          {% if 'editar_entrega' in session_perms %}
           <th class="text-center" style="width: 100px;">Ações</th>
+          {% endif %}
         </tr>
       </thead>
       <tbody>
         <template x-if="carregando">
           <tr>
-            <td colspan="9" class="text-center" style="padding: 24px;">
+            <td colspan="{{ 9 if 'editar_entrega' in session_perms else 8 }}" class="text-center" style="padding: 24px;">
               <span class="spinner" style="margin-right: 8px;"></span>
               <span class="text-muted">Carregando painel de pendências...</span>
             </td>
@@ -63,7 +65,7 @@
 
         <template x-if="!carregando && rows.length === 0">
           <tr>
-            <td colspan="9" class="text-center text-muted" style="padding: 24px;">
+            <td colspan="{{ 9 if 'editar_entrega' in session_perms else 8 }}" class="text-center text-muted" style="padding: 24px;">
               Nenhuma pendência encontrada para as lojas e filtros selecionados.
             </td>
           </tr>
@@ -76,7 +78,12 @@
               <div x-text="r.data_entrega"></div>
               <div class="text-muted text-xs" x-text="r.hora"></div>
             </td>
-            <td class="font-bold text-slate-200" x-text="r.veiculo"></td>
+            <td>
+              <div class="font-bold text-slate-200" x-text="r.veiculo"></div>
+              {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') %}
+              <div class="text-muted text-xs" x-show="r.loja" x-text="'🏪 ' + r.loja"></div>
+              {% endif %}
+            </td>
             <td>
               <div x-text="r.nome"></div>
               <div class="text-muted text-xs" x-text="r.vendedor"></div>
@@ -93,6 +100,7 @@
             </td>
             <td x-text="r.vendedor || '—'"></td>
             <td>
+              {% if 'editar_entrega' in session_perms %}
               <div class="flex flex-wrap gap-1.5 mb-2">
                 <button type="button"
                         @click="toggleCampo(r, 'fordpass')"
@@ -129,7 +137,34 @@
                    title="Clique para abrir editor amplo de observações/pendências"
                    x-text="r.pendencias_texto || 'Sem observação registrada. Clique para editar...'">
               </div>
+              {% else %}
+              <div class="flex flex-wrap gap-1.5 mb-2">
+                <span class="badge cursor-default"
+                      :class="r.fordpass ? 'badge-entregue' : 'badge-cancelado'"
+                      x-text="(r.fordpass ? '✔ ' : '✗ ') + (r.app_name || getAppName(r.loja))">
+                </span>
+                <span class="badge cursor-default"
+                      :class="r.revisao ? 'badge-entregue' : 'badge-cancelado'"
+                      x-text="(r.revisao ? '✔ ' : '✗ ') + 'Revisão'">
+                </span>
+                <span class="badge cursor-default"
+                      :class="r.pend_financeiro ? 'badge-entregue' : 'badge-cancelado'"
+                      x-text="(r.pend_financeiro ? '✔ ' : '✗ ') + 'Financeiro'">
+                </span>
+                <span class="badge cursor-default"
+                      :class="r.pend_oficina ? 'badge-entregue' : 'badge-cancelado'"
+                      x-text="(r.pend_oficina ? '✔ ' : '✗ ') + 'Oficina'">
+                </span>
+              </div>
+              <div @click="r.pendencias_texto && abrirObsModal(r)"
+                   :class="r.pendencias_texto ? 'cursor-pointer hover:bg-slate-800/80' : 'cursor-default text-slate-400'"
+                   class="p-2 bg-slate-800/40 rounded border border-slate-700/60 transition text-sm text-slate-200 whitespace-pre-wrap"
+                   style="min-height: 44px;"
+                   x-text="r.pendencias_texto || 'Sem observação registrada.'">
+              </div>
+              {% endif %}
             </td>
+            {% if 'editar_entrega' in session_perms %}
             <td class="text-center">
               <div class="flex flex-col gap-1.5">
                 <button @click="abrirObsModal(r)" class="btn btn-neutral btn-xs" title="Editar observação">
@@ -140,6 +175,7 @@
                 </button>
               </div>
             </td>
+            {% endif %}
           </tr>
         </template>
       </tbody>
@@ -147,24 +183,27 @@
   </div>
 
   <!-- ══ MODAL: Editar Observação / Pendência (Amplo) ═══════ -->
-  <div x-show="modalObs.aberto" x-cloak class="modal-overlay"
-       @keydown.escape.window="modalObs.aberto = false"
-       @click.self="modalObs.aberto = false">
+  <div x-show="modalObs.aberto" x-cloak class="modal-overlay">
     <div class="modal-box" style="max-width:680px; width:95%;">
       <div class="modal-title">
         <span>📝 Observações / Pendências — <span class="text-gold" x-text="modalObs.titulo"></span></span>
         <button type="button" @click="modalObs.aberto = false" class="btn btn-neutral btn-xs">✕</button>
       </div>
-      <form @submit.prevent="salvarObsModal()">
+      <form @submit.prevent="{% if 'editar_entrega' in session_perms %}salvarObsModal(){% endif %}">
         <div class="form-row mb-4">
           <label>Descrição detalhada da observação / pendência</label>
           <textarea x-model="modalObs.texto" rows="8"
+                    {% if 'editar_entrega' not in session_perms %}readonly{% endif %}
                     style="min-height: 180px; font-size: 14px; line-height: 1.5;"
-                    placeholder="Descreva os detalhes da pendência ou observação..."></textarea>
+                    placeholder="{{ 'Descreva os detalhes da pendência ou observação...' if 'editar_entrega' in session_perms else 'Nenhuma observação registrada.' }}"></textarea>
         </div>
         <div class="modal-footer">
+          {% if 'editar_entrega' in session_perms %}
           <button type="button" @click="modalObs.aberto = false" class="btn btn-neutral">Cancelar</button>
           <button type="submit" class="btn btn-gold">✔ Salvar Observação</button>
+          {% else %}
+          <button type="button" @click="modalObs.aberto = false" class="btn btn-neutral">Fechar</button>
+          {% endif %}
         </div>
       </form>
     </div>

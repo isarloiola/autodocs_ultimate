@@ -149,7 +149,7 @@ def get_current_user() -> dict | None:
 def autorizar_acesso_entrega(entrega: dict, user: dict | None = None) -> bool:
     """
     Controle de acesso por recurso (Anti-IDOR / Least Privilege):
-    - admin: acesso total a todas as lojas
+    - admin / admin-operacional: acesso total a todas as lojas
     - entrega-tecnica (entregador): acesso apenas às entregas da sua própria loja
     - consultor / acessorio: acesso às lojas autorizadas (None = '*' todas, ou lista)
     - vendedor: acesso apenas às entregas em que é o vendedor
@@ -159,7 +159,7 @@ def autorizar_acesso_entrega(entrega: dict, user: dict | None = None) -> bool:
         return False
 
     nivel = u.get("nivel", "")
-    if nivel == "admin":
+    if nivel in ("admin", "admin-operacional"):
         return True
 
     if nivel == "entrega-tecnica":
@@ -180,6 +180,57 @@ def autorizar_acesso_entrega(entrega: dict, user: dict | None = None) -> bool:
         return bool(nome_user) and vend_ent == nome_user
 
     return False
+
+
+def autorizar_loja_templates(loja: str, user: dict | None = None, escrita: bool = True) -> bool:
+    """Admin acessa tudo; admin-operacional somente leitura; entrega-tecnica acessa apenas a própria loja."""
+    u = user or get_current_user() or {}
+    nivel = u.get("nivel") or session.get("nivel", "")
+    if nivel == "admin":
+        return True
+    if nivel == "admin-operacional":
+        return not escrita
+    if nivel == "entrega-tecnica":
+        alvo = (loja or "").strip().upper()
+        if not alvo:
+            return False
+        lojas_user = [l.strip().upper() for l in (u.get("lojas") or []) if l]
+        if lojas_user:
+            return alvo in lojas_user
+        loja_user = (u.get("loja") or session.get("loja") or "").strip().upper()
+        return bool(loja_user) and loja_user == alvo
+    return False
+
+
+def resolver_escopo_usuario(user: dict | None, loja_param: str | None = None) -> dict:
+    """Resolve filtros de visibilidade por perfil e filtro de loja opcional."""
+    u = user or get_current_user() or {}
+    nivel = u.get("nivel", "")
+    lp = (loja_param or "").strip().upper() or None
+
+    if nivel in ("admin", "admin-operacional"):
+        return {"vazio": False, "loja_filtro": lp, "nome_usuario": None}
+
+    if nivel == "entrega-tecnica":
+        loja_u = (u.get("loja") or "").strip().upper()
+        if not loja_u:
+            return {"vazio": True, "loja_filtro": [], "nome_usuario": None}
+        return {"vazio": False, "loja_filtro": loja_u, "nome_usuario": None}
+
+    if nivel in ("consultor", "acessorio"):
+        lojas_u = u.get("lojas")
+        if lp:
+            if lojas_u is not None and lp not in lojas_u:
+                return {"vazio": True, "loja_filtro": [], "nome_usuario": None}
+            return {"vazio": False, "loja_filtro": lp, "nome_usuario": None}
+        if isinstance(lojas_u, list) and len(lojas_u) == 0:
+            return {"vazio": True, "loja_filtro": [], "nome_usuario": None}
+        return {"vazio": False, "loja_filtro": lojas_u, "nome_usuario": None}
+
+    nome_u = (u.get("nome") or "").strip()
+    if not nome_u:
+        return {"vazio": True, "loja_filtro": [], "nome_usuario": None}
+    return {"vazio": False, "loja_filtro": None, "nome_usuario": nome_u}
 
 
 def require_auth(f):

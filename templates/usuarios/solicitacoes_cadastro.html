@@ -68,13 +68,13 @@
               <span class="badge"
                 :class="{
                   'badge-entregue': r.nivel === 'entrega-tecnica',
-                  'badge-agendado': r.nivel === 'vendedor',
+                  'badge-agendado': r.nivel === 'vendedor' || r.nivel === 'acessorio',
                   'badge-consultor': r.nivel === 'consultor',
                 }"
-                x-text="r.nivel === 'entrega-tecnica' ? 'Entregador' : (r.nivel === 'consultor' ? 'Consultor' : 'Vendedor')">
+                x-text="r.nivel === 'entrega-tecnica' ? 'Entregador' : (r.nivel === 'consultor' ? 'Consultor' : (r.nivel === 'acessorio' ? 'Acessórios' : 'Vendedor'))">
               </span>
             </td>
-            <td x-text="r.loja || '—'"></td>
+            <td x-text="r.loja === '*' ? 'Todas as Lojas (*)' : (r.loja ? r.loja.split(',').join(', ') : '—')"></td>
             <td class="font-mono text-xs" x-text="r.cpf || '—'"></td>
             <td>
               <div x-text="r.telefone || '—'"></div>
@@ -116,23 +116,46 @@
 
         <div class="form-row mb-3">
           <label>Perfil de Acesso</label>
-          <select x-model="modalForm.nivel" required>
+          <select x-model="modalForm.nivel" @change="onNivelChange()" required>
             <option value="vendedor">Vendedor</option>
-            <!-- Apenas Admin pode aprovar Entregadores e Consultores -->
-            {% if session_nivel == 'admin' %}
+            <option value="acessorio">Vendedor de Acessórios</option>
+            <!-- Apenas Administradores podem aprovar Entregadores e Consultores -->
+            {% if session_nivel in ('admin', 'admin-operacional') %}
             <option value="entrega-tecnica">Entregador (Entrega Técnica)</option>
             <option value="consultor">Consultor</option>
             {% endif %}
           </select>
         </div>
 
-        <div class="form-row mb-3">
+        <div class="form-row mb-3" x-show="!usaMultiLojas()">
           <label>Loja de Atuação</label>
-          <select x-model="modalForm.loja" required>
-            {% for l in lojas %}
-            <option value="{{ l }}">{{ l }}</option>
-            {% endfor %}
+          <select x-model="modalForm.loja" :required="!usaMultiLojas()">
+            <option value="">Selecione a loja...</option>
+            <template x-for="l in lojas" :key="l">
+              <option :value="l" x-text="l"></option>
+            </template>
           </select>
+        </div>
+
+        <div class="form-row mb-3" x-show="usaMultiLojas()">
+          <label>Lojas Autorizadas</label>
+          <div style="border:1px solid var(--border); border-radius:6px; padding:8px; max-height:160px; overflow-y:auto;">
+            <label style="display:flex; align-items:center; gap:8px; padding:4px 0; cursor:pointer; border-bottom:1px solid var(--border); margin-bottom:4px;">
+              <input type="checkbox"
+                     :checked="modalForm.todas_lojas"
+                     @change="toggleTodasLojas($event.target.checked)">
+              <span class="text-sm font-bold text-gold">Todas as Lojas (*)</span>
+            </label>
+            <template x-for="l in lojas" :key="l">
+              <label style="display:flex; align-items:center; gap:8px; padding:4px 0; cursor:pointer;" :style="modalForm.todas_lojas ? 'opacity:0.5;' : ''">
+                <input type="checkbox"
+                       :disabled="modalForm.todas_lojas"
+                       :checked="modalForm.todas_lojas || (modalForm.lojas_sel || []).includes(l.toUpperCase())"
+                       @change="toggleLojaModal(l, $event.target.checked)">
+                <span class="text-sm" x-text="l"></span>
+              </label>
+            </template>
+          </div>
         </div>
 
         <div class="form-row mb-3">
@@ -193,8 +216,12 @@
 
 {% block scripts %}
 <script>
+const LOJAS_DISPONIVEIS = {{ lojas|tojson }};
+const IS_ADMIN = {{ 'true' if session_nivel in ('admin', 'admin-operacional') else 'false' }};
+
 function solicitacoesCadastro() {
   return {
+    lojas: LOJAS_DISPONIVEIS,
     status_filtro: 'pendente',
     carregando: false,
     rows: [],
@@ -204,9 +231,41 @@ function solicitacoesCadastro() {
       nome: '',
       nivel: 'vendedor',
       loja: '',
+      todas_lojas: false,
+      lojas_sel: [],
       cpf: '',
       email: '',
       telefone: ''
+    },
+    usaMultiLojas() {
+      return this.modalForm.nivel === 'consultor' || (IS_ADMIN && this.modalForm.nivel === 'acessorio');
+    },
+    onNivelChange() {
+      if (this.usaMultiLojas()) {
+        if (!this.modalForm.todas_lojas && (!this.modalForm.lojas_sel || this.modalForm.lojas_sel.length === 0) && this.modalForm.loja) {
+          const raw = this.modalForm.loja.trim().toUpperCase();
+          if (raw === '*') {
+            this.modalForm.todas_lojas = true;
+          } else {
+            this.modalForm.lojas_sel = raw.split(',').map(s => s.trim()).filter(Boolean);
+          }
+        }
+      } else if (!this.modalForm.loja && this.modalForm.lojas_sel && this.modalForm.lojas_sel.length > 0) {
+        this.modalForm.loja = this.modalForm.lojas_sel[0];
+      }
+    },
+    toggleTodasLojas(checked) {
+      this.modalForm.todas_lojas = checked;
+    },
+    toggleLojaModal(loja, checked) {
+      if (!this.modalForm.lojas_sel) this.modalForm.lojas_sel = [];
+      const u = String(loja || '').trim().toUpperCase();
+      if (!u) return;
+      if (checked) {
+        if (!this.modalForm.lojas_sel.includes(u)) this.modalForm.lojas_sel.push(u);
+      } else {
+        this.modalForm.lojas_sel = this.modalForm.lojas_sel.filter(x => x !== u);
+      }
     },
     conviteModal: { aberto: false, copiado: false },
     get linkConvite() {
@@ -266,10 +325,15 @@ function solicitacoesCadastro() {
 
     abrirAprovarModal(r) {
       this.selectedId = r.id;
+      const rawLoja = (r.loja || '').trim();
+      const todas = rawLoja === '*';
+      const sel = (!todas && rawLoja) ? rawLoja.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) : [];
       this.modalForm = {
         nome: r.nome,
         nivel: r.nivel,
-        loja: r.loja,
+        loja: todas ? '*' : (sel[0] || rawLoja),
+        todas_lojas: todas,
+        lojas_sel: sel,
         cpf: r.cpf || '',
         email: r.email || '',
         telefone: r.telefone || ''
@@ -278,13 +342,31 @@ function solicitacoesCadastro() {
     },
 
     async confirmarAprovacao() {
+      const lojaFinal = this.usaMultiLojas()
+        ? (this.modalForm.todas_lojas ? '*' : (this.modalForm.lojas_sel || []).join(','))
+        : (this.modalForm.loja || '').trim();
+
+      if (!lojaFinal) {
+        toast('Selecione ao menos uma loja autorizada.', 'error');
+        return;
+      }
+
+      const dadosEnviar = {
+        nome: this.modalForm.nome,
+        nivel: this.modalForm.nivel,
+        loja: lojaFinal,
+        cpf: this.modalForm.cpf,
+        email: this.modalForm.email,
+        telefone: this.modalForm.telefone,
+      };
+
       try {
         const res = await fetch(`/usuarios/api/solicitacoes/${this.selectedId}/processar`, {
           method: 'POST',
           headers: jsonHeaders(),
           body: JSON.stringify({
             acao: 'aprovado',
-            dados: this.modalForm
+            dados: dadosEnviar
           })
         });
         const data = await res.json();

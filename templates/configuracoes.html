@@ -1,104 +1,64 @@
 {% extends "base.html" %}
-{% block title %}Configurações — AutoDocs{% endblock %}
+{% block title %}Lojas &amp; Configurações — AutoDocs{% endblock %}
 
 {% block content %}
+{% set pode_configurar_lojas = 'configurar_lojas' in session_perms %}
+{% set pode_excluir_loja = 'excluir_loja' in session_perms %}
+{% set pode_gerenciar_templates = 'gerenciar_templates' in session_perms %}
+{% set pode_sistema_backups = 'configurar_sistema' in session_perms %}
+{% set modo_consulta = ('consultar_lojas' in session_perms) and not pode_configurar_lojas %}
+
 <div x-data="configPage()" x-init="init()">
 
   <!-- Cabeçalho + Abas -->
   <div class="flex flex-wrap items-center gap-4 mb-4">
     <h1 class="text-gold font-bold" style="font-size:16px;">
-      {% if 'configurar_sistema' in session_perms %}⚙️ Administração{% else %}📄 Modelos &amp; Templates (.docx / LibreOffice){% endif %}
+      {% if pode_configurar_lojas %}
+        ⚙️ Administração — Lojas &amp; Sistema
+      {% elif modo_consulta %}
+        🏢 Lojas &amp; Documentos (Consulta)
+      {% else %}
+        📄 Modelos &amp; Templates (.docx / LibreOffice)
+      {% endif %}
     </h1>
     <div style="margin-left:auto; display:flex; gap:8px; flex-wrap:wrap;">
       <button type="button"
               x-show="aba === 'lojas'"
               @click="ajudaTemplatesAberto = true"
               class="btn btn-gold btn-sm">❓ Ajuda (Templates &amp; Chaves)</button>
-      {% if 'configurar_sistema' in session_perms %}
-      <button @click="aba='config'"
-              :class="aba==='config' ? 'btn-primary' : 'btn-neutral'"
-              class="btn btn-sm">⚙️ Configurações</button>
-      <button @click="aba='lojas'; carregarLojas()"
+      {% if pode_sistema_backups %}
+      <button type="button"
+              @click="aba='lojas'; carregarLojas()"
               :class="aba==='lojas' ? 'btn-primary' : 'btn-neutral'"
               class="btn btn-sm">🏢 Lojas &amp; Documentos</button>
+      <button type="button"
+              @click="aba='sistema'; carregarSistema()"
+              :class="aba==='sistema' ? 'btn-primary' : 'btn-neutral'"
+              class="btn btn-sm">💾 Sistema &amp; Backups</button>
       {% endif %}
     </div>
   </div>
 
-
-  <!-- ══ ABA: Configurações ═════════════════════════════════════ -->
-  <div x-show="aba === 'config'">
-
-    <!-- Formulários -->
-    <div class="card mb-4">
-      <div class="section-title">📋 Formulário de Satisfação (Google Forms)</div>
-      <p class="text-muted text-xs mb-3">
-        URL com variáveis no formato
-        <code style="background:var(--bg-card);padding:2px 4px;border-radius:3px;">{campo}</code>.
-        Exemplo:
-        <code style="background:var(--bg-card);padding:2px 4px;border-radius:3px;font-size:10px;">...?entry.123={nome}&amp;entry.456={chassi}</code>
-        <br>Campos disponíveis:
-        <code style="font-size:10px;">nome, chassi, cpfcnpj, telefone, email, veiculo, cor, proposta, vendedor, data_entrega, endereco, cidade, estado</code>
-      </p>
-      <div class="form-row" style="max-width:800px;">
-        <label>URL do Formulário</label>
-        <input type="url" x-model="form.forms_url"
-               placeholder="https://docs.google.com/forms/d/FORM_ID/viewform?usp=pp_url&entry.123={nome}...">
-      </div>
-    </div>
-
-    <!-- SMTP -->
-    <div class="card mb-4">
-      <div class="section-title">📧 Configuração de E-mail (SMTP)</div>
-      <div class="form-grid" style="max-width:700px;">
-        <div class="form-row">
-          <label>Servidor SMTP</label>
-          <input type="text" x-model="form.smtp_host" placeholder="smtp.gmail.com">
-        </div>
-        <div class="form-row">
-          <label>Porta</label>
-          <input type="number" x-model="form.smtp_port" placeholder="587">
-        </div>
-        <div class="form-row">
-          <label>Usuário / E-mail remetente</label>
-          <input type="email" x-model="form.smtp_user" placeholder="noreply@empresa.com">
-        </div>
-        <div class="form-row">
-          <label>Senha do SMTP</label>
-          <input type="password" x-model="form.smtp_pass" placeholder="••••••••">
-        </div>
-        <div class="form-row col-span-2">
-          <label>Nome do remetente (From)</label>
-          <input type="text" x-model="form.smtp_from" placeholder="AutoDocs">
-        </div>
-      </div>
-    </div>
-
-    <div class="flex gap-3">
-      <button @click="salvar()" :disabled="salvando" class="btn btn-primary">
-        <span x-show="salvando" class="spinner"></span>
-        <span x-text="salvando ? 'Salvando...' : '✔ Salvar Configurações'"></span>
-      </button>
-      <button @click="init()" class="btn btn-neutral">↺ Recarregar</button>
-    </div>
-
+  {% if modo_consulta %}
+  <div class="alert-banner mb-4" role="status">
+    👁️ <strong>Modo Consulta (Admin Operacional)</strong> — Você pode visualizar os parâmetros das filiais (sem senhas) e baixar templates para conferência. Alterações estruturais e exclusões são restritas ao Administrador Principal.
   </div>
+  {% endif %}
 
-
-  <!-- ══ ABA: Lojas & Documentos ════════════════════════════════ -->
+  <!-- ══ ABA: Lojas & Documentos (Padrão) ════════════════════════════════ -->
   <div x-show="aba === 'lojas'">
 
-    {% if 'configurar_sistema' in session_perms %}
+    {% if pode_configurar_lojas %}
     <!-- Criar nova loja -->
     <div class="card mb-4">
       <div class="section-title">🏢 Nova Loja</div>
       <div class="flex gap-2 items-end" style="max-width:500px;">
         <div class="form-row" style="flex:1; margin-bottom:0;">
-          <label>Nome da Loja / Filial</label>
-          <input type="text" x-model="novaLoja" @keyup.enter="criarLoja()"
+          <label for="nova-loja-input">Nome da Loja / Filial</label>
+          <input id="nova-loja-input" type="text" x-model="novaLoja" @keyup.enter="criarLoja()"
                  placeholder="Ex: LOJA CENTRO, FILIAL NORTE...">
         </div>
-        <button @click="criarLoja()" class="btn btn-primary btn-sm">＋ Criar Loja</button>
+        <button type="button" @click="criarLoja()" class="btn btn-primary btn-sm">＋ Criar Loja</button>
       </div>
     </div>
     {% endif %}
@@ -106,26 +66,29 @@
     <!-- Lista de lojas -->
     <template x-if="lojas.length === 0 && lojasCarregadas">
       <div class="card text-center text-muted" style="padding:32px;">
-        Nenhuma loja cadastrada. Crie a primeira acima.
+        Nenhuma loja cadastrada.{% if pode_configurar_lojas %} Crie a primeira acima.{% endif %}
       </div>
     </template>
 
     <template x-for="loja in lojas" :key="loja.nome">
       <div class="card mb-3">
 
-        <!-- Cabeçalho da loja -->
-        <div class="flex items-center gap-3">
-          <button @click="toggleLoja(loja)"
+        <!-- Cabeçalho da loja (sem botão destrutivo exposto) -->
+        <div class="flex flex-wrap items-center gap-3">
+          <button type="button"
+                  @click="toggleLoja(loja)"
+                  :aria-expanded="loja.aberto ? 'true' : 'false'"
+                  :aria-label="'Expandir ou recolher loja ' + loja.nome"
                   class="btn btn-neutral btn-xs" style="min-width:28px;">
             <span x-text="loja.aberto ? '▼' : '▶'"></span>
           </button>
           <span class="font-bold text-gold" x-text="loja.nome"></span>
           <span class="text-muted text-xs"
                 x-text="loja.veiculos.length > 0 ? loja.veiculos.length + ' modelo(s)' : ''"></span>
-          {% if 'configurar_sistema' in session_perms %}
-          <div style="margin-left:auto;">
-            <button @click="excluirLoja(loja)" class="btn btn-danger btn-xs"
-                    title="Excluir loja e todos os seus arquivos">🗑️ Excluir Loja</button>
+          {% if pode_configurar_lojas or modo_consulta %}
+          <div style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap;">
+            <span x-show="loja.forms_url" class="badge badge-entregue">Forms OK</span>
+            <span x-show="loja.smtp_host && loja.smtp_user" class="badge badge-agendado">SMTP OK</span>
           </div>
           {% endif %}
         </div>
@@ -133,76 +96,138 @@
         <!-- Conteúdo expandido da loja -->
         <div x-show="loja.aberto" class="mt-4" style="padding-left:20px; border-left:2px solid var(--border);">
 
-          {% if 'configurar_sistema' in session_perms %}
-          <!-- Parâmetros de Loja (CNPJ, Domínio, Google Forms e SMTP Customizados) -->
+          {% if pode_configurar_lojas or modo_consulta %}
+          <!-- Parâmetros de Loja (CNPJ, Domínio, App, Google Forms e SMTP Customizados) -->
           <div class="mb-4 p-4 rounded-lg border border-slate-700 bg-slate-900/40">
-            <div class="flex items-center justify-between mb-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div class="section-title" style="font-size: 13px; color: var(--jeep-gold); margin-bottom:0;">⚙️ Parâmetros Dinâmicos da Filial</div>
               <div class="flex items-center gap-2">
+                {% if pode_configurar_lojas %}
                 <span x-show="!loja.editavel" class="text-xs px-2 py-0.5 rounded font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">🔒 Protegido contra alterações</span>
                 <button type="button" @click="loja.editavel = !loja.editavel" class="btn btn-xs" :class="loja.editavel ? 'btn-danger' : 'btn-neutral'">
                   <span x-text="loja.editavel ? '🔓 Travar Edição' : '🔒 Desbloquear para Edição'"></span>
                 </button>
+                {% else %}
+                <span class="text-xs px-2 py-0.5 rounded font-medium bg-slate-800 text-slate-300 border border-slate-600">👁️ Somente Leitura</span>
+                {% endif %}
               </div>
             </div>
             <div class="form-grid mb-3">
               <div class="form-row">
                 <label>CNPJ da Concessionária (exclusão do extrator)</label>
-                <input type="text" x-model="loja.cnpj" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="00.000.000/0000-00" @change="loja.editavel && salvarLojaParams(loja)">
+                <input type="text" x-model="loja.cnpj"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="00.000.000/0000-00"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
               </div>
               <div class="form-row">
                 <label>Domínio de E-mail (exclusão do extrator)</label>
-                <input type="text" x-model="loja.dominio" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="exemplo.com.br" @change="loja.editavel && salvarLojaParams(loja)">
+                <input type="text" x-model="loja.dominio"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="exemplo.com.br"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
               </div>
               <div class="form-row col-span-2">
                 <label>Nome do Aplicativo da Loja (ex: FordPass, VW Play, My Uconnect)</label>
-                <input type="text" x-model="loja.app_name" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="Ex: FordPass" @change="loja.editavel && salvarLojaParams(loja)">
+                <input type="text" x-model="loja.app_name"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="Ex: FordPass"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
               </div>
               <div class="form-row col-span-2">
                 <label>Google Forms Submission URL</label>
-                <input type="url" x-model="loja.forms_url" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="https://docs.google.com/forms/d/e/.../formResponse" @change="loja.editavel && salvarLojaParams(loja)">
+                <input type="url" x-model="loja.forms_url"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="https://docs.google.com/forms/d/e/.../formResponse"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
               </div>
               <div class="form-row col-span-2">
                 <label>Google Forms Custom Mapping (JSON Opcional)</label>
-                <textarea x-model="loja.forms_mapping" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" rows="2" style="font-family: monospace; font-size: 11px;" placeholder='{"nome": "entry.123", "chassi": "entry.456"}' @change="loja.editavel && salvarLojaParams(loja)"></textarea>
+                <textarea x-model="loja.forms_mapping"
+                          :readonly="!podeConfigurarLojas || !loja.editavel"
+                          :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                          rows="2" style="font-family: monospace; font-size: 11px;"
+                          placeholder='{"nome": "entry.123", "chassi": "entry.456"}'
+                          @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)"></textarea>
               </div>
             </div>
-            
+
             <div class="section-title mb-3 mt-4" style="font-size: 13px; color: var(--jeep-gold);">📧 Configurações SMTP Próprias da Loja (Opcional)</div>
             <div class="form-grid">
               <div class="form-row">
                 <label>SMTP Host</label>
-                <input type="text" x-model="loja.smtp_host" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="smtp.gmail.com" @change="loja.editavel && salvarLojaParams(loja)">
+                <input type="text" x-model="loja.smtp_host"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="smtp.gmail.com"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
               </div>
               <div class="form-row">
                 <label>SMTP Porta</label>
-                <input type="text" x-model="loja.smtp_port" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="587" @change="loja.editavel && salvarLojaParams(loja)">
+                <input type="text" x-model="loja.smtp_port"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="587"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
               </div>
               <div class="form-row">
                 <label>SMTP Usuário / E-mail</label>
-                <input type="text" x-model="loja.smtp_user" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="filial@empresa.com" @change="loja.editavel && salvarLojaParams(loja)">
+                <input type="text" x-model="loja.smtp_user"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="filial@empresa.com"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
               </div>
               <div class="form-row">
                 <label>SMTP Senha</label>
-                <input type="password" x-model="loja.smtp_pass" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="••••••••" @change="loja.editavel && salvarLojaParams(loja)">
+                {% if pode_configurar_lojas %}
+                <input type="password" x-model="loja.smtp_pass"
+                       :readonly="!loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}"
+                       :placeholder="loja.smtp_pass_definida ? '•••••••• (salva — deixe em branco para manter)' : '••••••••'"
+                       @change="loja.editavel && salvarLojaParams(loja)">
+                {% else %}
+                <input type="text" readonly class="opacity-75 cursor-not-allowed bg-slate-950"
+                       :value="loja.smtp_pass_definida ? '•••••••• (definida)' : 'Não configurada'">
+                {% endif %}
               </div>
               <div class="form-row">
                 <label>Nome de Exibição (From Name)</label>
-                <input type="text" x-model="loja.smtp_nome" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="AutoDocs Ford" @change="loja.editavel && salvarLojaParams(loja)">
+                <input type="text" x-model="loja.smtp_nome"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="AutoDocs Ford"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
               </div>
               <div class="form-row">
                 <label>E-mail Remetente (From Address)</label>
-                <input type="text" x-model="loja.smtp_from" :readonly="!loja.editavel" :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}" placeholder="ford@empresa.com" @change="loja.editavel && salvarLojaParams(loja)">
+                <input type="text" x-model="loja.smtp_from"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="ford@empresa.com"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
               </div>
             </div>
-            <div class="text-right mt-3">
-              <span class="text-muted text-xs" x-show="loja.editavel">💾 Alterações salvas automaticamente ao sair do campo.</span>
-              <span class="text-muted text-xs text-amber-400/90" x-show="!loja.editavel">🔒 Edição desativada por segurança. Clique em "Desbloquear para Edição" se precisar alterar.</span>
+            {% if pode_configurar_lojas %}
+            <div class="flex flex-wrap items-center justify-between gap-2 mt-3">
+              <button type="button" @click="testarSmtp(loja.nome)" :disabled="testandoSmtp" class="btn btn-xs btn-gold">
+                🔌 Testar SMTP da Loja
+              </button>
+              <div>
+                <span class="text-muted text-xs" x-show="loja.editavel">💾 Alterações salvas automaticamente ao sair do campo.</span>
+                <span class="text-muted text-xs text-amber-400/90" x-show="!loja.editavel">🔒 Edição desativada por segurança. Clique em "Desbloquear para Edição" se precisar alterar.</span>
+              </div>
             </div>
+            {% endif %}
           </div>
           <hr class="divider mb-4" style="border-color: var(--border);">
           {% endif %}
 
+          {% if pode_gerenciar_templates %}
           <!-- Adicionar modelo de veículo -->
           <div class="flex gap-2 items-end mb-4" style="max-width:440px;">
             <div class="form-row" style="flex:1; margin-bottom:0;">
@@ -210,8 +235,9 @@
               <input type="text" x-model="loja.novoVeiculo" @keyup.enter="criarVeiculo(loja)"
                      placeholder="Ex: COMPASS, RENEGADE...">
             </div>
-            <button @click="criarVeiculo(loja)" class="btn btn-neutral btn-sm">＋ Adicionar</button>
+            <button type="button" @click="criarVeiculo(loja)" class="btn btn-neutral btn-sm">＋ Adicionar</button>
           </div>
+          {% endif %}
 
           <!-- Sem modelos -->
           <template x-if="loja.veiculos.length === 0">
@@ -224,13 +250,15 @@
 
               <!-- Cabeçalho do modelo -->
               <div class="flex items-center gap-3 p-3">
-                <button @click="toggleVeiculo(loja, veiculo)"
+                <button type="button" @click="toggleVeiculo(loja, veiculo)"
+                        :aria-expanded="veiculo.aberto ? 'true' : 'false'"
                         class="btn btn-neutral btn-xs" style="min-width:28px;">
                   <span x-text="veiculo.aberto ? '▼' : '▶'"></span>
                 </button>
                 <span class="font-mono text-sm" x-text="veiculo.nome"></span>
                 <span class="text-muted text-xs"
                       x-text="veiculo.templates.length > 0 ? veiculo.templates.length + ' template(s)' : ''"></span>
+                {% if pode_gerenciar_templates %}
                 <div style="margin-left:auto; display:flex; gap:6px;">
                   <!-- Upload oculto por modelo -->
                   <input type="file" accept=".docx,.odt,.ods,.xlsx" style="display:none"
@@ -239,15 +267,16 @@
                   <button type="button"
                           @click="document.getElementById('upl-' + loja.nome + '-' + veiculo.nome).click()"
                           class="btn btn-neutral btn-xs" title="Upload de template (.docx, .odt, .ods, .xlsx)">📎 Upload</button>
-                  <button @click="excluirVeiculo(loja, veiculo)"
+                  <button type="button" @click="excluirVeiculo(loja, veiculo)"
                           class="btn btn-danger btn-xs" title="Excluir modelo e todos os templates">🗑️</button>
                 </div>
+                {% endif %}
               </div>
 
               <!-- Templates do modelo -->
               <div x-show="veiculo.aberto" style="padding:0 12px 12px 48px;">
                 <template x-if="veiculo.templates.length === 0">
-                  <p class="text-muted text-xs">Nenhum template cadastrado. Faça upload de um arquivo .docx, .odt, .ods ou .xlsx.</p>
+                  <p class="text-muted text-xs">Nenhum template cadastrado.{% if pode_gerenciar_templates %} Faça upload de um arquivo .docx, .odt, .ods ou .xlsx.{% endif %}</p>
                 </template>
                 <template x-for="tmpl in veiculo.templates" :key="tmpl">
                   <div class="flex items-center gap-3 mb-2 p-2"
@@ -255,8 +284,10 @@
                     <span class="font-mono text-xs flex-1" x-text="tmpl"></span>
                     <a :href="'/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/templates/' + encodeURIComponent(veiculo.nome) + '/' + encodeURIComponent(tmpl)"
                        class="btn btn-blue btn-xs" title="Download">⬇️</a>
-                    <button @click="excluirTemplate(loja, veiculo, tmpl)"
+                    {% if pode_gerenciar_templates %}
+                    <button type="button" @click="excluirTemplate(loja, veiculo, tmpl)"
                             class="btn btn-danger btn-xs" title="Excluir template">🗑️</button>
+                    {% endif %}
                   </div>
                 </template>
               </div>
@@ -264,11 +295,293 @@
             </div>
           </template>
 
+          {% if pode_excluir_loja %}
+          <!-- Zona de Perigo (apenas Administrador Principal e com edição destravada) -->
+          <hr class="divider mt-4 mb-3" style="border-color: var(--border);">
+          <div class="p-3 rounded-lg" style="border: 1px solid rgba(220, 38, 38, 0.35); background: rgba(127, 29, 29, 0.12);">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div class="font-bold text-xs" style="color: #fca5a5;">⚠️ Zona de Perigo — Exclusão Segura da Filial</div>
+                <p class="text-muted text-xs mt-1" style="margin-bottom:0;">
+                  Move a loja para a Quarentena (ZIP recuperável) após backup automático e verificação de usuários/agendamentos.
+                  <span x-show="!loja.editavel" class="text-amber-400"> Destrave a edição acima para habilitar.</span>
+                </p>
+              </div>
+              <button type="button"
+                      @click="abrirModalExcluirLoja(loja)"
+                      :disabled="!loja.editavel || exclusaoModal.carregandoImpacto"
+                      class="btn btn-danger btn-xs">
+                🗑️ Excluir Loja (Mover para Quarentena)
+              </button>
+            </div>
+          </div>
+          {% endif %}
+
         </div>
       </div>
     </template>
 
   </div>
+
+  {% if pode_sistema_backups %}
+  <!-- ══ ABA: Sistema & Backups (Somente Admin Principal) ════════════════ -->
+  <div x-show="aba === 'sistema'" x-cloak>
+
+    <!-- Backups do Banco de Dados -->
+    <div class="card mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div class="section-title" style="margin-bottom:0;">💾 Backups do Banco de Dados</div>
+        <div class="flex gap-2">
+          <button type="button" @click="carregarBackups()" class="btn btn-neutral btn-sm">↺ Atualizar</button>
+          <button type="button" @click="executarBackup()" :disabled="fazendoBackup" class="btn btn-primary btn-sm">
+            <span x-show="fazendoBackup" class="spinner"></span>
+            <span x-text="fazendoBackup ? 'Gerando Backup...' : '💾 Fazer Backup Agora'"></span>
+          </button>
+        </div>
+      </div>
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Arquivo</th>
+              <th>Tamanho</th>
+              <th>Modificado em</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-if="backups.length === 0">
+              <tr>
+                <td colspan="3" class="text-center text-muted" style="padding:18px;">
+                  Nenhum backup encontrado.
+                </td>
+              </tr>
+            </template>
+            <template x-for="b in backups" :key="b.nome">
+              <tr>
+                <td class="font-mono text-xs" x-text="b.nome"></td>
+                <td class="text-muted text-xs" x-text="formatarTamanho(b.tamanho)"></td>
+                <td class="text-muted text-xs" x-text="b.modificado_em"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Lojas em Quarentena (Excluídas) -->
+    <div class="card mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          <div class="section-title" style="margin-bottom:0;">♻️ Lojas em Quarentena (Excluídas)</div>
+          <p class="text-muted text-xs mt-1" style="margin-bottom:0;">
+            Pacotes completos de lojas arquivadas com modelos, templates e configurações para restauração imediata.
+          </p>
+        </div>
+        <button type="button" @click="carregarQuarentena()" class="btn btn-neutral btn-sm">↺ Atualizar</button>
+      </div>
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Loja</th>
+              <th>Excluída em</th>
+              <th>Responsável</th>
+              <th>Conteúdo</th>
+              <th>Tamanho</th>
+              <th class="text-center">Ação</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-if="quarentena.length === 0">
+              <tr>
+                <td colspan="6" class="text-center text-muted" style="padding:18px;">
+                  Nenhuma loja em quarentena.
+                </td>
+              </tr>
+            </template>
+            <template x-for="q in quarentena" :key="q.arquivo">
+              <tr>
+                <td>
+                  <div class="font-bold text-gold" x-text="q.loja"></div>
+                  <div class="font-mono text-muted" style="font-size:10px;" x-text="q.arquivo"></div>
+                </td>
+                <td class="text-muted text-xs" x-text="q.excluida_em"></td>
+                <td class="text-xs" x-text="q.excluida_por"></td>
+                <td class="text-muted text-xs" x-text="q.modelos_qtd + ' modelo(s), ' + q.templates_qtd + ' template(s)'"></td>
+                <td class="text-muted text-xs" x-text="formatarTamanho(q.tamanho)"></td>
+                <td class="text-center">
+                  <button type="button"
+                          @click="restaurarLojaQuarentena(q)"
+                          :disabled="restaurandoArquivo === q.arquivo"
+                          class="btn btn-primary btn-xs">
+                    <span x-show="restaurandoArquivo === q.arquivo" class="spinner"></span>
+                    <span x-text="restaurandoArquivo === q.arquivo ? 'Restaurando...' : '♻️ Restaurar Loja'"></span>
+                  </button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Fallback SMTP Global (Avançado — Recolhido) -->
+    <div class="card">
+      <details>
+        <summary class="cursor-pointer font-bold text-gold text-sm">
+          📧 Avançado: SMTP Padrão de Fallback (Opcional)
+        </summary>
+        <p class="text-muted text-xs mt-2 mb-3">
+          Usado apenas caso alguma filial não possua SMTP próprio configurado nos parâmetros da loja.
+        </p>
+        <div class="form-grid mb-4" style="max-width:700px;">
+          <div class="form-row">
+            <label>Servidor SMTP</label>
+            <input type="text" x-model="form.smtp_host" placeholder="smtp.gmail.com">
+          </div>
+          <div class="form-row">
+            <label>Porta</label>
+            <input type="number" x-model="form.smtp_port" placeholder="587">
+          </div>
+          <div class="form-row">
+            <label>Usuário / E-mail remetente</label>
+            <input type="email" x-model="form.smtp_user" placeholder="noreply@empresa.com">
+          </div>
+          <div class="form-row">
+            <label>Senha do SMTP</label>
+            <input type="password" x-model="form.smtp_pass"
+                   :placeholder="smtpPassDefinida ? '•••••••• (salva — deixe em branco para manter)' : '••••••••'">
+          </div>
+          <div class="form-row col-span-2">
+            <label>Nome / E-mail do remetente (From)</label>
+            <input type="text" x-model="form.smtp_from" placeholder="AutoDocs">
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-3">
+          <button type="button" @click="salvarSmtpFallback()" :disabled="salvando" class="btn btn-primary btn-sm">
+            <span x-show="salvando" class="spinner"></span>
+            <span x-text="salvando ? 'Salvando...' : '✔ Salvar Fallback SMTP'"></span>
+          </button>
+          <button type="button" @click="testarSmtp()" :disabled="testandoSmtp" class="btn btn-gold btn-sm">
+            <span x-show="testandoSmtp" class="spinner"></span>
+            <span x-text="testandoSmtp ? 'Testando SMTP...' : '🔌 Testar SMTP Padrão'"></span>
+          </button>
+        </div>
+      </details>
+    </div>
+
+  </div>
+  {% endif %}
+
+  {% if pode_excluir_loja %}
+  <!-- ══ MODAL: Exclusão Segura de Loja ══════════════════════════════════ -->
+  <div x-show="exclusaoModal.aberto"
+       x-cloak
+       @keydown.escape.window="fecharModalExcluirLoja()"
+       @click.self="fecharModalExcluirLoja()"
+       class="modal-overlay"
+       role="dialog"
+       aria-modal="true"
+       aria-labelledby="titulo-exclusao-loja">
+    <div class="modal-box" style="max-width:560px;">
+      <div class="modal-title" id="titulo-exclusao-loja" style="color:#fca5a5;">
+        <span>⚠️ Excluir Loja: <span x-text="exclusaoModal.loja"></span></span>
+        <button type="button" @click="fecharModalExcluirLoja()"
+                style="margin-left:auto;"
+                class="btn btn-neutral btn-xs" aria-label="Fechar modal de exclusão">✕</button>
+      </div>
+
+      <template x-if="exclusaoModal.carregandoImpacto">
+        <div class="text-center text-muted text-sm" style="padding:24px;">
+          <span class="spinner" style="margin-right:8px;"></span> Analisando impacto da exclusão...
+        </div>
+      </template>
+
+      <template x-if="!exclusaoModal.carregandoImpacto && exclusaoModal.impacto">
+        <div class="space-y-4">
+          <!-- Resumo de Impacto -->
+          <div class="p-3 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+            <div class="font-bold text-gold text-xs mb-2">📊 Diagnóstico de Impacto</div>
+            <div class="grid gap-2 text-xs" style="grid-template-columns:repeat(2, minmax(0, 1fr));">
+              <div>Modelos de veículo: <strong x-text="exclusaoModal.impacto.modelos_qtd"></strong></div>
+              <div>Templates de documento: <strong x-text="exclusaoModal.impacto.templates_qtd"></strong></div>
+              <div>Usuários ativos na loja: <strong x-text="exclusaoModal.impacto.usuarios_ativos"></strong></div>
+              <div>Entregas agendadas (abertas): <strong x-text="exclusaoModal.impacto.entregas_agendadas"></strong></div>
+              <div>Histórico já entregue: <strong x-text="exclusaoModal.impacto.entregas_entregues"></strong></div>
+              <div>
+                Integrações:
+                <strong x-text="(exclusaoModal.impacto.tem_forms ? 'Forms' : 'Sem Forms') + ' / ' + (exclusaoModal.impacto.tem_smtp ? 'SMTP' : 'Sem SMTP')"></strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- Caso Bloqueado -->
+          <template x-if="exclusaoModal.impacto.bloqueado">
+            <div class="p-3 rounded text-xs" style="background:rgba(127,29,29,0.28); border:1px solid rgba(239,68,68,0.5); color:#fecaca;">
+              <div class="font-bold mb-1">🛑 Exclusão Bloqueada por Integridade</div>
+              <ul style="list-style:disc; padding-left:18px; margin-bottom:8px;">
+                <template x-for="m in exclusaoModal.impacto.motivos_bloqueio" :key="m">
+                  <li x-text="m"></li>
+                </template>
+              </ul>
+              <template x-if="(exclusaoModal.impacto.usuarios_ativos_lista || []).length > 0">
+                <div class="mb-2">
+                  <strong>Usuários ativos vinculados:</strong>
+                  <span x-text="exclusaoModal.impacto.usuarios_ativos_lista.map(u => u.nome + ' (' + u.nivel + ')').join(', ')"></span>
+                </div>
+              </template>
+              <div>Migre/desative os usuários vinculados e conclua ou cancele as entregas agendadas antes de mover a loja para a quarentena.</div>
+            </div>
+          </template>
+
+          <!-- Caso Liberado -->
+          <template x-if="!exclusaoModal.impacto.bloqueado">
+            <form @submit.prevent="confirmarExclusaoLoja()" class="space-y-3">
+              <div class="p-3 rounded text-xs" style="background:rgba(212,175,55,0.1); border:1px solid rgba(212,175,55,0.35);">
+                🛡️ <strong>Proteção Automática:</strong> Antes da remoção, o sistema criará um backup completo dos bancos de dados e arquivará esta loja em um pacote ZIP na <strong>Quarentena</strong> (aba <em>Sistema &amp; Backups</em>). O histórico já entregue permanece preservado no banco.
+              </div>
+
+              <div class="form-row">
+                <label for="exc-nome-conf">
+                  Digite exatamente <strong class="text-gold" x-text="exclusaoModal.loja"></strong> para confirmar *
+                </label>
+                <input id="exc-nome-conf" type="text" x-model="exclusaoModal.confirmacaoNome"
+                       autocomplete="off" required placeholder="Nome exato da loja...">
+              </div>
+
+              <div class="form-row">
+                <label for="exc-senha-adm">Sua senha atual de Administrador Principal *</label>
+                <input id="exc-senha-adm" type="password" x-model="exclusaoModal.senhaAtual"
+                       autocomplete="current-password" required placeholder="••••••••">
+              </div>
+
+              <label class="flex items-start gap-2 text-xs cursor-pointer" style="text-transform:none; color:var(--text-main);">
+                <input type="checkbox" x-model="exclusaoModal.ciente" style="margin-top:2px;">
+                <span>Estou ciente de que a loja será desativada e movida para a quarentena com todos os seus modelos e templates.</span>
+              </label>
+
+              <div class="modal-footer">
+                <button type="button" @click="fecharModalExcluirLoja()" class="btn btn-neutral" :disabled="exclusaoModal.executando">Cancelar</button>
+                <button type="submit"
+                        class="btn btn-danger"
+                        :disabled="!podeConfirmarExclusao()">
+                  <span x-show="exclusaoModal.executando" class="spinner"></span>
+                  <span x-text="exclusaoModal.executando ? 'Arquivando e Excluindo...' : (exclusaoModal.countdown > 0 ? '🗑️ Aguarde (' + exclusaoModal.countdown + 's)...' : '🗑️ Confirmar Exclusão Segura')"></span>
+                </button>
+              </div>
+            </form>
+          </template>
+
+          <template x-if="exclusaoModal.impacto.bloqueado">
+            <div class="modal-footer">
+              <button type="button" @click="fecharModalExcluirLoja()" class="btn btn-neutral">Fechar</button>
+            </div>
+          </template>
+        </div>
+      </template>
+    </div>
+  </div>
+  {% endif %}
 
   <!-- ══ MODAL: Ajuda (Templates & Chaves) ═══════════════════════════ -->
   <div x-show="ajudaTemplatesAberto"
@@ -347,66 +660,195 @@
 {% block scripts %}
 <script>
 function configPage() {
-  const isAdmin = {{ 'true' if 'configurar_sistema' in session_perms else 'false' }};
+  const podeConfigurarLojas = {{ 'true' if pode_configurar_lojas else 'false' }};
+  const podeConsultarParams = {{ 'true' if (pode_configurar_lojas or modo_consulta) else 'false' }};
+  const podeSistemaBackups = {{ 'true' if pode_sistema_backups else 'false' }};
+  let countdownTimer = null;
+
   return {
-    aba:    isAdmin ? 'config' : 'lojas',
+    podeConfigurarLojas,
+    aba: 'lojas',
     salvando: false,
+    testandoSmtp: false,
+    fazendoBackup: false,
+    smtpPassDefinida: false,
     ajudaTemplatesAberto: false,
     form: {
-      forms_url: '', smtp_host: '', smtp_port: '',
+      smtp_host: '', smtp_port: '',
       smtp_user: '', smtp_pass: '', smtp_from: '',
     },
 
     // Lojas
     lojas: [],
+    lojasCarregadas: false,
     novaLoja: '',
 
-    // ── Init ──────────────────────────────────────────────────
-    async init() {
-      if (isAdmin) {
-        await this.carregarConfig();
-      } else {
-        await this.carregarLojas();
-      }
+    // Sistema & Backups
+    backups: [],
+    quarentena: [],
+    restaurandoArquivo: '',
+
+    // Exclusão segura
+    exclusaoModal: {
+      aberto: false,
+      loja: '',
+      carregandoImpacto: false,
+      impacto: null,
+      confirmacaoNome: '',
+      senhaAtual: '',
+      ciente: false,
+      countdown: 0,
+      executando: false,
     },
 
-    // ── Config tab ────────────────────────────────────────────
-    async carregarConfig() {
+    async init() {
+      await this.carregarLojas();
+    },
+
+    formatarTamanho(bytes) {
+      const n = Number(bytes || 0);
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      return (n / (1024 * 1024)).toFixed(2) + ' MB';
+    },
+
+    // ── Aba Sistema & Backups ─────────────────────────────────
+    async carregarSistema() {
+      if (!podeSistemaBackups) return;
+      await Promise.all([
+        this.carregarBackups(),
+        this.carregarQuarentena(),
+        this.carregarConfigSmtp(),
+      ]);
+    },
+
+    async carregarConfigSmtp() {
       try {
         const res  = await fetch('/configuracoes/api/');
+        if (!res.ok) return;
         const data = await res.json();
-        this.form  = { ...this.form, ...data };
+        this.smtpPassDefinida = Boolean(data.smtp_pass_definida);
+        this.form = {
+          smtp_host: data.smtp_host || '',
+          smtp_port: data.smtp_port || '',
+          smtp_user: data.smtp_user || '',
+          smtp_pass: '',
+          smtp_from: data.smtp_from || '',
+        };
       } catch(e) {
-        toast('Erro ao carregar configurações.', 'error');
+        toast('Erro ao carregar SMTP fallback.', 'error');
       }
     },
 
-    async salvar() {
+    async salvarSmtpFallback() {
       this.salvando = true;
       try {
-        const res  = await fetch('/configuracoes/api/', {
+        const res = await fetch('/configuracoes/api/', {
           method: 'POST',
           headers: jsonHeaders(),
           body: JSON.stringify(this.form),
         });
         const data = await res.json();
-        if (data.ok) toast('Configurações salvas.', 'success');
-        else toast(data.msg || 'Erro ao salvar.', 'error');
+        if (data.ok) {
+          if (this.form.smtp_pass) {
+            this.smtpPassDefinida = true;
+            this.form.smtp_pass = '';
+          }
+          toast('Configurações de fallback SMTP salvas.', 'success');
+        } else {
+          toast(data.msg || 'Erro ao salvar.', 'error');
+        }
       } finally {
         this.salvando = false;
+      }
+    },
+
+    async testarSmtp(lojaNome = '') {
+      this.testandoSmtp = true;
+      try {
+        const res = await fetch('/configuracoes/api/testar-smtp', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify(lojaNome ? { loja: lojaNome } : {}),
+        });
+        const data = await res.json();
+        toast(data.msg || (data.ok ? 'Conexão SMTP OK!' : 'Falha no SMTP.'), data.ok ? 'success' : 'error');
+      } catch(e) {
+        toast('Erro de rede ao testar SMTP.', 'error');
+      } finally {
+        this.testandoSmtp = false;
+      }
+    },
+
+    async carregarBackups() {
+      try {
+        const res = await fetch('/configuracoes/api/backups');
+        if (res.ok) this.backups = await res.json();
+      } catch(e) {
+        toast('Erro ao listar backups.', 'error');
+      }
+    },
+
+    async executarBackup() {
+      this.fazendoBackup = true;
+      try {
+        const res = await fetch('/configuracoes/api/backup', {
+          method: 'POST',
+          headers: { 'X-CSRFToken': csrfToken() },
+        });
+        const data = await res.json();
+        toast(data.msg || (data.ok ? 'Backup concluído!' : 'Erro ao gerar backup.'), data.ok ? 'success' : 'error');
+        if (data.ok) await this.carregarBackups();
+      } catch(e) {
+        toast('Erro de rede ao gerar backup.', 'error');
+      } finally {
+        this.fazendoBackup = false;
+      }
+    },
+
+    async carregarQuarentena() {
+      try {
+        const res = await fetch('/configuracoes/lojas/api/quarentena');
+        if (res.ok) this.quarentena = await res.json();
+      } catch(e) {
+        toast('Erro ao carregar quarentena.', 'error');
+      }
+    },
+
+    async restaurarLojaQuarentena(item) {
+      if (!confirm('Restaurar a loja "' + item.loja + '" da quarentena?')) return;
+      this.restaurandoArquivo = item.arquivo;
+      try {
+        const res = await fetch('/configuracoes/lojas/api/quarentena/restaurar', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({ arquivo: item.arquivo }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          toast(data.msg || 'Loja restaurada.', 'success');
+          await Promise.all([this.carregarQuarentena(), this.carregarLojas()]);
+        } else {
+          toast(data.msg || 'Erro ao restaurar loja.', 'error');
+        }
+      } catch(e) {
+        toast('Erro de rede ao restaurar loja.', 'error');
+      } finally {
+        this.restaurandoArquivo = '';
       }
     },
 
     // ── Lojas tab ─────────────────────────────────────────────
     async carregarLojas() {
       try {
-        const [lojasRes, paramsRes] = await Promise.all([
-          fetch('/configuracoes/lojas/api/'),
-          fetch('/configuracoes/lojas/api/params')
-        ]);
+        const reqs = [fetch('/configuracoes/lojas/api/')];
+        if (podeConsultarParams) {
+          reqs.push(fetch('/configuracoes/lojas/api/params'));
+        }
+        const [lojasRes, paramsRes] = await Promise.all(reqs);
         const nomes = await lojasRes.json();
-        const paramsMap = await paramsRes.json();
-        this.lojas  = nomes.map(nome => {
+        const paramsMap = (podeConsultarParams && paramsRes && paramsRes.ok) ? await paramsRes.json() : {};
+        this.lojas = nomes.map(nome => {
           const cfg = paramsMap[nome.toUpperCase()] || {};
           return {
             nome,
@@ -420,7 +862,8 @@ function configPage() {
             smtp_host: cfg.smtp_host || '',
             smtp_port: cfg.smtp_port || '',
             smtp_user: cfg.smtp_user || '',
-            smtp_pass: cfg.smtp_pass || '',
+            smtp_pass: '',
+            smtp_pass_definida: Boolean(cfg.smtp_pass_definida),
             smtp_from: cfg.smtp_from || '',
             smtp_nome: cfg.smtp_nome || '',
             app_name: cfg.app_name || '',
@@ -429,6 +872,8 @@ function configPage() {
         });
       } catch(e) {
         toast('Erro ao carregar lojas.', 'error');
+      } finally {
+        this.lojasCarregadas = true;
       }
     },
 
@@ -454,9 +899,13 @@ function configPage() {
         });
         const data = await res.json();
         if (data.ok) {
+          if (loja.smtp_pass) {
+            loja.smtp_pass_definida = true;
+            loja.smtp_pass = '';
+          }
           toast('Parâmetros salvos para ' + loja.nome, 'success');
         } else {
-          toast('Erro ao salvar parâmetros da loja.', 'error');
+          toast(data.msg || 'Erro ao salvar parâmetros da loja.', 'error');
         }
       } catch(e) {
         toast('Erro de rede ao salvar configurações.', 'error');
@@ -473,7 +922,13 @@ function configPage() {
       });
       const data = await res.json();
       if (data.ok) {
-        this.lojas.push({ nome: data.nome, aberto: false, veiculos: [], novoVeiculo: '' });
+        this.lojas.push({
+          nome: data.nome, aberto: false, veiculos: [], novoVeiculo: '',
+          cnpj: '', dominio: '', forms_url: '', forms_mapping: '',
+          smtp_host: '', smtp_port: '', smtp_user: '', smtp_pass: '',
+          smtp_pass_definida: false, smtp_from: '', smtp_nome: '',
+          app_name: 'App Cliente', editavel: false,
+        });
         this.lojas.sort((a, b) => a.nome.localeCompare(b.nome));
         this.novaLoja = '';
         toast('Loja "' + data.nome + '" criada.', 'success');
@@ -482,18 +937,100 @@ function configPage() {
       }
     },
 
-    async excluirLoja(loja) {
-      if (!confirm('Excluir loja "' + loja.nome + '" e TODOS os seus documentos? Esta ação não pode ser desfeita.')) return;
-      const res  = await fetch('/configuracoes/lojas/api/' + encodeURIComponent(loja.nome), {
-        method: 'DELETE',
-        headers: { 'X-CSRFToken': csrfToken() },
-      });
-      const data = await res.json();
-      if (data.ok) {
-        this.lojas = this.lojas.filter(l => l.nome !== loja.nome);
-        toast('Loja excluída.', 'success');
-      } else {
-        toast(data.msg || 'Erro ao excluir.', 'error');
+    // ── Exclusão Segura de Loja ───────────────────────────────
+    _limparCountdown() {
+      if (countdownTimer) {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+      }
+    },
+
+    fecharModalExcluirLoja() {
+      if (this.exclusaoModal.executando) return;
+      this._limparCountdown();
+      this.exclusaoModal.aberto = false;
+    },
+
+    async abrirModalExcluirLoja(loja) {
+      this._limparCountdown();
+      this.exclusaoModal = {
+        aberto: true,
+        loja: loja.nome,
+        carregandoImpacto: true,
+        impacto: null,
+        confirmacaoNome: '',
+        senhaAtual: '',
+        ciente: false,
+        countdown: 5,
+        executando: false,
+      };
+      try {
+        const res = await fetch('/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/impacto');
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          toast(data.msg || 'Erro ao diagnosticar loja.', 'error');
+          this.exclusaoModal.aberto = false;
+          return;
+        }
+        this.exclusaoModal.impacto = data;
+        if (!data.bloqueado) {
+          countdownTimer = setInterval(() => {
+            if (this.exclusaoModal.countdown > 0) {
+              this.exclusaoModal.countdown -= 1;
+            } else {
+              this._limparCountdown();
+            }
+          }, 1000);
+        }
+      } catch(e) {
+        toast('Erro de rede ao analisar impacto da loja.', 'error');
+        this.exclusaoModal.aberto = false;
+      } finally {
+        this.exclusaoModal.carregandoImpacto = false;
+      }
+    },
+
+    podeConfirmarExclusao() {
+      const m = this.exclusaoModal;
+      return !m.executando &&
+             m.impacto &&
+             !m.impacto.bloqueado &&
+             m.countdown === 0 &&
+             m.confirmacaoNome.trim().toUpperCase() === (m.loja || '').toUpperCase() &&
+             m.senhaAtual.length > 0 &&
+             m.ciente;
+    },
+
+    async confirmarExclusaoLoja() {
+      if (!this.podeConfirmarExclusao()) return;
+      this.exclusaoModal.executando = true;
+      try {
+        const res = await fetch('/configuracoes/lojas/api/' + encodeURIComponent(this.exclusaoModal.loja), {
+          method: 'DELETE',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            confirmacao_nome: this.exclusaoModal.confirmacaoNome.trim().toUpperCase(),
+            senha_atual: this.exclusaoModal.senhaAtual,
+            ciente: this.exclusaoModal.ciente,
+          }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          const nomeExcluida = this.exclusaoModal.loja;
+          this._limparCountdown();
+          this.exclusaoModal.aberto = false;
+          this.lojas = this.lojas.filter(l => l.nome !== nomeExcluida);
+          toast(data.msg || 'Loja movida para a quarentena.', 'success');
+        } else {
+          if (data.impacto) {
+            this.exclusaoModal.impacto = data.impacto;
+          }
+          toast(data.msg || 'Erro ao excluir loja.', 'error');
+        }
+      } catch(e) {
+        toast('Erro de rede ao excluir loja.', 'error');
+      } finally {
+        this.exclusaoModal.executando = false;
       }
     },
 

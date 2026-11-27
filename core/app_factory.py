@@ -12,7 +12,7 @@ from core import logging as logger_config
 from core.config import config
 from core.db import get_db_conn
 from core.extensions import csrf, limiter
-from core.paths import BASE_DIR
+from core.paths import BASE_DIR, SESSION_DIR
 from core.security import carregar_usuario_zero_trust, is_api_request
 
 logger = logging.getLogger("autodocs.flask")
@@ -31,6 +31,8 @@ def create_app(env: str | None = None) -> Flask:
         static_folder=os.path.join(BASE_DIR, "static"),
     )
     app.config.from_object(config[env_name])
+    if env_name == "production" and not app.config.get("SECRET_KEY"):
+        raise RuntimeError("SECRET_KEY é obrigatório em produção.")
 
     # Suporte a Proxy Reverso Linux (Nginx / Caddy / Traefik / ALB)
     proxies = int(app.config.get("TRUSTED_PROXIES", 1))
@@ -38,7 +40,16 @@ def create_app(env: str | None = None) -> Flask:
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=proxies, x_proto=proxies, x_host=proxies)
 
     # Extensões
-    if app.config.get("SESSION_TYPE") == "filesystem":
+    if app.config.get("SESSION_TYPE") == "cachelib" and not app.config.get("SESSION_CACHELIB"):
+        from cachelib.file import FileSystemCache
+        sess_dir = app.config.get("SESSION_DIR", SESSION_DIR)
+        os.makedirs(sess_dir, exist_ok=True)
+        app.config["SESSION_CACHELIB"] = FileSystemCache(
+            sess_dir,
+            threshold=500,
+            default_timeout=int(app.config.get("PERMANENT_SESSION_LIFETIME", 28800)),
+        )
+    elif app.config.get("SESSION_TYPE") == "filesystem":
         os.makedirs(app.config["SESSION_FILE_DIR"], exist_ok=True)
     Session(app)
     csrf.init_app(app)
@@ -71,7 +82,7 @@ def create_app(env: str | None = None) -> Flask:
         response.headers["Permissions-Policy"]     = "geolocation=(), microphone=(), camera=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval' cdn.jsdelivr.net cdn.tailwindcss.com unpkg.com; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' cdn.jsdelivr.net cdn.tailwindcss.com; "
             "style-src 'self' 'unsafe-inline' cdn.jsdelivr.net cdnjs.cloudflare.com; "
             "img-src 'self' data:; "
             "font-src 'self' cdnjs.cloudflare.com data:; "
@@ -163,8 +174,9 @@ def create_app(env: str | None = None) -> Flask:
             with get_db_conn() as conn:
                 conn.execute("SELECT 1")
             return jsonify({"status": "ready", "database": "ok"}), 200
-        except Exception as e:
-            return jsonify({"status": "degraded", "database": str(e)}), 503
+        except Exception:
+            logger.exception("Falha no /readyz")
+            return jsonify({"status": "degraded", "database": "unavailable"}), 503
 
     # ── Rota Raiz ────────────────────────────────────────────────────
     @app.route("/")

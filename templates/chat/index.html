@@ -217,12 +217,17 @@
               class="btn btn-neutral btn-sm"
               style="width:32px;height:32px;border-radius:6px;padding:0;"
               title="Sessões">☰</button>
-      <span class="text-muted text-xs" style="flex:1;">📎 Enviar PDF</span>
+      <span class="text-muted text-xs" style="flex:1;">📎 Enviar PDF ou XML</span>
       <label class="btn btn-neutral btn-sm" style="cursor:pointer;" :style="(step === 'escolher_loja' || step === 'bloqueado') ? 'opacity: 0.5; cursor: not-allowed;' : ''">
-        📄 PDF
-        <input type="file" accept=".pdf" style="display:none;"
+        📄 PDF / XML
+        <input type="file" accept=".pdf,.xml,application/pdf,application/xml,text/xml" style="display:none;"
                @change="uploadPdf($event)" :disabled="enviando || step === 'escolher_loja' || step === 'bloqueado'">
       </label>
+      <button type="button" @click="xmlModalAberto = !xmlModalAberto" class="btn btn-neutral btn-sm"
+              :disabled="enviando || step === 'escolher_loja' || step === 'bloqueado'"
+              title="Colar XML da NF-e">
+        📋 XML
+      </button>
       <template x-if="step === 'aguardando'">
         <button @click="verificarStatus()" class="btn btn-sm btn-gold" :disabled="verificando">
           <span x-show="verificando" class="spinner"></span>
@@ -240,6 +245,18 @@
       </button>
     </div>
 
+    <!-- Painel Colar XML -->
+    <div x-show="xmlModalAberto" x-cloak
+         style="padding:10px 14px; background:#141a14; border-bottom:1px solid var(--border);">
+      <textarea x-model="xmlTexto" rows="4"
+                placeholder="Cole aqui o conteúdo do XML da NF-e..."
+                style="width:100%; font-family:monospace; font-size:11px; background:#0f1410; border:1px solid #3a424d; color:#e5e7eb; border-radius:6px; padding:8px;"></textarea>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:6px;">
+        <button type="button" @click="xmlModalAberto = false" class="btn btn-neutral btn-xs" :disabled="enviando">Cancelar</button>
+        <button type="button" @click="enviarXmlColado()" class="btn btn-gold btn-xs" :disabled="enviando || !xmlTexto.trim()">✔ Extrair XML</button>
+      </div>
+    </div>
+
     <!-- Messages -->
     <div class="chat-messages" id="chat-messages">
       <template x-if="carregando">
@@ -250,7 +267,8 @@
 
       <template x-for="(msg, i) in messages" :key="i">
         <div :class="msg.role === 'user' ? 'msg-bubble msg-user' : 'msg-bubble msg-bot'">
-          <span x-html="msg.text"></span>
+          <template x-if="msg.role === 'user'"><span x-text="msg.text"></span></template>
+          <template x-if="msg.role !== 'user'"><span x-html="msg.text"></span></template>
           <span class="msg-ts" x-text="msg.ts"></span>
         </div>
       </template>
@@ -364,6 +382,8 @@ function chat() {
     enviando:    false,
     typing:      false,
     verificando: false,
+    xmlModalAberto: false,
+    xmlTexto:    '',
 
     // Multi-sessão
     sessaoAtual:   0,
@@ -608,17 +628,40 @@ function chat() {
       finally    { this.verificando = false; }
     },
 
+    async _aplicarRespostaExtracao(res, labelFallback = 'Documento') {
+      const data = await res.json();
+      if (data.ok) {
+        this.messages = [...this.messages,
+          { role: 'bot', text: data.mensagem || (labelFallback + ' processado.'), ts: _ts() },
+        ];
+        if (data.proximo) {
+          this.messages = [...this.messages, { role: 'bot', text: data.proximo, ts: _ts() }];
+        }
+        this.step = data.step || this.step;
+        this._loadCache(this.sessaoAtual, this.messages, this.step);
+        await this._recarregarSessoes();
+        toast(labelFallback + ' processado com sucesso!', 'success');
+        return true;
+      } else {
+        this.messages = [...this.messages,
+          { role: 'bot', text: '❌ ' + (data.erro || 'Erro ao processar documento.'), ts: _ts() },
+        ];
+        return false;
+      }
+    },
+
     async uploadPdf(e) {
       if (this.step === 'escolher_loja' || this.step === 'bloqueado') {
-        toast('Por favor, selecione a loja primeiro no chat antes de enviar o PDF.', 'error');
+        toast('Por favor, selecione a loja primeiro no chat antes de enviar o documento.', 'error');
         e.target.value = '';
         return;
       }
       const file = e.target.files[0];
       e.target.value = '';
       if (!file) return;
-      if (!file.name.toLowerCase().endsWith('.pdf')) {
-        toast('Apenas arquivos PDF são aceitos.', 'error'); return;
+      const nomeLow = (file.name || '').toLowerCase();
+      if (!nomeLow.endsWith('.pdf') && !nomeLow.endsWith('.xml')) {
+        toast('Apenas arquivos PDF ou XML são aceitos.', 'error'); return;
       }
       const form = new FormData();
       form.append('file', file);
@@ -632,25 +675,39 @@ function chat() {
           headers: { 'X-CSRFToken': csrfToken() },
           body:    form,
         });
-        const data = await res.json();
-        if (data.ok) {
-          this.messages = [...this.messages,
-            { role: 'bot', text: data.mensagem || 'PDF processado.', ts: _ts() },
-          ];
-          if (data.proximo) {
-            this.messages = [...this.messages, { role: 'bot', text: data.proximo, ts: _ts() }];
-          }
-          this.step = data.step || this.step;
-          this._loadCache(this.sessaoAtual, this.messages, this.step);
-          await this._recarregarSessoes();
-          toast('PDF processado com sucesso!', 'success');
-        } else {
-          this.messages = [...this.messages,
-            { role: 'bot', text: '❌ ' + (data.erro || 'Erro ao processar PDF.'), ts: _ts() },
-          ];
-        }
+        await this._aplicarRespostaExtracao(res, nomeLow.endsWith('.xml') ? 'XML da NF-e' : 'PDF');
       } catch(e) {
         this.messages = [...this.messages, { role: 'bot', text: '❌ Erro ao enviar arquivo.', ts: _ts() }];
+      } finally {
+        this.enviando = false;
+        this.typing   = false;
+        this.$nextTick(() => { this._scrollBottom(); this._focusInput(); });
+      }
+    },
+
+    async enviarXmlColado() {
+      if (this.step === 'escolher_loja' || this.step === 'bloqueado') {
+        toast('Por favor, selecione a loja primeiro no chat antes de enviar o XML.', 'error');
+        return;
+      }
+      const xml = (this.xmlTexto || '').trim();
+      if (!xml || this.enviando) return;
+      this.enviando = true;
+      this.typing   = true;
+      this._scrollBottom();
+      try {
+        const res = await fetch('/chat/api/upload', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({ xml_texto: xml, sessao_id: this.sessaoAtual }),
+        });
+        const ok = await this._aplicarRespostaExtracao(res, 'XML da NF-e');
+        if (ok) {
+          this.xmlTexto = '';
+          this.xmlModalAberto = false;
+        }
+      } catch(e) {
+        this.messages = [...this.messages, { role: 'bot', text: '❌ Erro ao processar XML.', ts: _ts() }];
       } finally {
         this.enviando = false;
         this.typing   = false;

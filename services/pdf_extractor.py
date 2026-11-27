@@ -24,16 +24,12 @@ def deduplicate_doubled_chars(text: str) -> str:
     return re.sub(r'[A-Za-zÀ-ÿ0-9]+', lambda m: fix_word(m.group(0)), text)
 
 
-def _match_veiculo_pasta(v_str: str) -> str:
-    try:
-        from services.database import get_modelos_disponiveis
-        modelos = get_modelos_disponiveis()
-    except Exception:
-        modelos = []
-    
+def _casar_modelo(v_str: str, modelos: list[str]) -> str | None:
+    if not v_str or not modelos:
+        return None
     v = v_str.upper().strip()
     v_words = [w for w in re.split(r'[^A-Z0-9]+', v) if len(w) >= 2]
-    
+
     # 1. Match inteligente por Tokens (maior tamanho do modelo cadastrado vence)
     for mod in sorted(modelos, key=len, reverse=True):
         mod_upper = mod.upper()
@@ -45,11 +41,155 @@ def _match_veiculo_pasta(v_str: str) -> str:
     for mod in sorted(modelos, key=len, reverse=True):
         if mod.upper() in v:
             return mod
+    return None
+
+
+def _match_veiculo_pasta(v_str: str, loja: str | None = None) -> str:
+    try:
+        from services.database import get_modelos_disponiveis
+    except Exception:
+        return v_str
+
+    if loja:
+        try:
+            modelos_loja = get_modelos_disponiveis(loja)
+            hit = _casar_modelo(v_str, modelos_loja)
+            if hit:
+                return hit
+        except Exception:
+            pass
+
+    try:
+        modelos = get_modelos_disponiveis()
+        hit = _casar_modelo(v_str, modelos)
+        if hit:
+            return hit
+    except Exception:
+        pass
 
     return v_str
 
 
-def extract_data_from_pdf(conteudo: bytes) -> dict:
+_PREPOSICOES_CURTAS = {"DE", "DA", "DO", "DI", "DU", "EL", "LA", "LE", "LI", "LU", "JO", "ZE", "ZÉ", "SR", "DR"}
+
+
+def extrair_vendedor_de_texto(texto: str, loja: str | None = None, exc_nomes: set[str] | None = None) -> str | None:
+    """
+    Identifica e normaliza o nome do vendedor em textos de NF-e (DANFE ou XML <infCpl>):
+    1. Match por CPF do vendedor na tabela usuarios (100% exato quando cadastrado).
+    2. Extração com suporte a acentos + remoção de sigla de filial (ex.: 'GB Claudio Mueller Vend VN').
+    3. Match canônico opcional pelo nome nos usuários ativos.
+    """
+    if not texto or not texto.strip():
+        return None
+
+    if exc_nomes is None:
+        try:
+            from services.database import get_exclusoes_loja
+            _, _, exc_nomes = get_exclusoes_loja()
+        except Exception:
+            exc_nomes = set()
+
+    # Camada 1: match exato pelo CPF do vendedor informado após VENDEDOR
+    m_cpf = re.search(
+        r'VENDEDOR\s*[:\-\*]?[^\n*]{0,120}?CPF\s*[:\-]?\s*(\d{3}[.\s]?\d{3}[.\s]?\d{3}-?\d{2})',
+        texto,
+        re.I,
+    )
+    if m_cpf:
+        cpf_dig = re.sub(r'\D', '', m_cpf.group(1))
+        if len(cpf_dig) == 11:
+            try:
+                import services.database as db_mod
+                from core.db import get_db_conn
+                with get_db_conn(db_mod.DB_NAME) as conn:
+                    cur = conn.cursor()
+                    cur.execute(
+                        "SELECT nome FROM usuarios "
+                        "WHERE REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),'/','') = ? "
+                        "AND ativo = 1 LIMIT 1",
+                        (cpf_dig,),
+                    )
+                    row = cur.fetchone()
+                    if row and row[0] and row[0].strip():
+                        return row[0].strip()
+            except Exception:
+                pass
+
+    # Camada 2: extrai o nome próximo a VENDEDOR e limpa siglas/cargos (padrão NBS/ERP)
+    m_vend = re.search(
+        r'VENDEDOR\s*[:\-\*]?\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 \.\-/]{1,60}?)'
+        r'(?=\s*(?:\bVend(?:edor)?\b|\bConsultor\b|\bCPF\b|\bCNPJ\b|\*|\||;|\n|$))',
+        texto,
+        re.I,
+    )
+    if not m_vend:
+        return None
+
+    cand = re.sub(r'\s+', ' ', m_vend.group(1)).strip(" .,-:/")
+    cand = re.sub(
+        r'\s*\b(?:VEND(?:\s+(?:VN|VD|VU))?|VENDEDOR|CONSULTOR|VN|VD)\b.*$',
+        '',
+        cand,
+        flags=re.I,
+    ).strip(" .,-:/")
+
+    # Remove prefixos explícitos tipo "GB - " ou "F01 / "
+    cand = re.sub(r'^[A-Z0-9]{2,4}\s*[-/]\s+', '', cand).strip()
+
+    palavras = cand.split()
+    if len(palavras) >= 3:
+        p0, p1 = palavras[0], palavras[1]
+        if p0.upper() not in _PREPOSICOES_CURTAS and p0.isalpha() and p0.isupper():
+            if len(p0) == 2 or (len(p0) == 3 and any(ch.islower() for ch in p1)):
+                cand = " ".join(palavras[1:])
+
+    if not cand or cand.upper() == "CLIENTE" or any(n in cand.upper() for n in exc_nomes):
+        return None
+
+    # Camada 3: se houver usuário ativo com o mesmo nome, usa a grafia oficial do cadastro
+    try:
+        import services.database as db_mod
+        from core.db import get_db_conn
+        loja_up = (loja or "").strip().upper()
+        with get_db_conn(db_mod.DB_NAME) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT nome FROM usuarios "
+                "WHERE UPPER(TRIM(nome)) = UPPER(?) AND ativo = 1 "
+                "ORDER BY CASE WHEN UPPER(TRIM(loja)) = ? THEN 0 ELSE 1 END LIMIT 1",
+                (cand, loja_up),
+            )
+            row = cur.fetchone()
+            if row and row[0] and row[0].strip():
+                return row[0].strip()
+    except Exception:
+        pass
+
+    return cand
+
+
+def _extrair_telefone_texto(texto: str) -> str | None:
+    _texto_tel = re.sub(
+        r'\((\d{2})\)\s*(\d{4,5})[\-\s]?(\d{4})',
+        lambda m: m.group(1) + m.group(2) + m.group(3),
+        texto,
+    )
+    _UF = r'(?:AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)'
+    for _tel_pat in [
+        r'(?:FONE|FAX)[^\n]*?(\d{10,11})',
+        r'(?:FONE|FAX)[^\n]{0,25}\n[^\n]*?(\b\d{10,11}\b)',
+        r'\b(\d{10,11})\s+' + _UF + r'\b',
+        r'(?m)^\s*(\d{10,11})\s*$',
+        r'(?m)^\s*(\d{10,11})\b',
+    ]:
+        _tm = re.search(_tel_pat, _texto_tel, re.I)
+        if _tm:
+            return _tm.group(1)
+    return None
+
+
+def extract_data_from_pdf(conteudo: bytes, loja: str | None = None) -> dict:
     """
     Extrai dados de Nota Fiscal (DANFE) ou Proposta Comercial a partir do conteúdo do PDF.
     Retorna um dicionário com os campos encontrados ou {"erro": "..."} se falhar.
@@ -98,31 +238,58 @@ def extract_data_from_pdf(conteudo: bytes) -> dict:
 
     # 2. Veículo
     _MARCAS = (r'RANGER|MAVERICK|BRONCO|TERRITORY|MUSTANG|TRANSIT|CARGO'
-               r'|F-?150|F-?250|F-?350|EXPLORER|EDGE|ESCAPE|ECOSPORT|COURIER|CONNECT|COMPASS|RENEGADE|COMMANDER')
+               r'|F-?150|F-?250|F-?350|EXPLORER|EDGE|ESCAPE|ECOSPORT|COURIER|CONNECT'
+               r'|COMPASS|RENEGADE|COMMANDER|GS3|GS4|AION|HYPTEC|EMKOO|EMZOOM')
     for pat in [
-        r'MODELO\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 \-\.\/]{4,55}?)(?:\n|CHASSI|COR|ANO)',
-        r'Ve[íi]culo\s*[:\-]\s*([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9 \-\.\/]{4,60}?)(?:\n|Ano|Cor|Motor|Chassi)',
-        r'\b((?:' + _MARCAS + r')[A-Za-z0-9 \-\.]{1,35}?)(?=\s*[=\(\n,/]|\s+COM\b|\s+SEM\b|\s+CAB|\s+ANO\b|\s+\d{4}\b)',
-        r'\b((?:' + _MARCAS + r')[A-Za-z0-9 \-\.]{0,40})\b',
+        r'MODELO\s*[:\-]\s*([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9 \-\.\/]{1,55}?)(?=\s*(?:\||\n|CHASSI|COR|ANO|RENAVAN|RENAVAM|$))',
+        r'Ve[íi]culo\s*[:\-]\s*([A-Za-zÀ-ÿ0-9][A-Za-zÀ-ÿ0-9 \-\.\/]{1,60}?)(?=\s*(?:\||\n|Ano|Cor|Motor|Chassi|$))',
     ]:
         m = re.search(pat, texto, re.I)
         if m:
             raw = m.group(1).strip().rstrip(".,;=/ ")
             dados["veiculo_bruto"] = raw
-            dados["veiculo"] = _match_veiculo_pasta(raw)
+            dados["veiculo"] = _match_veiculo_pasta(raw, loja=loja)
             break
+
+    if not dados.get("veiculo"):
+        try:
+            from services.database import get_modelos_disponiveis
+            modelos_din = list(get_modelos_disponiveis(loja) if loja else [])
+            for mg in get_modelos_disponiveis():
+                if mg not in modelos_din:
+                    modelos_din.append(mg)
+            for mod in sorted(modelos_din, key=len, reverse=True):
+                mod_clean = (mod or "").strip()
+                if len(mod_clean) >= 2 and re.search(r'\b' + re.escape(mod_clean) + r'\b', texto, re.I):
+                    dados["veiculo_bruto"] = mod_clean
+                    dados["veiculo"] = mod_clean
+                    break
+        except Exception:
+            pass
+
+    if not dados.get("veiculo"):
+        for pat in [
+            r'\b((?:' + _MARCAS + r')[A-Za-z0-9 \-\.]{0,35}?)(?=\s*[=\(\n,/\|]|\s+COM\b|\s+SEM\b|\s+CAB|\s+ANO\b|\s+\d{4}\b)',
+            r'\b((?:' + _MARCAS + r')[A-Za-z0-9 \-\.]{0,40})\b',
+        ]:
+            m = re.search(pat, texto, re.I)
+            if m:
+                raw = m.group(1).strip().rstrip(".,;=/ ")
+                dados["veiculo_bruto"] = raw
+                dados["veiculo"] = _match_veiculo_pasta(raw, loja=loja)
+                break
 
     # 3. Cor
     # Primeiro tentamos via padrões com âncoras/marcadores comuns
     for cor_pat in [
-        r'COR(?:\s+EXTERNA?)?\s*[:\-]\s*([A-ZÀ-ÿa-z0-9][A-ZÀ-ÿa-z0-9 \-\.\/]{1,40}?)(?=\s*(?:\n|PORTAS|COMB|ANO|CHASSI|MOTOR|MODELO|VE[ÍI]CULO|$))',
-        r'Cor\s+Ext\.?\s*[:\-]\s*([A-ZÀ-ÿa-z0-9][A-ZÀ-ÿa-z0-9 \-\.\/]{1,40}?)(?=\s*(?:\n|Cor\s|Int\.|COMB|ANO|CHASSI|MOTOR|MODELO|VE[ÍI]CULO|$))',
-        r'Cor\s*[:\-]\s*([A-ZÀ-ÿa-z0-9][A-ZÀ-ÿa-z0-9 \-\.\/]{1,40}?)(?=\s*(?:\n|Motor|Comb|Linha|Interna|Ano|Chassi|Model|$))',
+        r'COR(?:\s+EXTERNA?)?\s*[:\-]\s*([A-ZÀ-ÿa-z0-9][A-ZÀ-ÿa-z0-9 \-\.\/]{1,40}?)(?=\s*(?:\||\n|PORTAS|COMB|ANO|CHASSI|MOTOR|MODELO|VE[ÍI]CULO|$))',
+        r'Cor\s+Ext\.?\s*[:\-]\s*([A-ZÀ-ÿa-z0-9][A-ZÀ-ÿa-z0-9 \-\.\/]{1,40}?)(?=\s*(?:\||\n|Cor\s|Int\.|COMB|ANO|CHASSI|MOTOR|MODELO|VE[ÍI]CULO|$))',
+        r'Cor\s*[:\-]\s*([A-ZÀ-ÿa-z0-9][A-ZÀ-ÿa-z0-9 \-\.\/]{1,40}?)(?=\s*(?:\||\n|Motor|Comb|Linha|Interna|Ano|Chassi|Model|$))',
         r'(?:^|\s)((?:BRANCO|PRETO|PRATA|CINZA|AZUL|VERMELHO|VERDE|AMARELO|LARANJA|MARROM|BEGE|OXFORD|ARCTIC)(?:\s+[A-ZÀ-ÿa-z0-9\-]{3,15}){0,2})',
     ]:
         m = re.search(cor_pat, texto, re.I | re.MULTILINE)
         if m:
-            dados["cor"] = m.group(1).strip().rstrip(".,;=/ ")
+            dados["cor"] = m.group(1).strip().rstrip(".,;=/| ")
             break
 
     # Caso não tenha identificado a cor, aplicamos uma busca inteligente baseada em palavras-chave próximas a rótulos de cores
@@ -153,17 +320,10 @@ def extract_data_from_pdf(conteudo: bytes) -> dict:
     # DANFE (Nota Fiscal)
     # ═══════════════════════════════════════════════════════════════════════════
     if e_nfe:
-        # Número da Nota Fiscal como proposta
-        for _np in [
-            r'N[uú]mero[:\s]+(\d{1,3}(?:[.\s]\d{3})+|\d{4,9})',
-            r'N[°ºo\.][:\s]*(\d{1,3}(?:[.\s]\d{3})+|\d{4,9})',
-            r'N[rR][\.:]?\s*0*(\d{4,10})',
-        ]:
-            _m = re.search(_np, texto, re.I)
-            if _m:
-                _raw = re.sub(r'[\s.]', '', _m.group(1))
-                dados["proposta"] = _raw.lstrip('0') or _raw
-                break
+        # Proposta fica em branco em DANFE, salvo se explicitamente informada
+        m_prop = re.search(r'PROPOSTA\s*(?:N[º°o\.]?)?\s*[:\-]\s*0*(\d{3,10})', texto, re.I)
+        if m_prop:
+            dados["proposta"] = m_prop.group(1).strip()
 
         # Destinatário
         m = re.search(
@@ -231,29 +391,23 @@ def extract_data_from_pdf(conteudo: bytes) -> dict:
                     nome_cand = nome_cand.strip().rstrip(".,;=/ ")
                     dados["nome"] = nome_cand
 
-        # Telefone
-        _texto_tel = re.sub(r'\((\d{2})\)\s*(\d{4,5})[\-\s]?(\d{4})',
-                            lambda m: m.group(1)+m.group(2)+m.group(3), texto)
-        _UF = r'(?:AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|MG|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)'
-        for _tel_pat in [
-            r'(?:FONE|FAX)[^\n]*?(\d{10,11})',
-            r'(?:FONE|FAX)[^\n]{0,25}\n[^\n]*?(\b\d{10,11}\b)',
-            r'\b(\d{10,11})\s+' + _UF + r'\b',
-            r'(?m)^\s*(\d{10,11})\s*$',
-            r'(?m)^\s*(\d{10,11})\b',
-        ]:
-            _tm = re.search(_tel_pat, _texto_tel, re.I)
-            if _tm:
-                dados["telefone"] = _tm.group(1)
-                break
+        # Telefone (prioriza bloco do Destinatário para não capturar loja/PROCON/ALERJ)
+        m_dest_blk = re.search(
+            r'DESTINAT[AÁ]RIO\s*(?:/\s*REMETENTE)?(.*?)(?:FATURA|C[AÁ]LCULO\s+DO\s+IMPOSTO|TRANSPORTADOR|DADOS\s+DOS\s+PRODUTOS|$)',
+            texto,
+            re.I | re.S,
+        )
+        tel_encontrado = _extrair_telefone_texto(m_dest_blk.group(1)) if m_dest_blk else None
+        if not tel_encontrado:
+            tel_encontrado = _extrair_telefone_texto(texto)
+        if tel_encontrado:
+            dados["telefone"] = tel_encontrado
 
-        m = re.search(r'VENDEDOR\s*[:\*]?\s*([A-ZÁÀÂÃÉÊÍÓÔÕÚÇÜ][A-Za-z ]{2,40}?)(?:\s+(?:Vend|CPF|CNPJ|\*|\n))', texto, re.I)
-        if m: 
-            vendedor_cand = m.group(1).strip()
-            if not any(v in vendedor_cand.upper() for v in _exc_nomes):
-                dados["vendedor"] = vendedor_cand
+        vend_cand = extrair_vendedor_de_texto(texto, loja=loja, exc_nomes=_exc_nomes)
+        if vend_cand:
+            dados["vendedor"] = vend_cand
 
-        # E-mail está sempre ausente em Notas Fiscais
+        # E-mail geralmente está ausente em DANFEs em PDF
         dados["email"] = ""
 
     # ═══════════════════════════════════════════════════════════════════════════

@@ -4,6 +4,7 @@ Envio de e-mails via SMTP configurável (Gmail, Outlook, SMTP personalizado).
 Configurações persistidas em config.db via database.get_config / set_config.
 """
 
+import json
 import smtplib
 import logging
 import ssl
@@ -26,18 +27,83 @@ SMTP_PRESETS = {
 # HELPERS DE CONFIGURAÇÃO
 # ---------------------------------------------------------------------------
 
-def get_smtp_config(get_config_fn) -> dict:
-    """Lê as configurações SMTP salvas via get_config do database.py."""
-    return {
-        "provedor": get_config_fn("smtp_provedor", "Gmail"),
-        "host":     get_config_fn("smtp_host",     "smtp.gmail.com"),
-        "porta":    int(get_config_fn("smtp_porta", "587")),
-        "tls":      get_config_fn("smtp_tls", "1") == "1",
-        "usuario":  get_config_fn("smtp_usuario",  ""),
-        "senha":    get_config_fn("smtp_senha",    ""),
-        "remetente":get_config_fn("smtp_remetente",""),
-        "nome_exibicao": get_config_fn("smtp_nome_exibicao", "AutoDocs"),
+def _parse_porta_smtp(val, padrao: int = 587) -> int:
+    try:
+        porta = int(str(val).strip())
+        return porta if 1 <= porta <= 65535 else padrao
+    except (TypeError, ValueError):
+        return padrao
+
+
+def _carregar_loja_smtp_cfg(get_config_fn, loja: str) -> dict:
+    """Mescla config por loja do banco/config.json (carregar_configs_lojas) e de get_config_fn."""
+    loja_up = (loja or "").strip().upper()
+    if not loja_up:
+        return {}
+
+    merged: dict = {}
+    try:
+        from services.database import carregar_configs_lojas
+        disk_map = carregar_configs_lojas() or {}
+        if isinstance(disk_map, dict):
+            loja_disk = disk_map.get(loja_up) or {}
+            if isinstance(loja_disk, dict):
+                merged.update({k: v for k, v in loja_disk.items() if v not in (None, "")})
+    except Exception as e:
+        logger.warning(f"Erro ao carregar config em disco para loja '{loja}': {e}")
+
+    try:
+        raw = get_config_fn("lojas_config", "{}")
+        cfg_map = json.loads(raw or "{}") if isinstance(raw, str) else (raw or {})
+        if isinstance(cfg_map, dict):
+            loja_mem = cfg_map.get(loja_up) or {}
+            if isinstance(loja_mem, dict):
+                merged.update({k: v for k, v in loja_mem.items() if v not in (None, "")})
+    except Exception as e:
+        logger.warning(f"Erro ao ler lojas_config para loja '{loja}': {e}")
+
+    return merged
+
+
+def get_smtp_config(get_config_fn, loja: str | None = None) -> dict:
+    """Lê configurações SMTP globais (com fallback de chaves PT) e aplica override da loja."""
+    porta_raw = get_config_fn("smtp_port", "") or get_config_fn("smtp_porta", "587")
+    porta = _parse_porta_smtp(porta_raw, 587)
+    tls_raw = str(get_config_fn("smtp_tls", "") or "").strip()
+    tls = (tls_raw == "1") if tls_raw else (porta != 465)
+
+    cfg = {
+        "provedor": get_config_fn("smtp_provedor", "Gmail") or "Gmail",
+        "host":     (get_config_fn("smtp_host", "") or "smtp.gmail.com").strip(),
+        "porta":    porta,
+        "tls":      tls,
+        "usuario":  (get_config_fn("smtp_user", "") or get_config_fn("smtp_usuario", "")).strip(),
+        "senha":    get_config_fn("smtp_pass", "") or get_config_fn("smtp_senha", ""),
+        "remetente": (get_config_fn("smtp_from", "") or get_config_fn("smtp_remetente", "")).strip(),
+        "nome_exibicao": (get_config_fn("smtp_nome_exibicao", "") or "AutoDocs").strip(),
     }
+
+    if loja:
+        loja_cfg = _carregar_loja_smtp_cfg(get_config_fn, loja)
+        if loja_cfg.get("smtp_host"):
+            cfg["host"] = str(loja_cfg["smtp_host"]).strip()
+        if loja_cfg.get("smtp_port"):
+            porta_loja = _parse_porta_smtp(loja_cfg["smtp_port"], cfg["porta"])
+            cfg["porta"] = porta_loja
+            if "smtp_tls" in loja_cfg and str(loja_cfg["smtp_tls"]).strip() != "":
+                cfg["tls"] = str(loja_cfg["smtp_tls"]).strip() == "1"
+            else:
+                cfg["tls"] = (porta_loja != 465)
+        if loja_cfg.get("smtp_user"):
+            cfg["usuario"] = str(loja_cfg["smtp_user"]).strip()
+        if loja_cfg.get("smtp_pass"):
+            cfg["senha"] = str(loja_cfg["smtp_pass"])
+        if loja_cfg.get("smtp_from"):
+            cfg["remetente"] = str(loja_cfg["smtp_from"]).strip()
+        if loja_cfg.get("smtp_nome"):
+            cfg["nome_exibicao"] = str(loja_cfg["smtp_nome"]).strip()
+
+    return cfg
 
 
 def salvar_smtp_config(set_config_fn, cfg: dict):
@@ -92,31 +158,20 @@ def enviar_email(
     if dados_entrega:
         corpo = _aplicar_placeholders(corpo, dados_entrega)
 
-    cfg = get_smtp_config(get_config_fn)
+    cfg = get_smtp_config(get_config_fn, loja=loja)
 
-    # Sobrescrita específica por loja (se configurada)
-    if loja:
-        try:
-            import json
-            config_raw = get_config_fn("lojas_config", "{}")
-            config_data = json.loads(config_raw)
-            loja_cfg = config_data.get(loja.upper(), {})
-            if loja_cfg:
-                if loja_cfg.get("smtp_host"):     cfg["host"] = loja_cfg["smtp_host"]
-                if loja_cfg.get("smtp_port"):     cfg["porta"] = int(loja_cfg["smtp_port"])
-                if loja_cfg.get("smtp_user"):     cfg["usuario"] = loja_cfg["smtp_user"]
-                if loja_cfg.get("smtp_pass"):     cfg["senha"] = loja_cfg["smtp_pass"]
-                if loja_cfg.get("smtp_from"):     cfg["remetente"] = loja_cfg["smtp_from"]
-                if loja_cfg.get("smtp_nome"):     cfg["nome_exibicao"] = loja_cfg["smtp_nome"]
-        except Exception as e:
-            logger.warning(f"Erro ao aplicar override de SMTP para a loja '{loja}': {e}")
-
-    if not cfg["usuario"] or not cfg["senha"]:
+    if not cfg["host"] or not cfg["usuario"] or not cfg["senha"]:
         return False, "SMTP não configurado. Acesse ⚙️ Config → E-mail SMTP."
 
     try:
-        remetente = cfg["remetente"] or cfg["usuario"]
-        nome_exib = cfg["nome_exibicao"]
+        remetente_cfg = (cfg.get("remetente") or "").strip()
+        nome_exib = (cfg.get("nome_exibicao") or "AutoDocs").strip() or "AutoDocs"
+        if "@" in remetente_cfg:
+            remetente = remetente_cfg
+        else:
+            if remetente_cfg:
+                nome_exib = remetente_cfg
+            remetente = cfg["usuario"]
         from_addr = f"{nome_exib} <{remetente}>"
 
         msg = MIMEMultipart("alternative")
@@ -162,11 +217,11 @@ def enviar_email(
 # TESTE DE CONEXÃO
 # ---------------------------------------------------------------------------
 
-def testar_conexao_smtp(get_config_fn) -> tuple[bool, str]:
+def testar_conexao_smtp(get_config_fn, loja: str | None = None) -> tuple[bool, str]:
     """Testa a conexão SMTP sem enviar e-mail."""
-    cfg = get_smtp_config(get_config_fn)
-    if not cfg["usuario"] or not cfg["senha"]:
-        return False, "Credenciais não configuradas."
+    cfg = get_smtp_config(get_config_fn, loja=loja)
+    if not cfg["host"] or not cfg["usuario"] or not cfg["senha"]:
+        return False, "Credenciais SMTP não configuradas."
     try:
         contexto = ssl.create_default_context()
         if cfg["tls"]:
@@ -180,4 +235,5 @@ def testar_conexao_smtp(get_config_fn) -> tuple[bool, str]:
                 s.login(cfg["usuario"], cfg["senha"])
         return True, "Conexão SMTP bem-sucedida!"
     except Exception as e:
-        return False, str(e)
+        logger.warning(f"Falha no teste de conexão SMTP (loja={loja}): {e}")
+        return False, f"Falha na conexão SMTP: {e}"

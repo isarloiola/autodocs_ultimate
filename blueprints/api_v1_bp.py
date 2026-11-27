@@ -1,6 +1,7 @@
 """
 blueprints/api_v1_bp.py — Endpoints API-First v1 (Stateless Bearer Auth, Healthchecks, OpenAPI).
 """
+import logging
 from flask import Blueprint, current_app, g, jsonify, request
 from core.db import get_db_conn
 from core.extensions import csrf, limiter
@@ -10,10 +11,13 @@ from core.security import (
     get_current_user,
     require_auth,
     require_perm,
+    resolver_escopo_usuario,
 )
 from core.text_utils import converter_data_iso_para_br
 from services.auth import autenticar, buscar_usuario_para_zero_trust, Sessao
 from services.database import buscar_entregas, buscar_registro_completo
+
+logger = logging.getLogger("autodocs.api_v1")
 
 api_v1_bp = Blueprint("api_v1", __name__, url_prefix="/api/v1")
 csrf.exempt(api_v1_bp)
@@ -47,8 +51,9 @@ def readyz():
         with get_db_conn() as conn:
             conn.execute("SELECT 1")
         return jsonify({"status": "ready", "database": "ok"}), 200
-    except Exception as e:
-        return jsonify({"status": "degraded", "database": str(e)}), 503
+    except Exception:
+        logger.exception("Falha no /api/v1/readyz")
+        return jsonify({"status": "degraded", "database": "unavailable"}), 503
 
 
 # ── Autenticação Stateless (Bearer Token) ─────────────────────────────
@@ -123,37 +128,33 @@ def api_listar_entregas():
     termo = request.args.get("q")
     loja_param = request.args.get("loja") or None
 
-    nivel = user["nivel"]
-    nome = user["nome"]
-    loja_user = (user.get("loja") or "").strip()
+    limit_raw = request.args.get("limit")
+    offset_raw = request.args.get("offset", "0")
+    limit = None
+    offset = 0
+    if limit_raw is not None and str(limit_raw).strip() != "":
+        try:
+            limit = max(1, min(int(limit_raw), 1000))
+            offset = max(0, int(offset_raw or 0))
+        except (TypeError, ValueError):
+            return _err("BAD_REQUEST", "Parâmetro limit/offset inválido.", 400)
 
-    nome_usuario = None
-    loja_filtro = None
-    if nivel == "admin":
-        loja_filtro = loja_param
-    elif nivel == "entrega-tecnica":
-        if not loja_user:
-            return _ok([], meta={"total": 0})
-        loja_filtro = loja_user
-    elif nivel in ("consultor", "acessorio"):
-        lojas_user = user.get("lojas")
-        if loja_param:
-            lp = loja_param.strip().upper()
-            if lojas_user is not None and lp not in lojas_user:
-                return _ok([], meta={"total": 0})
-            loja_filtro = lp
-        else:
-            loja_filtro = lojas_user
-    else:
-        nome_usuario = nome
+    escopo = resolver_escopo_usuario(user, loja_param)
+    if escopo["vazio"]:
+        meta = {"total": 0}
+        if limit is not None:
+            meta.update({"limit": limit, "offset": offset})
+        return _ok([], meta=meta)
 
     rows = buscar_entregas(
         status=status,
         data_filtro=data_filtro,
         termo_busca=termo,
-        nome_usuario=nome_usuario,
-        loja_filtro=loja_filtro,
+        nome_usuario=escopo["nome_usuario"],
+        loja_filtro=escopo["loja_filtro"],
         ordenar_desc=(status == "entregue"),
+        limit=limit,
+        offset=offset,
     )
     items = [
         {
@@ -169,7 +170,10 @@ def api_listar_entregas():
         }
         for r in rows
     ]
-    return _ok(items, meta={"total": len(items)})
+    meta = {"total": len(items)}
+    if limit is not None:
+        meta.update({"limit": limit, "offset": offset})
+    return _ok(items, meta=meta)
 
 
 @api_v1_bp.get("/entregas/<int:entrega_id>")

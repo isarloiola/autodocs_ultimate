@@ -240,14 +240,18 @@ def enviar_lote(ids: list[int], loja: str = "", entregador: str = "",
     if not ids:
         return {"sucessos": 0, "erros": 0, "detalhes": []}
 
+    linhas = []
     with get_db_conn() as conn:
-        cursor  = conn.cursor()
-        ph      = ",".join("?" for _ in ids)
-        cursor.execute(f"SELECT * FROM entregas WHERE id IN ({ph})", ids)
-        colunas = [d[0] for d in cursor.description]
-        linhas  = [dict(zip(colunas, row)) for row in cursor.fetchall()]
+        cursor = conn.cursor()
+        for i in range(0, len(ids), 500):
+            lote = ids[i:i + 500]
+            ph = ",".join("?" for _ in lote)
+            cursor.execute(f"SELECT * FROM entregas WHERE id IN ({ph})", lote)
+            colunas = [d[0] for d in cursor.description]
+            linhas.extend(dict(zip(colunas, row)) for row in cursor.fetchall())
 
     resultado = {"sucessos": 0, "erros": 0, "detalhes": []}
+    delay = 1.0 if len(linhas) <= 10 else 0.5
 
     for i, dados in enumerate(linhas):
         loja_item = (loja or dados.get("loja") or "").strip()
@@ -265,6 +269,6 @@ def enviar_lote(ids: list[int], loja: str = "", entregador: str = "",
 
         # Pausa anti-spam entre envios (exceto após o último)
         if i < len(linhas) - 1:
-            time.sleep(2)
+            time.sleep(delay)
 
     return resultado

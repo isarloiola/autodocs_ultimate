@@ -4,7 +4,11 @@ blueprints/auth_bp.py — Autenticação e controle de sessão web
 from flask import (Blueprint, request, jsonify, session,
                    redirect, url_for, render_template)
 from core.extensions import limiter
-from core.security import require_auth as login_required, require_perm as perm_required
+from core.security import (
+    get_current_user,
+    require_auth as login_required,
+    require_perm as perm_required,
+)
 from services.auth import (
     autenticar, encerrar_sessao, alterar_senha,
     _perms_do_nivel, setup_auth_db,
@@ -89,8 +93,10 @@ def logout():
 
 @auth_bp.post("/trocar-senha")
 @login_required
+@limiter.limit("10 per minute")
 def trocar_senha():
-    dados     = request.get_json()
+    user      = get_current_user() or {}
+    dados     = request.get_json() or {}
     atual     = dados.get("senha_atual", "")
     nova      = dados.get("nova_senha", "")
     confirmar = dados.get("confirmar", "")
@@ -100,11 +106,13 @@ def trocar_senha():
     if nova != confirmar:
         return jsonify({"ok": False, "msg": "Senhas não coincidem."}), 400
 
-    ok_atual, _ = autenticar(session["login"], atual)
+    login_u = user.get("login") or session.get("login", "")
+    uid     = user.get("id") or session.get("usuario_id")
+    ok_atual, _ = autenticar(login_u, atual)
     if not ok_atual:
         return jsonify({"ok": False, "msg": "Senha atual incorreta."}), 400
 
-    ok, msg = alterar_senha(session["usuario_id"], nova)
+    ok, msg = alterar_senha(uid, nova)
     if ok:
         session["senha_padrao"] = 0
     return jsonify({"ok": ok, "msg": msg})
@@ -113,11 +121,12 @@ def trocar_senha():
 @auth_bp.get("/me")
 @login_required
 def me():
+    user = get_current_user() or {}
     return jsonify({
-        "id":    session["usuario_id"],
-        "nome":  session["nome"],
-        "nivel": session["nivel"],
-        "perms": session["perms"],
+        "id":    user.get("id") or session.get("usuario_id"),
+        "nome":  user.get("nome") or session.get("nome"),
+        "nivel": user.get("nivel") or session.get("nivel"),
+        "perms": user.get("perms") or session.get("perms", []),
     })
 
 
@@ -125,11 +134,12 @@ def me():
 def cadastrar_page():
     if "usuario_id" in session:
         return redirect(url_for("entregas.lista"))
-    lojas = get_lojas_disponiveis() or ["LOJA MATRIZ"]
+    lojas = get_lojas_disponiveis(incluir_historico_entregas=False) or ["LOJA MATRIZ"]
     return render_template("auth/cadastrar.html", lojas=lojas)
 
 
 @auth_bp.post("/cadastrar")
+@limiter.limit("10 per minute")
 def cadastrar():
     dados = request.get_json()
     if not dados:
@@ -139,7 +149,13 @@ def cadastrar():
     login = (dados.get("login") or "").strip()
     senha = dados.get("senha") or ""
     nivel = (dados.get("nivel") or "vendedor").strip()
-    loja = (dados.get("loja") or "").strip()
+    loja_raw = dados.get("loja")
+    if not loja_raw and dados.get("lojas"):
+        loja_raw = dados.get("lojas")
+    if isinstance(loja_raw, (list, tuple, set)):
+        loja = list(loja_raw)
+    else:
+        loja = str(loja_raw or "").strip()
     cpf = (dados.get("cpf") or "").strip()
     email = (dados.get("email") or "").strip()
     telefone = (dados.get("telefone") or "").strip()

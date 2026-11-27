@@ -1,13 +1,32 @@
 """blueprints/chat_bp.py — Chat de agendamento para vendedores"""
-import os, io, re, logging
+import html, os, io, re, logging
+from functools import wraps
 from services.pdf_extractor import extract_data_from_pdf
+from services.nfe_xml_extractor import extract_data_from_nfe_xml
 
 from flask import Blueprint, request, jsonify, render_template, session
 from blueprints.auth_bp import login_required
+from core.security import get_current_user
 from services.database import carregar_chat_sessoes, salvar_chat_sessao, remover_chat_sessao
 
 chat_bp = Blueprint("chat", __name__, url_prefix="/chat")
 logger  = logging.getLogger("autodocs.chat")
+
+
+def _chat_permitido(f):
+    """Bloqueia acesso ao chat de agendamento para perfis somente visualização/acessórios."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        user = get_current_user() or {}
+        if user.get("nivel") in ("consultor", "acessorio"):
+            if request.path.startswith("/chat/api/"):
+                return jsonify({
+                    "ok": False,
+                    "msg": "Perfil somente visualização não pode realizar agendamentos.",
+                }), 403
+            return render_template("403.html", permissao="agendar_chat"), 403
+        return f(*args, **kwargs)
+    return decorated
 
 
 def _get_user_sessions(uid: int) -> dict:
@@ -38,6 +57,21 @@ def _bot(text: str) -> dict:
 def _usr(text: str) -> dict:
     return {"role": "user", "text": text, "ts": _ts()}
 
+def _esc(val) -> str:
+    """Escapa caracteres HTML de dados de usuário/PDF sem afetar a marcação do bot."""
+    return html.escape(str(val or ""), quote=True)
+
+def _usuario_chat() -> dict:
+    user = get_current_user()
+    if user:
+        return user
+    return {
+        "id": session.get("usuario_id"),
+        "login": session.get("login", ""),
+        "nome": session.get("nome", ""),
+        "nivel": session.get("nivel", ""),
+    }
+
 
 def _lojas_disponiveis_chat(uid: int | None, nivel: str = "") -> list[str]:
     """Retorna lojas habilitadas para agendamento via chat."""
@@ -50,24 +84,24 @@ def _lojas_disponiveis_chat(uid: int | None, nivel: str = "") -> list[str]:
 
 def _resumo(dados: dict) -> str:
     linhas = ["📋 <b>Resumo do agendamento:</b>"]
-    if dados.get("loja"):     linhas.append(f"• Loja:     <b>{dados['loja']}</b>")
-    linhas.append(f"• Cliente:  <b>{dados.get('nome','')}</b>")
-    if dados.get("cpfcnpj"):  linhas.append(f"• CPF/CNPJ: {dados['cpfcnpj']}")
-    if dados.get("telefone"): linhas.append(f"• Telefone: {dados['telefone']}")
-    if dados.get("email"):    linhas.append(f"• E-mail:   {dados['email']}")
-    linhas.append(f"• Veículo:  <b>{dados.get('veiculo','')}</b>")
-    if dados.get("cor"):      linhas.append(f"• Cor:      {dados['cor']}")
-    if dados.get("chassi"):   linhas.append(f"• Chassi:   {dados['chassi']}")
-    if dados.get("proposta"): linhas.append(f"• Proposta: {dados['proposta']}")
+    if dados.get("loja"):     linhas.append(f"• Loja:     <b>{_esc(dados['loja'])}</b>")
+    linhas.append(f"• Cliente:  <b>{_esc(dados.get('nome',''))}</b>")
+    if dados.get("cpfcnpj"):  linhas.append(f"• CPF/CNPJ: {_esc(dados['cpfcnpj'])}")
+    if dados.get("telefone"): linhas.append(f"• Telefone: {_esc(dados['telefone'])}")
+    if dados.get("email"):    linhas.append(f"• E-mail:   {_esc(dados['email'])}")
+    linhas.append(f"• Veículo:  <b>{_esc(dados.get('veiculo',''))}</b>")
+    if dados.get("cor"):      linhas.append(f"• Cor:      {_esc(dados['cor'])}")
+    if dados.get("chassi"):   linhas.append(f"• Chassi:   {_esc(dados['chassi'])}")
+    if dados.get("proposta"): linhas.append(f"• Proposta: {_esc(dados['proposta'])}")
     addr = ", ".join(p for p in [dados.get("endereco",""), dados.get("cidade",""),
                                   dados.get("estado","")] if p)
-    if addr: linhas.append(f"• Endereço: {addr}")
+    if addr: linhas.append(f"• Endereço: {_esc(addr)}")
     if "emplacamento" in dados:
         linhas.append(f"• Emplacamento: {'Sim (por conta da loja)' if dados['emplacamento'] else 'Não'}")
-    if dados.get("acessorios"):   linhas.append(f"• Acessórios: {dados['acessorios']}")
-    linhas.append(f"• Data:     <b>{dados.get('data','')}</b>")
-    linhas.append(f"• Hora:     <b>{dados.get('hora','')}</b>")
-    if dados.get("obs"):      linhas.append(f"• Obs:      {dados['obs']}")
+    if dados.get("acessorios"):   linhas.append(f"• Acessórios: {_esc(dados['acessorios'])}")
+    linhas.append(f"• Data:     <b>{_esc(dados.get('data',''))}</b>")
+    linhas.append(f"• Hora:     <b>{_esc(dados.get('hora',''))}</b>")
+    if dados.get("obs"):      linhas.append(f"• Obs:      {_esc(dados['obs'])}")
     return "\n".join(linhas)
 
 
@@ -119,7 +153,7 @@ def _msg_editar_escolha(dados: dict, incluir_loja: bool = True) -> str:
     campos = _campos_preenchidos(dados, incluir_loja=incluir_loja)
     linhas = ["Qual item deseja <b>editar</b>?\n"]
     for i, (key, label, val) in enumerate(campos, 1):
-        linhas.append(f"{i}. <b>{label}</b>: {val}")
+        linhas.append(f"{i}. <b>{_esc(label)}</b>: {_esc(val)}")
     return "\n".join(linhas) + "\n\nDigite o <b>número</b>:"
 
 
@@ -186,12 +220,13 @@ def _nova_sessao(user: dict) -> dict:
     uid = user.get("id")
     nivel = user.get("nivel", "")
     lojas = _lojas_disponiveis_chat(uid, nivel)
+    nome_esc = _esc(user.get("nome", ""))
 
     if not lojas and nivel == "vendedor":
         return {
             "step": "bloqueado", "dados": {}, "agendamento_id": None, "step_history": [],
             "messages": [
-                _bot(f"Olá, <b>{user['nome']}</b>! 👋 Sou o assistente de agendamento."),
+                _bot(f"Olá, <b>{nome_esc}</b>! 👋 Sou o assistente de agendamento."),
                 _bot("⚠️ Você ainda não possui permissão para realizar agendamentos em nenhuma loja. Solicite à Entrega Técnica de sua loja que realize a importação do seu usuário."),
             ]
         }
@@ -202,16 +237,16 @@ def _nova_sessao(user: dict) -> dict:
         return {
             "step": "nome", "dados": dados, "agendamento_id": None, "step_history": [],
             "messages": [
-                _bot(f"Olá, <b>{user['nome']}</b>! 👋 Sou o assistente de agendamento.\n🏪 Loja: <b>{lojas[0]}</b> (definida automaticamente)."),
+                _bot(f"Olá, <b>{nome_esc}</b>! 👋 Sou o assistente de agendamento.\n🏪 Loja: <b>{_esc(lojas[0])}</b> (definida automaticamente)."),
                 _bot("Qual é o <b>nome do cliente</b>?\n💡 <i>Dica: Enviar o PDF da Nota Fiscal ou Proposta Comercial pelo botão acima é mais rápido e eficiente, pois o sistema preenche tudo automaticamente!</i>"),
             ],
         }
     else:
-        lista_lojas = "\n".join(f"  <b>{i}</b>. <b>{l}</b>" for i, l in enumerate(lojas, 1))
+        lista_lojas = "\n".join(f"  <b>{i}</b>. <b>{_esc(l)}</b>" for i, l in enumerate(lojas, 1))
         return {
             "step": "escolher_loja", "dados": dados, "agendamento_id": None, "step_history": [],
             "messages": [
-                _bot(f"Olá, <b>{user['nome']}</b>! 👋 Sou o assistente de agendamento."),
+                _bot(f"Olá, <b>{nome_esc}</b>! 👋 Sou o assistente de agendamento."),
                 _bot(f"Por favor, selecione o número da <b>loja</b> para este agendamento:\n\n{lista_lojas}"),
             ],
         }
@@ -221,7 +256,7 @@ def _perguntar_veiculo(loja: str = None) -> str:
     from services.database import get_modelos_disponiveis
     modelos = get_modelos_disponiveis(loja)
     if modelos:
-        lista = "\n".join(f"  • {m}" for m in modelos)
+        lista = "\n".join(f"  • {_esc(m)}" for m in modelos)
         return f"Modelos disponíveis:\n{lista}\n\nQual o <b>veículo</b>?"
     return "Qual o <b>veículo</b>? (ex: Ranger XLS, Maverick Lariat...)"
 
@@ -288,7 +323,7 @@ def _msg_do_step(step: str, dados: dict, uid: int = None, nivel: str = "") -> st
     }
     if step == "escolher_loja":
         lojas = _lojas_disponiveis_chat(uid, nivel)
-        lista_lojas = "\n".join(f"  <b>{i}</b>. <b>{l}</b>" for i, l in enumerate(lojas, 1))
+        lista_lojas = "\n".join(f"  <b>{i}</b>. <b>{_esc(l)}</b>" for i, l in enumerate(lojas, 1))
         return f"Por favor, selecione o número da <b>loja</b> para este agendamento:\n\n{lista_lojas}"
     if step == "veiculo": return _perguntar_veiculo(dados.get("loja"))
     if step == "tipo_proposta":
@@ -301,15 +336,15 @@ def _msg_do_step(step: str, dados: dict, uid: int = None, nivel: str = "") -> st
             elif t == "SR":
                 linhas.append("• <b>SR</b> (Showroom)")
             else:
-                linhas.append(f"• <b>{t}</b>")
+                linhas.append(f"• <b>{_esc(t)}</b>")
         lista = "\n".join(linhas)
         return f"Qual o <b>tipo da proposta</b>? Selecione:\n{lista}"
     if step == "confirmar_veiculo_semelhante":
         from services.database import obter_veiculos_semelhantes
         semelhantes = obter_veiculos_semelhantes(dados.get("veiculo"), dados.get("loja"))
-        lista = "\n".join(f"  <b>{i}</b>. <b>{m}</b>" for i, m in enumerate(semelhantes, 1))
+        lista = "\n".join(f"  <b>{i}</b>. <b>{_esc(m)}</b>" for i, m in enumerate(semelhantes, 1))
         return (
-            f"Encontramos estes modelos semelhantes no sistema para <b>{dados.get('veiculo')}</b>:\n"
+            f"Encontramos estes modelos semelhantes no sistema para <b>{_esc(dados.get('veiculo'))}</b>:\n"
             f"{lista}\n\n"
             f"Selecione o <b>número</b> correspondente ou digite o modelo correto caso não esteja na lista."
         )
@@ -318,11 +353,11 @@ def _msg_do_step(step: str, dados: dict, uid: int = None, nivel: str = "") -> st
 
 
 def _msg_confirmado(ult: dict) -> str:
-    base = f"✅ Solicitação <b>CONFIRMADA</b>!\n📅 {ult['data_confirmada']} às {ult['hora_confirmada']}"
+    base = f"✅ Solicitação <b>CONFIRMADA</b>!\n📅 {_esc(ult['data_confirmada'])} às {_esc(ult['hora_confirmada'])}"
     motivo = (ult.get("motivo_alteracao") or "").strip()
     if motivo:
-        base += f"\n⚠️ Data/hora diferente da solicitada — motivo: <i>{motivo}</i>"
-    base += f"\nPor: {ult['confirmado_por']}"
+        base += f"\n⚠️ Data/hora diferente da solicitada — motivo: <i>{_esc(motivo)}</i>"
+    base += f"\nPor: {_esc(ult['confirmado_por'])}"
     return base
 
 
@@ -333,7 +368,7 @@ def _aplicar_resultado(sess: dict, ult: dict):
         sess["messages"].append(_bot("Deseja fazer um novo agendamento? (<b>sim / não</b>)"))
     elif ult["status"] == "recusado":
         sess["step"] = "nova_apos_resultado"
-        motivo = ult.get("motivo_recusa") or "Sem motivo informado"
+        motivo = _esc(ult.get("motivo_recusa") or "Sem motivo informado")
         sess["messages"].append(_bot(f"❌ Solicitação <b>RECUSADA</b>.\nMotivo: {motivo}"))
         sess["messages"].append(_bot("Deseja fazer uma nova solicitação? (<b>sim / não</b>)"))
 
@@ -373,9 +408,10 @@ def _inicializar(uid: int, user: dict, sessao_id: int = 0) -> dict:
             "data": ult["data_desejada"], "hora": ult["hora_desejada"],
             "obs": ult.get("observacao",""),
         }
+        nome_esc = _esc(user["nome"])
         if ult["status"] == "pendente":
             msgs = [
-                _bot(f"Olá, <b>{user['nome']}</b>! 👋"),
+                _bot(f"Olá, <b>{nome_esc}</b>! 👋"),
                 _bot("Você tem uma solicitação <b>aguardando confirmação</b>:"),
                 _bot(_resumo(dados_ult)),
                 _bot("⏳ Aguardando a entrega técnica confirmar..."),
@@ -383,15 +419,15 @@ def _inicializar(uid: int, user: dict, sessao_id: int = 0) -> dict:
             step = "aguardando"
         elif ult["status"] == "confirmado":
             msgs = [
-                _bot(f"Olá, <b>{user['nome']}</b>! 👋"),
+                _bot(f"Olá, <b>{nome_esc}</b>! 👋"),
                 _bot(_msg_confirmado(ult)),
                 _bot("Deseja fazer um novo agendamento? (<b>sim / não</b>)"),
             ]
             step = "nova_apos_resultado"
         else:
-            motivo = ult.get("motivo_recusa") or "Sem motivo informado"
+            motivo = _esc(ult.get("motivo_recusa") or "Sem motivo informado")
             msgs = [
-                _bot(f"Olá, <b>{user['nome']}</b>! 👋"),
+                _bot(f"Olá, <b>{nome_esc}</b>! 👋"),
                 _bot(f"❌ Sua última solicitação foi <b>RECUSADA</b>.\nMotivo: {motivo}"),
                 _bot("Deseja fazer uma nova solicitação? (<b>sim / não</b>)"),
             ]
@@ -424,7 +460,7 @@ def _reiniciar_mantendo_loja(sess: dict, dados: dict, uid: int, user: dict) -> s
         sess["step"] = "nome"
         sess["step_history"] = ["escolher_loja"] if len(lojas) > 1 else []
         return (
-            f"🗑️ Dados apagados (loja mantida: <b>{loja_atual}</b>). Vamos recomeçar. Qual é o <b>nome do cliente</b>?\n"
+            f"🗑️ Dados apagados (loja mantida: <b>{_esc(loja_atual)}</b>). Vamos recomeçar. Qual é o <b>nome do cliente</b>?\n"
             "💡 <i>Dica: Enviar o PDF da Nota Fiscal ou Proposta Comercial pelo botão acima é mais rápido e eficiente, pois o sistema preenche tudo automaticamente!</i>"
         )
     sess["dados"] = {}
@@ -508,14 +544,14 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
             if not lojas:
                 loja_selecionada = txt
             else:
-                lista_lojas = "\n".join(f"  <b>{i}</b>. <b>{l}</b>" for i, l in enumerate(lojas, 1))
+                lista_lojas = "\n".join(f"  <b>{i}</b>. <b>{_esc(l)}</b>" for i, l in enumerate(lojas, 1))
                 return f"❗ Loja inválida. Por favor, selecione o número de uma das lojas abaixo:\n\n{lista_lojas}"
                 
         loja_antiga = dados.get("loja")
         dados["loja"] = loja_selecionada
         if loja_antiga and loja_antiga.upper().strip() != loja_selecionada.upper().strip():
             dados.pop("veiculo_confirmado_sistema", None)
-        msg_loja = f"Loja selecionada: <b>{loja_selecionada}</b>\n\n"
+        msg_loja = f"Loja selecionada: <b>{_esc(loja_selecionada)}</b>\n\n"
         res_prox = _next_or_edit(sess, dados, "nome", uid, nivel)
         return msg_loja + res_prox
 
@@ -552,9 +588,9 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
                     sess["step"] = "confirmar_cadastro"
                     return (
                         f"🔍 Cadastro encontrado:\n"
-                        f"• Nome:     <b>{cliente['nome']}</b>\n"
-                        f"• Telefone: {cliente.get('telefone') or '—'}\n"
-                        f"• E-mail:   {cliente.get('email') or '—'}\n\n"
+                        f"• Nome:     <b>{_esc(cliente['nome'])}</b>\n"
+                        f"• Telefone: {_esc(cliente.get('telefone') or '—')}\n"
+                        f"• E-mail:   {_esc(cliente.get('email') or '—')}\n\n"
                         f"Os dados estão corretos? (<b>sim / não</b>)"
                     )
         else:
@@ -647,7 +683,7 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
             idx = [t.upper() for t in tipos_validos].index(val)
             dados["tipo_proposta"] = tipos_validos[idx]
         else:
-            opcoes_str = " ou ".join(f"<b>{t}</b>" for t in tipos_validos)
+            opcoes_str = " ou ".join(f"<b>{_esc(t)}</b>" for t in tipos_validos)
             return f"❗ Opção inválida. Por favor, selecione uma das opções válidas: {opcoes_str}."
         return _next_or_edit(sess, dados, "data")
 
@@ -695,7 +731,7 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
             return _msg_do_step(target_step, dados, uid, nivel)
         sess["campo_edicao"] = key
         sess["step"] = "editar_valor"
-        return f"Digite o novo valor para <b>{label}</b>:"
+        return f"Digite o novo valor para <b>{_esc(label)}</b>:"
 
     if step == "editar_valor":
         key = sess.pop("campo_edicao", None)
@@ -750,7 +786,7 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
         sess["campo_edicao"] = key
         sess["retorno_apos"] = "adicionar_escolha"
         sess["step"] = "editar_valor"
-        return f"Digite o <b>{label}</b>:"
+        return f"Digite o <b>{_esc(label)}</b>:"
 
     if step == "confirmar_sobrescrever":
         if txt.lower() in ("sim","s","yes","ok"):
@@ -773,7 +809,7 @@ def _processar_interno(uid: int, user: dict, texto: str, sess: dict) -> str:
             return _msg_confirmado(agt) + "\nDeseja fazer um novo agendamento? (<b>sim / não</b>)"
         if agt and agt["status"] == "recusado":
             sess["step"] = "nova_apos_resultado"
-            motivo = agt.get("motivo_recusa") or "Sem motivo informado"
+            motivo = _esc(agt.get("motivo_recusa") or "Sem motivo informado")
             return f"❌ <b>RECUSADO.</b> Motivo: {motivo}\nDeseja uma nova solicitação? (<b>sim / não</b>)"
         return "⏳ Ainda aguardando confirmação da entrega técnica."
 
@@ -821,18 +857,21 @@ def _extrair_dados_pdf(conteudo: bytes) -> dict:
 
 @chat_bp.get("/")
 @login_required
+@_chat_permitido
 def index():
     from services.database import obter_tipos_proposta_existentes
-    uid = session["usuario_id"]
-    lojas = _lojas_disponiveis_chat(uid, session.get("nivel", ""))
+    user = _usuario_chat()
+    uid = user["id"]
+    lojas = _lojas_disponiveis_chat(uid, user.get("nivel", ""))
     return render_template("chat/index.html", lojas_vendedor=lojas, tipos_proposta=obter_tipos_proposta_existentes())
 
 
 @chat_bp.post("/api/iniciar")
 @login_required
+@_chat_permitido
 def api_iniciar():
-    uid      = session["usuario_id"]
-    user     = {"id": session["usuario_id"], "login": session["login"], "nome": session["nome"], "nivel": session["nivel"]}
+    user     = _usuario_chat()
+    uid      = user["id"]
     dados_req = request.get_json() or {}
     sid      = int(dados_req.get("sessao_id", 0))
     sess     = _inicializar(uid, user, sid)
@@ -846,9 +885,10 @@ def api_iniciar():
 
 @chat_bp.post("/api/resetar")
 @login_required
+@_chat_permitido
 def api_resetar():
-    uid       = session["usuario_id"]
-    user      = {"id": session["usuario_id"], "login": session["login"], "nome": session["nome"], "nivel": session["nivel"]}
+    user      = _usuario_chat()
+    uid       = user["id"]
     dados_req = request.get_json() or {}
     sid       = int(dados_req.get("sessao_id", 0))
     sess      = _nova_sessao(user)
@@ -862,9 +902,10 @@ def api_resetar():
 
 @chat_bp.post("/api/mensagem")
 @login_required
+@_chat_permitido
 def api_mensagem():
-    uid       = session["usuario_id"]
-    user      = {"id": session["usuario_id"], "login": session["login"], "nome": session["nome"], "nivel": session["nivel"]}
+    user      = _usuario_chat()
+    uid       = user["id"]
     dados_req = request.get_json() or {}
     texto     = (dados_req.get("texto") or "").strip()
     sid       = int(dados_req.get("sessao_id", 0))
@@ -897,8 +938,9 @@ def api_mensagem():
 
 @chat_bp.get("/api/status")
 @login_required
+@_chat_permitido
 def api_status():
-    uid  = session["usuario_id"]
+    uid  = _usuario_chat()["id"]
     sid  = int(request.args.get("sessao_id", 0))
     sess = _get_user_sessions(uid).get(sid)
     step  = sess["step"] if sess else "novo"
@@ -914,26 +956,56 @@ def api_status():
 
 @chat_bp.post("/api/upload")
 @login_required
+@_chat_permitido
 def api_upload():
-    uid  = session["usuario_id"]
-    user = {"id": session["usuario_id"], "login": session["login"], "nome": session["nome"], "nivel": session["nivel"]}
-    sid  = int(request.form.get("sessao_id", 0))
+    user = _usuario_chat()
+    uid  = user["id"]
+    body = request.get_json(silent=True) or {}
+    sid  = int(body.get("sessao_id", request.form.get("sessao_id", 0)))
 
-    if "file" not in request.files:
-        return jsonify({"ok": False, "erro": "Nenhum arquivo enviado."}), 400
+    xml_raw = (
+        body.get("xml_texto")
+        or body.get("xml")
+        or request.form.get("xml_texto")
+        or request.form.get("xml")
+        or ""
+    ).strip()
 
-    file = request.files["file"]
-    if not (file.filename or "").lower().endswith(".pdf"):
-        return jsonify({"ok": False, "erro": "Apenas PDFs são aceitos."}), 400
+    file = None
+    nome_arq = ""
+    conteudo = b""
+    if xml_raw:
+        if len(xml_raw.encode("utf-8", errors="ignore")) > 5 * 1024 * 1024:
+            return jsonify({"ok": False, "erro": "XML muito grande (máx. 5 MB)."}), 400
+        origem = "xml"
+    else:
+        if "file" not in request.files:
+            return jsonify({"ok": False, "erro": "Nenhum arquivo ou XML enviado."}), 400
+        file = request.files["file"]
+        nome_arq = (file.filename or "").lower().strip()
+        if not (nome_arq.endswith(".pdf") or nome_arq.endswith(".xml")):
+            return jsonify({"ok": False, "erro": "Apenas arquivos PDF ou XML são aceitos."}), 400
+        conteudo = file.read()
+        if len(conteudo) > 15 * 1024 * 1024:
+            return jsonify({"ok": False, "erro": "Arquivo muito grande (máx. 15 MB)."}), 400
+        origem = "xml" if nome_arq.endswith(".xml") else "pdf"
 
-    conteudo = file.read()
-    if len(conteudo) > 15 * 1024 * 1024:
-        return jsonify({"ok": False, "erro": "Arquivo muito grande (máx. 15 MB)."}), 400
+    if sid not in _get_user_sessions(uid):
+        _inicializar(uid, user, sid)
+    sess = _get_user_sessions(uid)[sid]
 
-    extraido = extract_data_from_pdf(conteudo)
+    loja_sessao = sess.get("dados", {}).get("loja")
+    if sess.get("step") in ("escolher_loja", "bloqueado") or not loja_sessao:
+        return jsonify({"ok": False, "erro": "Por favor, selecione a loja primeiro no chat antes de enviar o documento."}), 400
+
+    if origem == "xml":
+        extraido = extract_data_from_nfe_xml(xml_raw if xml_raw else conteudo, loja=loja_sessao)
+    else:
+        extraido = extract_data_from_pdf(conteudo)
+
     if "erro" in extraido:
         if extraido["erro"] == "scanned":
-            erro_msg = "⚠️ O arquivo enviado é uma imagem/foto escaneada e não possui texto digital legível. Por favor, faça upload de um PDF digital legível ou digite as informações manualmente."
+            erro_msg = "⚠️ O arquivo enviado é uma imagem/foto escaneada e não possui texto digital legível. Por favor, faça upload de um PDF digital legível, XML ou digite as informações manualmente."
         else:
             erro_msg = extraido["erro"]
         return jsonify({"ok": False, "erro": erro_msg, "campos": {}})
@@ -956,15 +1028,8 @@ def api_upload():
     campos = {k: v for k, v in extraido.items() if k in _CAMPOS_VALIDOS and (v or v == 0) and v != ""}
 
     if not campos:
-        return jsonify({"ok": False, "erro": "Nenhum campo reconhecido no PDF.", "campos": {}})
+        return jsonify({"ok": False, "erro": f"Nenhum campo reconhecido no {origem.upper()}.", "campos": {}})
 
-    if sid not in _get_user_sessions(uid):
-        _inicializar(uid, user, sid)
-    sess  = _get_user_sessions(uid)[sid]
-    
-    if sess.get("step") in ("escolher_loja", "bloqueado") or not sess.get("dados", {}).get("loja"):
-        return jsonify({"ok": False, "erro": "Por favor, selecione a loja primeiro no chat antes de enviar o PDF."}), 400
-        
     dados = sess["dados"]
 
     rotulos = {"nome":"Nome","cpfcnpj":"CPF/CNPJ","veiculo":"Veículo","proposta":"Proposta",
@@ -979,13 +1044,13 @@ def api_upload():
         sess["step"] = "confirmar_sobrescrever"
         msg_conf = (
             f"⚠️ Esta nota parece ser de um <b>cliente diferente</b>:\n"
-            f"• Atual: <b>{dados.get('nome','')}</b>\n"
-            f"• Nova:  <b>{campos.get('nome','')}</b>\n\n"
+            f"• Atual: <b>{_esc(dados.get('nome',''))}</b>\n"
+            f"• Nova:  <b>{_esc(campos.get('nome',''))}</b>\n\n"
             f"Deseja <b>sobrescrever</b> os dados? (<b>sim / não</b>)"
         )
         sess["messages"].append(_bot(msg_conf))
         _salvar_sessao(uid, sid, sess)
-        return jsonify({"ok": True, "campos": campos, "step": "confirmar_sobrescrever",
+        return jsonify({"ok": True, "origem": origem, "campos": campos, "step": "confirmar_sobrescrever",
                         "mensagem": msg_conf, "proximo": None})
 
     # ── Mesmo cliente ou sessão vazia: mesclar apenas campos ausentes ─────────
@@ -997,30 +1062,32 @@ def api_upload():
                 label_emp = "Por conta da loja" if v else "Por conta do cliente"
                 mesclados.append(f"• Emplacamento: <b>{label_emp}</b>")
             elif k in rotulos:
-                mesclados.append(f"• {rotulos[k]}: <b>{v}</b>")
+                mesclados.append(f"• {rotulos[k]}: <b>{_esc(v)}</b>")
 
     aviso_email = ""
-    # Se o e-mail não estiver nos dados e não veio no PDF (como em DANFE), exibir aviso
+    # Se o e-mail não estiver nos dados e não veio na nota, exibir aviso
     if not dados.get("email"):
-        aviso_email = "\n\n⚠️ <b>Aviso:</b> Não encontramos o e-mail do cliente (comum em Notas Fiscais). Como o e-mail é obrigatório para concluir o agendamento, por favor informe o e-mail a seguir ou envie o PDF da Proposta Comercial (que já o contém)."
+        aviso_email = "\n\n⚠️ <b>Aviso:</b> Não encontramos o e-mail do cliente. Como o e-mail é obrigatório para concluir o agendamento, por favor informe o e-mail a seguir ou envie o XML da NF-e / Proposta Comercial."
 
     sess["step"] = "conferir_pdf"
-    msg_extraido = f"📄 PDF processado! {len(mesclados)} campo(s) identificado(s):\n" + "\n".join(mesclados) + aviso_email
-    msg_prox     = _msg_do_step("conferir_pdf", sess["dados"])
+    label_doc = "XML da NF-e" if origem == "xml" else "PDF"
+    msg_extraido = f"📄 {label_doc} processado! {len(mesclados)} campo(s) identificado(s):\n" + "\n".join(mesclados) + aviso_email
+    msg_prox     = _msg_do_step("conferir_pdf", sess["dados"], uid, user.get("nivel", ""))
 
     sess["messages"].append(_bot(msg_extraido))
     if msg_prox:
         sess["messages"].append(_bot(msg_prox))
     _salvar_sessao(uid, sid, sess)
 
-    return jsonify({"ok": True, "campos": campos, "step": "conferir_pdf",
+    return jsonify({"ok": True, "origem": origem, "campos": campos, "step": "conferir_pdf",
                     "mensagem": msg_extraido, "proximo": msg_prox})
 
 
 @chat_bp.get("/api/sessoes")
 @login_required
+@_chat_permitido
 def api_sessoes():
-    uid = session["usuario_id"]
+    uid = _usuario_chat()["id"]
     user_sessions = _get_user_sessions(uid)
     result = []
     for sid, s in user_sessions.items():
@@ -1038,9 +1105,10 @@ def api_sessoes():
 
 @chat_bp.post("/api/nova-sessao")
 @login_required
+@_chat_permitido
 def api_nova_sessao():
-    uid  = session["usuario_id"]
-    user = {"id": session["usuario_id"], "login": session["login"], "nome": session["nome"], "nivel": session["nivel"]}
+    user = _usuario_chat()
+    uid  = user["id"]
     nova_sid = _next_sessao_id(uid)
     sess = _nova_sessao(user)
     _salvar_sessao(uid, nova_sid, sess)
@@ -1054,9 +1122,10 @@ def api_nova_sessao():
 
 @chat_bp.post("/api/deletar-sessao")
 @login_required
+@_chat_permitido
 def api_deletar_sessao():
-    uid       = session["usuario_id"]
-    user      = {"id": session["usuario_id"], "login": session["login"], "nome": session["nome"], "nivel": session["nivel"]}
+    user      = _usuario_chat()
+    uid       = user["id"]
     dados_req = request.get_json() or {}
     sid       = int(dados_req.get("sessao_id", -1))
     user_sessions = _get_user_sessions(uid)

@@ -1,12 +1,13 @@
 /* entregas.js — Componente Alpine.js para gestão de entregas */
 
+const RASCUNHO_ENTREGA_KEY = 'autodocs_rascunho_nova_entrega_v1';
+
 function entregas() {
   return {
     // ── Estado dos filtros e tabela ──────────────────────────────
     filtros: { q: '', status: 'agendado', data: '', loja: '' },
     rows: [],
     carregando: false,
-    mostrarTodos: false,
 
     // ── Estado do modal de entrega ───────────────────────────────
     modal: {
@@ -17,7 +18,12 @@ function entregas() {
       salvando: false,
       duplicado: false,
       idDuplicado: null,
+      rascunhoRestaurado: false,
+      _snapshotInicial: '',
     },
+
+    // ── Modal de visualização rápida (somente leitura) ───────────
+    detalhe: { aberto: false, dados: {} },
 
     // ── Veículos e vendedores (carregados ao abrir modal) ────────
     veiculos: [],
@@ -37,11 +43,13 @@ function entregas() {
     contBusca: '',
     contResultados: [],
 
-    // ── Estado do extrator de PDF no modal de entrega ────────────
+    // ── Estado do extrator de PDF/XML no modal de entrega ────────
     pdfExtraindo: false,
     pdfDrag: false,
     pdfStatus: '',
     pdfErro: false,
+    xmlColarAberto: false,
+    xmlTexto: '',
 
     // ── Estado do modal de documentos ───────────────────────────
     docs: {
@@ -89,7 +97,6 @@ function entregas() {
         if (this.filtros.q)      p.set('q',      this.filtros.q);
         if (this.filtros.status) p.set('status', this.filtros.status);
         if (this.filtros.data)   p.set('data',   this.filtros.data);
-        if (this.mostrarTodos)   p.set('mostrar_todos', '1');
         if (this.filtros.loja)   p.set('loja',   this.filtros.loja);
         const res  = await fetch('/entregas/api/?' + p.toString());
         this.rows  = await res.json();
@@ -103,28 +110,127 @@ function entregas() {
 
     limparFiltros() {
       this.filtros = { q: '', status: 'agendado', data: '', loja: '' };
-      this.mostrarTodos = false;
       this.carregar();
     },
 
-    toggleMostrarTodos() {
-      this.mostrarTodos = !this.mostrarTodos;
-      this.carregar();
+    // ── Rascunho e fechamento seguro do modal de entrega ──────────
+    _temDadosPreenchidos(formObj) {
+      if (!formObj || typeof formObj !== 'object') return false;
+      return Object.entries(formObj).some(([k, v]) => {
+        if (k === 'emplacamento' && (v === 0 || v === '0')) return false;
+        if (v === null || v === undefined) return false;
+        return String(v).trim() !== '';
+      });
+    },
+
+    modalTemAlteracoes() {
+      if (this.modal.modo === 'novo') {
+        return this._temDadosPreenchidos(this.modal.form);
+      }
+      return JSON.stringify(this.modal.form) !== this.modal._snapshotInicial;
+    },
+
+    salvarRascunhoSeNovo() {
+      if (!this.modal.aberto || this.modal.modo !== 'novo') return;
+      try {
+        if (this._temDadosPreenchidos(this.modal.form)) {
+          sessionStorage.setItem(RASCUNHO_ENTREGA_KEY, JSON.stringify(this.modal.form));
+        } else {
+          sessionStorage.removeItem(RASCUNHO_ENTREGA_KEY);
+        }
+      } catch (e) {}
+    },
+
+    _limparRascunhoStorage() {
+      try {
+        sessionStorage.removeItem(RASCUNHO_ENTREGA_KEY);
+      } catch (e) {}
+    },
+
+    limparRascunhoNovo() {
+      this._limparRascunhoStorage();
+      this.modal.form = {};
+      this.modal.rascunhoRestaurado = false;
+      this.contBusca = '';
+      this.contResultados = [];
+      this.pdfStatus = '';
+      this.pdfErro = false;
+      this.xmlColarAberto = false;
+      this.xmlTexto = '';
+    },
+
+    fecharModal() {
+      if (this.modal.salvando) return;
+      if (this.modalTemAlteracoes()) {
+        if (!confirm('Existem dados preenchidos que ainda não foram salvos. Deseja fechar e descartar?')) {
+          return;
+        }
+      }
+      if (this.modal.modo === 'novo') {
+        this._limparRascunhoStorage();
+      }
+      this.modal.aberto = false;
+      this.modal.rascunhoRestaurado = false;
+      this.xmlColarAberto = false;
+      this.xmlTexto = '';
+    },
+
+    async verDetalhes(id) {
+      try {
+        const res = await fetch('/entregas/api/' + id);
+        if (!res.ok) throw new Error();
+        this.detalhe.dados = await res.json();
+        this.detalhe.aberto = true;
+      } catch (e) {
+        toast('Erro ao carregar detalhes.', 'error');
+      }
     },
 
     // ── Abrir modal novo/editar ───────────────────────────────────
     async abrirModal(modo, id = null) {
-      this.modal = { aberto: true, modo, id, form: {}, salvando: false, duplicado: false, idDuplicado: null };
+      this.modal = {
+        aberto: true,
+        modo,
+        id,
+        form: {},
+        salvando: false,
+        duplicado: false,
+        idDuplicado: null,
+        rascunhoRestaurado: false,
+        _snapshotInicial: '',
+      };
       this.contBusca = '';
       this.contResultados = [];
       this.pdfExtraindo = false;
       this.pdfDrag = false;
       this.pdfStatus = '';
       this.pdfErro = false;
+      this.xmlColarAberto = false;
+      this.xmlTexto = '';
       await Promise.all([this._carregarVeiculos(), this._carregarVendedores()]);
       // Aguarda Alpine renderizar as opções do x-for antes de definir o valor
       await new Promise(r => setTimeout(r, 50));
-      if (modo === 'editar' && id) await this._carregarForm(id);
+      if (modo === 'editar' && id) {
+        await this._carregarForm(id);
+      } else if (modo === 'novo') {
+        try {
+          const salvo = sessionStorage.getItem(RASCUNHO_ENTREGA_KEY);
+          if (salvo) {
+            const parsed = JSON.parse(salvo);
+            if (this._temDadosPreenchidos(parsed)) {
+              this.modal.form = parsed;
+              this.modal.rascunhoRestaurado = true;
+              const veiculo = this.modal.form.veiculo;
+              if (veiculo) {
+                await this.$nextTick();
+                this.modal.form.veiculo = '';
+                await this.$nextTick();
+                this.modal.form.veiculo = veiculo;
+              }
+            }
+          }
+        } catch (e) {}
+      }
     },
 
     async _carregarVeiculos() {
@@ -158,6 +264,7 @@ function entregas() {
         this.modal.form.veiculo = '';
         await this.$nextTick();
         this.modal.form.veiculo = veiculo;
+        this.modal._snapshotInicial = JSON.stringify(this.modal.form);
       } catch(e) {
         toast('Erro ao carregar dados.', 'error');
       }
@@ -184,12 +291,14 @@ function entregas() {
         this.modal = {
           aberto: true, modo: 'novo', id: null,
           form, salvando: false, duplicado: false, idDuplicado: null,
+          rascunhoRestaurado: false, _snapshotInicial: '',
         };
         await this.$nextTick();
         const veiculo = this.modal.form.veiculo;
         this.modal.form.veiculo = '';
         await this.$nextTick();
         this.modal.form.veiculo = veiculo;
+        this.salvarRascunhoSeNovo();
         toast('Dados copiados — preencha o chassi e a proposta.', 'info');
       } catch(e) {
         toast('Erro ao duplicar.', 'error');
@@ -212,6 +321,7 @@ function entregas() {
       });
       this.contBusca = '';
       this.contResultados = [];
+      this.salvarRascunhoSeNovo();
     },
 
     selecionarContatoForm(c) {
@@ -225,9 +335,10 @@ function entregas() {
       this.modal.form.estado   = c.estado   || '';
       this.contBusca      = '';
       this.contResultados = [];
+      this.salvarRascunhoSeNovo();
     },
 
-    // ── Extração de PDF (Nota Fiscal / Proposta) ──────────────────
+    // ── Extração de PDF / XML (Nota Fiscal / Proposta) ────────────
     async extrairPdf(e) {
       const file = e.target.files?.[0];
       e.target.value = '';
@@ -257,9 +368,68 @@ function entregas() {
       return lista.find(op => vUp.includes(op.toUpperCase()) || op.toUpperCase().includes(vUp)) || '';
     },
 
+    _aplicarCamposExtraidos(c, origem = 'pdf') {
+      let preenchidos = 0;
+      const setTxt = (campo, val, upper = true) => {
+        if (val !== undefined && val !== null && String(val).trim() !== '') {
+          this.modal.form[campo] = upper ? String(val).trim().toUpperCase() : String(val).trim();
+          preenchidos++;
+        }
+      };
+
+      setTxt('nome', c.nome);
+      setTxt('chassi', c.chassi);
+      setTxt('cor', c.cor);
+      setTxt('proposta', c.proposta, false);
+      setTxt('endereco', c.endereco);
+      setTxt('cidade', c.cidade);
+      setTxt('estado', c.estado);
+      setTxt('acessorios', c.acessorios);
+      setTxt('email', c.email, false);
+
+      if (c.cpfcnpj) {
+        this.modal.form.cpfcnpj = mascaraCpfCnpj(String(c.cpfcnpj));
+        preenchidos++;
+      }
+      if (c.telefone) {
+        this.modal.form.telefone = mascaraTelefone(String(c.telefone));
+        preenchidos++;
+      }
+      if (c.cep) {
+        this.modal.form.cep = mascaraCep(String(c.cep));
+        preenchidos++;
+      }
+      if (c.emplacamento !== undefined && c.emplacamento !== null) {
+        this.modal.form.emplacamento = String(c.emplacamento);
+        preenchidos++;
+      }
+
+      const veiculoMatch = this._matchOpcaoLista(c.veiculo || c.veiculo_bruto, this.veiculos);
+      if (veiculoMatch) {
+        this.modal.form.veiculo = veiculoMatch;
+        preenchidos++;
+      }
+      if (c.vendedor) {
+        const vendedorMatch = this._matchOpcaoLista(c.vendedor, this.vendedoresDisponiveis);
+        this.modal.form.vendedor = vendedorMatch || String(c.vendedor).trim().toUpperCase();
+        preenchidos++;
+      }
+
+      const labelDoc = origem === 'xml' ? 'XML da NF-e' : 'PDF';
+      let avisoVeic = '';
+      if (!veiculoMatch && c.veiculo_bruto) {
+        avisoVeic = ` (Veículo na nota: ${c.veiculo_bruto} — selecione o modelo manualmente)`;
+      }
+      this.pdfErro = false;
+      this.pdfStatus = `✔ ${preenchidos} campo(s) preenchido(s) a partir do ${labelDoc}. Revise e informe data/hora.${avisoVeic}`;
+      this.salvarRascunhoSeNovo();
+      toast(`Dados extraídos do ${labelDoc} com sucesso!`, 'success');
+    },
+
     async _processarPdf(file) {
-      if (!file.name.toLowerCase().endsWith('.pdf')) {
-        toast('Apenas arquivos PDF são aceitos.', 'error');
+      const nomeLow = (file.name || '').toLowerCase();
+      if (!nomeLow.endsWith('.pdf') && !nomeLow.endsWith('.xml')) {
+        toast('Apenas arquivos PDF ou XML são aceitos.', 'error');
         return;
       }
       if (file.size > 15 * 1024 * 1024) {
@@ -272,6 +442,7 @@ function entregas() {
       try {
         const fd = new FormData();
         fd.append('file', file);
+        if (this.filtros.loja) fd.append('loja', this.filtros.loja);
         const res = await fetch('/entregas/api/extrair-pdf', {
           method: 'POST',
           headers: { 'X-CSRFToken': csrfToken() },
@@ -280,63 +451,51 @@ function entregas() {
         const data = await res.json();
         if (!data.ok || !data.campos) {
           this.pdfErro = true;
-          this.pdfStatus = data.erro || 'Não foi possível extrair os dados do PDF.';
+          this.pdfStatus = data.erro || 'Não foi possível extrair os dados do arquivo.';
           toast(this.pdfStatus, 'error');
           return;
         }
-        const c = data.campos;
-        let preenchidos = 0;
-        const setTxt = (campo, val, upper = true) => {
-          if (val !== undefined && val !== null && String(val).trim() !== '') {
-            this.modal.form[campo] = upper ? String(val).trim().toUpperCase() : String(val).trim();
-            preenchidos++;
-          }
-        };
-
-        setTxt('nome', c.nome);
-        setTxt('chassi', c.chassi);
-        setTxt('cor', c.cor);
-        setTxt('proposta', c.proposta, false);
-        setTxt('endereco', c.endereco);
-        setTxt('cidade', c.cidade);
-        setTxt('estado', c.estado);
-        setTxt('acessorios', c.acessorios);
-        setTxt('email', c.email, false);
-
-        if (c.cpfcnpj) {
-          this.modal.form.cpfcnpj = mascaraCpfCnpj(String(c.cpfcnpj));
-          preenchidos++;
-        }
-        if (c.telefone) {
-          this.modal.form.telefone = mascaraTelefone(String(c.telefone));
-          preenchidos++;
-        }
-        if (c.cep) {
-          this.modal.form.cep = mascaraCep(String(c.cep));
-          preenchidos++;
-        }
-        if (c.emplacamento !== undefined && c.emplacamento !== null) {
-          this.modal.form.emplacamento = String(c.emplacamento);
-          preenchidos++;
-        }
-
-        const veiculoMatch = this._matchOpcaoLista(c.veiculo || c.veiculo_bruto, this.veiculos);
-        if (veiculoMatch) {
-          this.modal.form.veiculo = veiculoMatch;
-          preenchidos++;
-        }
-        if (c.vendedor) {
-          const vendedorMatch = this._matchOpcaoLista(c.vendedor, this.vendedoresDisponiveis);
-          this.modal.form.vendedor = vendedorMatch || String(c.vendedor).trim().toUpperCase();
-          preenchidos++;
-        }
-
-        this.pdfErro = false;
-        this.pdfStatus = `✔ ${preenchidos} campo(s) preenchido(s) a partir do PDF. Revise e informe data/hora.`;
-        toast('Dados extraídos do PDF com sucesso!', 'success');
+        this._aplicarCamposExtraidos(data.campos, data.origem || (nomeLow.endsWith('.xml') ? 'xml' : 'pdf'));
       } catch (err) {
         this.pdfErro = true;
-        this.pdfStatus = 'Erro de rede ao processar o PDF.';
+        this.pdfStatus = 'Erro de rede ao processar o arquivo.';
+        toast(this.pdfStatus, 'error');
+      } finally {
+        this.pdfExtraindo = false;
+      }
+    },
+
+    async extrairXmlColado() {
+      const xml = (this.xmlTexto || '').trim();
+      if (!xml) {
+        toast('Cole o conteúdo do XML antes de extrair.', 'error');
+        return;
+      }
+      this.pdfExtraindo = true;
+      this.pdfStatus = '';
+      this.pdfErro = false;
+      try {
+        const res = await fetch('/entregas/api/extrair-pdf', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({
+            xml_texto: xml,
+            loja: this.filtros.loja || '',
+          }),
+        });
+        const data = await res.json();
+        if (!data.ok || !data.campos) {
+          this.pdfErro = true;
+          this.pdfStatus = data.erro || 'Não foi possível extrair os dados do XML.';
+          toast(this.pdfStatus, 'error');
+          return;
+        }
+        this._aplicarCamposExtraidos(data.campos, 'xml');
+        this.xmlTexto = '';
+        this.xmlColarAberto = false;
+      } catch (err) {
+        this.pdfErro = true;
+        this.pdfStatus = 'Erro de rede ao processar o XML.';
         toast(this.pdfStatus, 'error');
       } finally {
         this.pdfExtraindo = false;
@@ -373,6 +532,8 @@ function entregas() {
           return;
         }
         if (data.ok) {
+          this._limparRascunhoStorage();
+          this.modal.rascunhoRestaurado = false;
           this.modal.aberto = false;
           toast('Entrega salva com sucesso.', 'success');
           this.carregar();
@@ -400,6 +561,8 @@ function entregas() {
       });
       const data = await res.json();
       if (data.ok) {
+        this._limparRascunhoStorage();
+        this.modal.rascunhoRestaurado = false;
         this.modal.aberto = false;
         toast('Registro sobrescrito.', 'success');
         this.carregar();
@@ -496,7 +659,9 @@ function entregas() {
     gerarRelatorio() {
       // filtros.data está em YYYY-MM-DD; o backend aceita ambos os formatos
       const data = this.filtros.data || new Date().toISOString().slice(0, 10);
-      window.open('/docs/relatorio?data=' + data, '_blank');
+      const p = new URLSearchParams({ data });
+      if (this.filtros.loja) p.set('loja', this.filtros.loja);
+      window.open('/docs/relatorio?' + p.toString(), '_blank');
     },
 
     // ── Modal Confirmação (multi-contato) ─────────────────────────

@@ -8,7 +8,7 @@ import sqlite3
 import shutil
 import logging
 from datetime import datetime
-from core.paths import BASE_DIR as _BASE, DB_NAME, PASTA_ARQUIVOS, CONFIG_DB
+from core.paths import BASE_DIR as _BASE, BACKUPS_DIR, DB_NAME, PASTA_ARQUIVOS, CONFIG_DB
 from core.db import get_db_conn, get_config_conn
 
 logger = logging.getLogger("autodocs.database")
@@ -59,76 +59,80 @@ def setup_inicial():
 
 
 def _setup_db_entregas():
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS entregas (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            hora          TEXT,
-            data_entrega  TEXT,
-            veiculo       TEXT,
-            cor           TEXT,
-            chassi        TEXT,
-            tipo_proposta TEXT,
-            proposta      TEXT,
-            vendedor      TEXT,
-            vu            TEXT,
-            emplacamento  INTEGER,
-            acessorios    TEXT,
-            nome          TEXT,
-            cpfcnpj       TEXT,
-            telefone      TEXT,
-            email         TEXT,
-            endereco      TEXT,
-            cep           TEXT,
-            cidade        TEXT,
-            estado        TEXT,
-            observacoes   TEXT,
-            forms_enviado INTEGER DEFAULT 0,
-            status        TEXT DEFAULT 'agendado'
-        )
-    ''')
+    with get_db_conn(DB_NAME) as conn:
+        cursor = conn.cursor()
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS entregas (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                hora          TEXT,
+                data_entrega  TEXT,
+                veiculo       TEXT,
+                cor           TEXT,
+                chassi        TEXT,
+                tipo_proposta TEXT,
+                proposta      TEXT,
+                vendedor      TEXT,
+                vu            TEXT,
+                emplacamento  INTEGER,
+                acessorios    TEXT,
+                nome          TEXT,
+                cpfcnpj       TEXT,
+                telefone      TEXT,
+                email         TEXT,
+                endereco      TEXT,
+                cep           TEXT,
+                cidade        TEXT,
+                estado        TEXT,
+                observacoes   TEXT,
+                forms_enviado INTEGER DEFAULT 0,
+                status        TEXT DEFAULT 'agendado'
+            )
+        ''')
 
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS log_alteracoes (
-            id         INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp  TEXT NOT NULL,
-            usuario    TEXT,
-            acao       TEXT NOT NULL,
-            entrega_id INTEGER,
-            detalhe    TEXT
-        )
-    ''')
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS log_alteracoes (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp  TEXT NOT NULL,
+                usuario    TEXT,
+                acao       TEXT NOT NULL,
+                entrega_id INTEGER,
+                detalhe    TEXT
+            )
+        ''')
 
-    # Migrações: adiciona colunas novas sem quebrar banco existente
-    for col_def in [
-        "fordpass INTEGER DEFAULT 0",
-        "revisao  INTEGER DEFAULT 0",
-        "pendencias TEXT DEFAULT ''",
-        "sales INTEGER DEFAULT 0",
-        "pend_financeiro INTEGER DEFAULT 0",
-        "pend_oficina INTEGER DEFAULT 0",
-        "loja TEXT DEFAULT ''",
-        "gerente TEXT DEFAULT ''",
-        "acessorios_ok INTEGER DEFAULT 0",
-    ]:
-        try:
-            cursor.execute(f"ALTER TABLE entregas ADD COLUMN {col_def}")
-        except sqlite3.OperationalError:
-            pass  # coluna já existe
+        # Migrações: adiciona colunas novas sem quebrar banco existente
+        for col_def in [
+            "fordpass INTEGER DEFAULT 0",
+            "revisao  INTEGER DEFAULT 0",
+            "pendencias TEXT DEFAULT ''",
+            "sales INTEGER DEFAULT 0",
+            "pend_financeiro INTEGER DEFAULT 0",
+            "pend_oficina INTEGER DEFAULT 0",
+            "loja TEXT DEFAULT ''",
+            "gerente TEXT DEFAULT ''",
+            "acessorios_ok INTEGER DEFAULT 0",
+        ]:
+            try:
+                cursor.execute(f"ALTER TABLE entregas ADD COLUMN {col_def}")
+            except sqlite3.OperationalError:
+                pass  # coluna já existe
 
-    # Índices para otimização de consultas e velocidade de busca
-    try:
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_entregas_vendedor ON entregas(vendedor)")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_entregas_chassi ON entregas(chassi)")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_entregas_data ON entregas(data_entrega)")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_entregas_status ON entregas(status)")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_entregas_loja ON entregas(loja)")
-    except Exception:
-        pass
-
-    conn.commit()
-    conn.close()
+        # Índices para otimização de consultas e velocidade de busca
+        for idx_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_entregas_vendedor ON entregas(vendedor)",
+            "CREATE INDEX IF NOT EXISTS idx_entregas_vendedor_upper ON entregas(UPPER(vendedor))",
+            "CREATE INDEX IF NOT EXISTS idx_entregas_chassi ON entregas(chassi)",
+            "CREATE INDEX IF NOT EXISTS idx_entregas_data ON entregas(data_entrega)",
+            "CREATE INDEX IF NOT EXISTS idx_entregas_status ON entregas(status)",
+            "CREATE INDEX IF NOT EXISTS idx_entregas_status_data ON entregas(status, data_entrega)",
+            "CREATE INDEX IF NOT EXISTS idx_entregas_loja ON entregas(loja)",
+            "CREATE INDEX IF NOT EXISTS idx_entregas_loja_upper ON entregas(UPPER(loja))",
+            "CREATE INDEX IF NOT EXISTS idx_log_alteracoes_ts ON log_alteracoes(timestamp)",
+        ):
+            try:
+                cursor.execute(idx_sql)
+            except Exception:
+                pass
 
 
 def _migrar_exclusoes_loja():
@@ -165,16 +169,14 @@ def _migrar_exclusoes_loja():
 
 
 def _setup_db_config():
-    conn = sqlite3.connect(CONFIG_DB)
-    cursor = conn.cursor()
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS configuracoes (
-            chave TEXT PRIMARY KEY,
-            valor TEXT
-        )
-    ''')
-    conn.commit()
-    conn.close()
+    with get_config_conn(CONFIG_DB) as conn:
+        cursor = conn.cursor()
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS configuracoes (
+                chave TEXT PRIMARY KEY,
+                valor TEXT
+            )
+        ''')
 
     # Seeding inicial limpo quando ainda não há lojas configuradas
     import json
@@ -287,20 +289,26 @@ def registrar_log(acao: str, entrega_id=None, detalhe: str = "", usuario: str = 
     try:
         if not usuario:
             try:
+                from flask import has_request_context, session
+                if has_request_context():
+                    from core.security import get_current_user
+                    u = get_current_user() or {}
+                    usuario = u.get("nome") or session.get("nome") or ""
+            except Exception:
+                pass
+        if not usuario:
+            try:
                 from services.auth import Sessao
                 usuario = Sessao.nome() or get_config("usuario_atual", "Sistema")
             except Exception:
                 usuario = get_config("usuario_atual", "Sistema")
 
-        conn   = sqlite3.connect(DB_NAME)
-        cursor = conn.cursor()
-        cursor.execute(
-            "INSERT INTO log_alteracoes(timestamp, usuario, acao, entrega_id, detalhe) "
-            "VALUES(?,?,?,?,?)",
-            (datetime.now().strftime("%d/%m/%Y %H:%M:%S"), usuario, acao, entrega_id, detalhe)
-        )
-        conn.commit()
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            conn.execute(
+                "INSERT INTO log_alteracoes(timestamp, usuario, acao, entrega_id, detalhe) "
+                "VALUES(?,?,?,?,?)",
+                (datetime.now().strftime("%d/%m/%Y %H:%M:%S"), usuario, acao, entrega_id, detalhe)
+            )
     except Exception as e:
         logger.error(f"Erro ao registrar log: {e}")
 
@@ -309,29 +317,67 @@ def registrar_log(acao: str, entrega_id=None, detalhe: str = "", usuario: str = 
 # BACKUP
 # ---------------------------------------------------------------------------
 
+def _backup_sqlite_wal_safe(origem_conn: sqlite3.Connection, destino_path: str):
+    """Executa cópia atômica compatível com modo WAL usando a API oficial sqlite3.Connection.backup."""
+    dst = sqlite3.connect(destino_path)
+    try:
+        origem_conn.backup(dst)
+    finally:
+        dst.close()
+
+
 def fazer_backup() -> str:
-    pasta_backup = "backups"
+    pasta_backup = BACKUPS_DIR
     os.makedirs(pasta_backup, exist_ok=True)
 
-    timestamp    = datetime.now().strftime("%Y%m%d_%H%M%S")
-    nome_backup  = f"entregas_{timestamp}.db"
-    caminho      = os.path.join(pasta_backup, nome_backup)
+    timestamp   = datetime.now().strftime("%Y%m%d_%H%M%S")
+    nome_backup = f"entregas_{timestamp}.db"
+    caminho     = os.path.join(pasta_backup, nome_backup)
 
-    shutil.copy2(DB_NAME, caminho)
-    logger.info(f"Backup criado: {caminho}")
+    with get_db_conn(DB_NAME) as src:
+        _backup_sqlite_wal_safe(src, caminho)
 
-    backups = sorted(
-        [f for f in os.listdir(pasta_backup) if f.endswith(".db")],
-        reverse=True
-    )
-    for antigo in backups[10:]:
-        try:
-            os.remove(os.path.join(pasta_backup, antigo))
-        except Exception:
-            pass
+    if os.path.exists(CONFIG_DB):
+        caminho_cfg = os.path.join(pasta_backup, f"config_{timestamp}.db")
+        with get_config_conn(CONFIG_DB) as src_cfg:
+            _backup_sqlite_wal_safe(src_cfg, caminho_cfg)
+
+    logger.info(f"Backup WAL-safe criado: {caminho}")
+
+    for prefixo in ("entregas_", "config_"):
+        arqs = sorted(
+            [f for f in os.listdir(pasta_backup) if f.startswith(prefixo) and f.endswith(".db")],
+            reverse=True,
+        )
+        for antigo in arqs[14:]:
+            try:
+                os.remove(os.path.join(pasta_backup, antigo))
+            except Exception:
+                pass
 
     registrar_log("BACKUP", detalhe=caminho)
     return caminho
+
+
+def listar_backups() -> list[dict]:
+    """Lista arquivos de backup existentes em BACKUPS_DIR ordenados do mais recente ao mais antigo."""
+    pasta = BACKUPS_DIR
+    if not os.path.isdir(pasta):
+        return []
+    itens = []
+    for nome in sorted(os.listdir(pasta), reverse=True):
+        if not nome.endswith(".db"):
+            continue
+        caminho = os.path.join(pasta, nome)
+        if not os.path.isfile(caminho):
+            continue
+        st = os.stat(caminho)
+        itens.append({
+            "nome": nome,
+            "tamanho": st.st_size,
+            "modificado_em": datetime.fromtimestamp(st.st_mtime).strftime("%d/%m/%Y %H:%M:%S"),
+        })
+    return itens
 
 
 def backup_automatico():
@@ -372,7 +418,7 @@ def _append_loja_cond(conds: list, params: list, loja_filtro) -> None:
 def buscar_entregas(status="agendado", data_filtro=None, termo_busca=None,
                     apenas_proprias=False, nome_usuario=None, gerente_nomes=None,
                     nomes_equipe=None, loja_filtro=None, gerente_filtro=None,
-                    ordenar_desc=False):
+                    ordenar_desc=False, limit: int | None = None, offset: int = 0):
     """
     Visibilidade configurável por nível:
     - gerente_filtro + nomes_equipe: gerente vê entregas na coluna gerente (com fallback legado).
@@ -381,9 +427,6 @@ def buscar_entregas(status="agendado", data_filtro=None, termo_busca=None,
     - nenhum / apenas_proprias=True: usa Sessao.nome() (compatibilidade desktop).
     - sem restrição: admin/consultor.
     """
-    conn   = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-
     base   = "SELECT id, hora, data_entrega, veiculo, nome, chassi, vendedor, status, loja FROM entregas"
     conds  = []
     params = []
@@ -436,21 +479,24 @@ def buscar_entregas(status="agendado", data_filtro=None, termo_busca=None,
             " substr(data_entrega,1,2), hora"
         )
 
-    cursor.execute(base, params)
-    rows = cursor.fetchall()
-    conn.close()
-    return rows
+    if limit is not None and int(limit) > 0:
+        base += " LIMIT ? OFFSET ?"
+        params.extend([int(limit), max(0, int(offset or 0))])
+
+    with get_db_conn(DB_NAME) as conn:
+        cursor = conn.cursor()
+        cursor.execute(base, params)
+        return cursor.fetchall()
 
 
 def buscar_registro_completo(id_registro: int) -> dict | None:
     try:
-        conn   = sqlite3.connect(DB_NAME)
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM entregas WHERE id=?", (id_registro,))
-        colunas = [d[0] for d in cursor.description]
-        row     = cursor.fetchone()
-        conn.close()
-        return dict(zip(colunas, row)) if row else None
+        with get_db_conn(DB_NAME) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM entregas WHERE id=?", (id_registro,))
+            colunas = [d[0] for d in cursor.description]
+            row     = cursor.fetchone()
+            return dict(zip(colunas, row)) if row else None
     except Exception as e:
         logger.error(f"Erro ao buscar registro {id_registro}: {e}")
         return None
@@ -511,9 +557,9 @@ def salvar_entrega(dados: dict, modo: str, id_registro=None,
                           detalhe=f"Chassi: {dados.get('chassi','')}")
         return True, "ok"
 
-    except Exception as e:
-        logger.error(f"Erro ao salvar entrega: {e}")
-        return False, str(e)
+    except Exception:
+        logger.exception("Erro ao salvar entrega")
+        return False, "Erro interno ao salvar entrega."
 
 
 def atualizar_entrega_existente(dados: dict, id_registro: int):
@@ -522,10 +568,8 @@ def atualizar_entrega_existente(dados: dict, id_registro: int):
 
 def excluir_entrega(id_registro: int, chassi: str = "") -> bool:
     try:
-        conn = sqlite3.connect(DB_NAME)
-        conn.execute("DELETE FROM entregas WHERE id=?", (id_registro,))
-        conn.commit()
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            conn.execute("DELETE FROM entregas WHERE id=?", (id_registro,))
         registrar_log("EXCLUIR", entrega_id=id_registro, detalhe=f"Chassi: {chassi}")
         return True
     except Exception as e:
@@ -535,10 +579,8 @@ def excluir_entrega(id_registro: int, chassi: str = "") -> bool:
 
 def mudar_status_entrega(id_registro: int, novo_status: str) -> bool:
     try:
-        conn = sqlite3.connect(DB_NAME)
-        conn.execute("UPDATE entregas SET status=? WHERE id=?", (novo_status, id_registro))
-        conn.commit()
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            conn.execute("UPDATE entregas SET status=? WHERE id=?", (novo_status, id_registro))
         registrar_log("STATUS", entrega_id=id_registro, detalhe=novo_status)
         return True
     except Exception as e:
@@ -548,10 +590,8 @@ def mudar_status_entrega(id_registro: int, novo_status: str) -> bool:
 
 def marcar_forms_enviado(id_registro: int):
     try:
-        conn = sqlite3.connect(DB_NAME)
-        conn.execute("UPDATE entregas SET forms_enviado=1 WHERE id=?", (id_registro,))
-        conn.commit()
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            conn.execute("UPDATE entregas SET forms_enviado=1 WHERE id=?", (id_registro,))
     except Exception as e:
         logger.error(f"Erro ao marcar forms: {e}")
 
@@ -569,24 +609,22 @@ def atualizar_campo_entrega(id_: int, campo: str, valor) -> bool:
         logger.warning(f"Campo '{campo}' não é editável inline.")
         return False
     try:
-        conn = sqlite3.connect(DB_NAME)
-        conn.execute(f"UPDATE entregas SET {campo}=? WHERE id=?", (valor, id_))
-        conn.commit()
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            conn.execute(f"UPDATE entregas SET {campo}=? WHERE id=?", (valor, id_))
         return True
     except Exception as e:
         logger.error(f"Erro ao atualizar {campo} (id={id_}): {e}")
         return False
+
+
 def resolver_pendencias_entrega(id_: int) -> bool:
     """Resolve todas as pendências da entrega, limpando o texto e marcando app, revisão, financeiro e oficina como OK (1)."""
     try:
-        conn = sqlite3.connect(DB_NAME)
-        conn.execute(
-            "UPDATE entregas SET pendencias='', pend_financeiro=1, pend_oficina=1, fordpass=1, revisao=1 WHERE id=?",
-            (id_,),
-        )
-        conn.commit()
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            conn.execute(
+                "UPDATE entregas SET pendencias='', pend_financeiro=1, pend_oficina=1, fordpass=1, revisao=1 WHERE id=?",
+                (id_,),
+            )
         return True
     except Exception as e:
         logger.error(f"Erro ao resolver pendências (id={id_}): {e}")
@@ -644,16 +682,14 @@ def mesclar_vendedor(origens: list[str], destino: str, loja_filtro: str | None =
 def get_clientes_com_contagem() -> list[tuple[str, int]]:
     """Retorna [(nome_cliente, qtd_entregas), ...] ordenado por nome."""
     try:
-        conn = sqlite3.connect(DB_NAME)
-        cur  = conn.cursor()
-        cur.execute("""
-            SELECT nome, COUNT(*) FROM entregas
-            WHERE nome IS NOT NULL AND TRIM(nome) != ''
-            GROUP BY nome ORDER BY nome
-        """)
-        rows = cur.fetchall()
-        conn.close()
-        return rows
+        with get_db_conn(DB_NAME) as conn:
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT nome, COUNT(*) FROM entregas
+                WHERE nome IS NOT NULL AND TRIM(nome) != ''
+                GROUP BY nome ORDER BY nome
+            """)
+            return cur.fetchall()
     except Exception as e:
         logger.error(f"Erro ao buscar clientes: {e}")
         return []
@@ -664,13 +700,12 @@ def mesclar_cliente(origens: list[str], destino: str) -> int:
     if not origens or not destino:
         return 0
     try:
-        conn = sqlite3.connect(DB_NAME)
-        ph   = ",".join("?" * len(origens))
-        conn.execute(f"UPDATE entregas SET nome=? WHERE nome IN ({ph})",
-                     [destino] + origens)
-        n = conn.total_changes
-        conn.commit()
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            cur = conn.cursor()
+            ph  = ",".join("?" * len(origens))
+            cur.execute(f"UPDATE entregas SET nome=? WHERE nome IN ({ph})",
+                        [destino] + origens)
+            n = max(0, cur.rowcount)
         registrar_log("MESCLAR_CLIENTE", detalhe=f"{origens} → {destino}")
         return n
     except Exception as e:
@@ -681,21 +716,19 @@ def mesclar_cliente(origens: list[str], destino: str) -> int:
 def get_revisoes_pendentes() -> list:
     """Agendamentos e entregas que ainda não têm revisão marcada (revisao = 0 ou NULL)."""
     try:
-        conn = sqlite3.connect(DB_NAME)
-        cur  = conn.cursor()
-        cur.execute(
-            "SELECT id, hora, data_entrega, veiculo, nome, chassi, vendedor, "
-            "proposta, tipo_proposta, cpfcnpj, acessorios, loja, status "
-            "FROM entregas "
-            "WHERE status IN ('agendado', 'entregue') AND (revisao IS NULL OR revisao=0) "
-            "ORDER BY substr(data_entrega,7,4), substr(data_entrega,4,2), "
-            "substr(data_entrega,1,2), hora"
-        )
-        cols = ["id","hora","data_entrega","veiculo","nome","chassi","vendedor",
-                "proposta","tipo_proposta","cpfcnpj","acessorios","loja","status"]
-        rows = cur.fetchall()
-        conn.close()
-        return [dict(zip(cols, r)) for r in rows]
+        with get_db_conn(DB_NAME) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT id, hora, data_entrega, veiculo, nome, chassi, vendedor, "
+                "proposta, tipo_proposta, cpfcnpj, acessorios, loja, status "
+                "FROM entregas "
+                "WHERE status IN ('agendado', 'entregue') AND (revisao IS NULL OR revisao=0) "
+                "ORDER BY substr(data_entrega,7,4), substr(data_entrega,4,2), "
+                "substr(data_entrega,1,2), hora"
+            )
+            cols = ["id","hora","data_entrega","veiculo","nome","chassi","vendedor",
+                    "proposta","tipo_proposta","cpfcnpj","acessorios","loja","status"]
+            return [dict(zip(cols, r)) for r in cur.fetchall()]
     except Exception as e:
         logger.error(f"Erro ao buscar revisões pendentes: {e}")
         return []
@@ -704,37 +737,42 @@ def get_revisoes_pendentes() -> list:
 def get_pendencias_entregues() -> list:
     """Veículos agendados ou entregues com pendência (texto, app, revisão, financeiro ou oficina)."""
     try:
-        conn = sqlite3.connect(DB_NAME)
-        cur  = conn.cursor()
-        cur.execute(
-            "SELECT id, hora, data_entrega, veiculo, nome, chassi, vendedor, "
-            "pendencias, loja, pend_financeiro, pend_oficina, COALESCE(fordpass, 0), "
-            "COALESCE(revisao, 0), status "
-            "FROM entregas "
-            "WHERE status IN ('agendado', 'entregue') "
-            "  AND ( "
-            "    (pendencias IS NOT NULL AND TRIM(pendencias) != '') "
-            "    OR pend_financeiro = 0 "
-            "    OR pend_oficina = 0 "
-            "    OR COALESCE(fordpass, 0) = 0 "
-            "    OR COALESCE(revisao, 0) = 0 "
-            "  ) "
-            "ORDER BY substr(data_entrega,7,4) DESC, substr(data_entrega,4,2) DESC, "
-            "substr(data_entrega,1,2) DESC"
-        )
-        cols = [
-            "id","hora","data_entrega","veiculo","nome","chassi","vendedor",
-            "pendencias","loja","pend_financeiro","pend_oficina","fordpass","revisao","status",
-        ]
-        rows = cur.fetchall()
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT id, hora, data_entrega, veiculo, nome, chassi, vendedor, "
+                "pendencias, loja, pend_financeiro, pend_oficina, COALESCE(fordpass, 0), "
+                "COALESCE(revisao, 0), status "
+                "FROM entregas "
+                "WHERE status IN ('agendado', 'entregue') "
+                "  AND ( "
+                "    (pendencias IS NOT NULL AND TRIM(pendencias) != '') "
+                "    OR pend_financeiro = 0 "
+                "    OR pend_oficina = 0 "
+                "    OR COALESCE(fordpass, 0) = 0 "
+                "    OR COALESCE(revisao, 0) = 0 "
+                "  ) "
+                "ORDER BY substr(data_entrega,7,4) DESC, substr(data_entrega,4,2) DESC, "
+                "substr(data_entrega,1,2) DESC"
+            )
+            cols = [
+                "id","hora","data_entrega","veiculo","nome","chassi","vendedor",
+                "pendencias","loja","pend_financeiro","pend_oficina","fordpass","revisao","status",
+            ]
+            rows = cur.fetchall()
 
+        app_map = get_app_names_map()
+        app_cache: dict[str, str] = {}
         result = []
         for r in rows:
             d = dict(zip(cols, r))
             p_text = (d.get("pendencias") or "").strip()
             d["pendencias_texto"] = p_text
-            app_name = get_app_name_for_loja(d.get("loja") or "")
+            loja_raw = (d.get("loja") or "").strip()
+            loja_key = loja_raw.lower()
+            if loja_key not in app_cache:
+                app_cache[loja_key] = app_map.get(loja_key) or get_app_name_for_loja(loja_raw)
+            app_name = app_cache[loja_key]
             d["app_name"] = app_name
 
             auto_pends = []
@@ -761,8 +799,8 @@ def get_pendencias_entregues() -> list:
 # MÉTRICAS
 # ---------------------------------------------------------------------------
 
-def get_lojas_disponiveis() -> list[str]:
-    """Retorna todas as lojas conhecidas (pastas em lojas/, lojas_config e entregas)."""
+def get_lojas_disponiveis(incluir_historico_entregas: bool = True) -> list[str]:
+    """Retorna todas as lojas conhecidas (pastas em lojas/, lojas_config e opcionalmente entregas)."""
     import json as _json
     lojas_set: set[str] = set()
 
@@ -790,18 +828,19 @@ def get_lojas_disponiveis() -> list[str]:
     except Exception:
         pass
 
-    # 3. Lojas registradas na tabela entregas
-    try:
-        with get_db_conn(DB_NAME) as conn:
-            cur = conn.cursor()
-            cur.execute(
-                "SELECT DISTINCT loja FROM entregas "
-                "WHERE loja IS NOT NULL AND TRIM(loja) != ''"
-            )
-            for r in cur.fetchall():
-                lojas_set.add(r[0].strip().upper())
-    except Exception:
-        pass
+    # 3. Lojas registradas na tabela entregas (usado para filtros históricos)
+    if incluir_historico_entregas:
+        try:
+            with get_db_conn(DB_NAME) as conn:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT DISTINCT loja FROM entregas "
+                    "WHERE loja IS NOT NULL AND TRIM(loja) != ''"
+                )
+                for r in cur.fetchall():
+                    lojas_set.add(r[0].strip().upper())
+        except Exception:
+            pass
 
     return sorted(lojas_set)
 
@@ -844,6 +883,431 @@ def salvar_config_loja(loja: str, dados: dict):
         _json.dump(dados, f, ensure_ascii=False, indent=2)
 
 
+def remover_config_loja(loja: str) -> dict | None:
+    """Remove uma loja de 'lojas_config' no config.db e retorna a configuração removida."""
+    import json as _json
+    loja_up = (loja or "").strip().upper()
+    if not loja_up:
+        return None
+    try:
+        data = _json.loads(get_config("lojas_config", "{}") or "{}")
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        return None
+    removido = data.pop(loja_up, None)
+    if removido is None:
+        # Busca case-insensitive caso tenha chave legada não normalizada
+        for k in list(data.keys()):
+            if str(k).strip().upper() == loja_up:
+                removido = data.pop(k)
+    set_config("lojas_config", _json.dumps(data, ensure_ascii=False))
+    return removido if isinstance(removido, dict) else None
+
+
+def _pasta_quarentena_lojas() -> str:
+    """Retorna o diretório de quarentena de lojas excluídas dentro de BACKUPS_DIR."""
+    return os.path.join(BACKUPS_DIR, "lojas_excluidas")
+
+
+def _resolver_pasta_loja_existente(loja_up: str) -> str | None:
+    """Resolve a pasta física da loja em PASTA_ARQUIVOS de forma segura e case-insensitive."""
+    from core.paths import caminho_seguro, validar_nome_segmento
+    if not loja_up or not validar_nome_segmento(loja_up):
+        return None
+    direta = caminho_seguro(PASTA_ARQUIVOS, loja_up)
+    if direta and os.path.isdir(direta):
+        return direta
+    if os.path.isdir(PASTA_ARQUIVOS):
+        try:
+            for entry in os.scandir(PASTA_ARQUIVOS):
+                if entry.is_dir() and entry.name.strip().upper() == loja_up:
+                    segura = caminho_seguro(PASTA_ARQUIVOS, entry.name)
+                    if segura and os.path.isdir(segura):
+                        return segura
+        except Exception:
+            pass
+    return None
+
+
+def diagnosticar_impacto_loja(loja: str) -> dict:
+    """Calcula impacto e bloqueios de integridade antes de excluir/arquivar uma loja."""
+    import json as _json
+    from services.auth import parse_lojas_usuario
+    from services.word_generator import eh_template_suportado
+
+    loja_up = (loja or "").strip().upper()
+    pasta_loja = _resolver_pasta_loja_existente(loja_up)
+    tem_pasta = bool(pasta_loja and os.path.isdir(pasta_loja))
+
+    modelos: list[str] = []
+    templates_qtd = 0
+    arquivos_total = 0
+    tem_config_json = False
+
+    if tem_pasta and pasta_loja:
+        tem_config_json = os.path.isfile(os.path.join(pasta_loja, "config.json"))
+        try:
+            modelos = sorted([f.name for f in os.scandir(pasta_loja) if f.is_dir()])
+            for _, _, files in os.walk(pasta_loja):
+                arquivos_total += len(files)
+                for fn in files:
+                    if eh_template_suportado(fn):
+                        templates_qtd += 1
+        except Exception as e:
+            logger.warning(f"Erro ao inspecionar pasta da loja '{loja_up}': {e}")
+
+    try:
+        raw_db = _json.loads(get_config("lojas_config", "{}") or "{}")
+    except Exception:
+        raw_db = {}
+    tem_config_db = isinstance(raw_db, dict) and any(
+        str(k).strip().upper() == loja_up for k in raw_db.keys()
+    )
+
+    configs_merged = carregar_configs_lojas() or {}
+    cfg_loja = configs_merged.get(loja_up) or {}
+    if not isinstance(cfg_loja, dict):
+        cfg_loja = {}
+
+    tem_forms = bool(str(cfg_loja.get("forms_url") or "").strip())
+    tem_smtp = bool(
+        str(cfg_loja.get("smtp_host") or "").strip()
+        and str(cfg_loja.get("smtp_user") or "").strip()
+    )
+
+    usuarios_ativos_lista: list[dict] = []
+    entregas_agendadas = 0
+    entregas_entregues = 0
+    solicitacoes_chat_pendentes = 0
+    solicitacoes_cadastro_pendentes = 0
+
+    try:
+        with get_db_conn(DB_NAME) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT id, nome, nivel, COALESCE(loja, '') FROM usuarios WHERE ativo=1 ORDER BY nome"
+            )
+            for uid, u_nome, u_nivel, u_loja in cur.fetchall():
+                lojas_u = parse_lojas_usuario(u_loja)
+                if lojas_u is not None and loja_up in lojas_u:
+                    usuarios_ativos_lista.append({
+                        "id": uid,
+                        "nome": u_nome,
+                        "nivel": u_nivel,
+                    })
+
+            cur.execute(
+                "SELECT COUNT(*) FROM entregas "
+                "WHERE UPPER(TRIM(COALESCE(loja, ''))) = ? "
+                "AND LOWER(TRIM(COALESCE(status, ''))) != 'entregue'",
+                (loja_up,),
+            )
+            entregas_agendadas = int(cur.fetchone()[0] or 0)
+
+            cur.execute(
+                "SELECT COUNT(*) FROM entregas "
+                "WHERE UPPER(TRIM(COALESCE(loja, ''))) = ? "
+                "AND LOWER(TRIM(COALESCE(status, ''))) = 'entregue'",
+                (loja_up,),
+            )
+            entregas_entregues = int(cur.fetchone()[0] or 0)
+
+            try:
+                cur.execute(
+                    "SELECT COUNT(*) FROM agendamentos_chat "
+                    "WHERE UPPER(TRIM(COALESCE(loja, ''))) = ? AND status='pendente'",
+                    (loja_up,),
+                )
+                solicitacoes_chat_pendentes = int(cur.fetchone()[0] or 0)
+            except sqlite3.OperationalError:
+                pass
+
+            try:
+                cur.execute(
+                    "SELECT COALESCE(loja, '') FROM solicitacoes_cadastro WHERE status='pendente'"
+                )
+                for (s_loja,) in cur.fetchall():
+                    lojas_s = parse_lojas_usuario(s_loja)
+                    if lojas_s is not None and loja_up in lojas_s:
+                        solicitacoes_cadastro_pendentes += 1
+            except sqlite3.OperationalError:
+                pass
+    except Exception as e:
+        logger.warning(f"Erro ao diagnosticar banco para loja '{loja_up}': {e}")
+
+    usuarios_ativos = len(usuarios_ativos_lista)
+    motivos_bloqueio: list[str] = []
+    if usuarios_ativos > 0:
+        motivos_bloqueio.append(
+            f"{usuarios_ativos} usuário(s) ativo(s) vinculado(s) à loja"
+        )
+    if entregas_agendadas > 0:
+        motivos_bloqueio.append(
+            f"{entregas_agendadas} entrega(s) agendada(s) em aberto"
+        )
+
+    return {
+        "loja": loja_up,
+        "existe": bool(tem_pasta or tem_config_db),
+        "tem_pasta": tem_pasta,
+        "tem_config_db": tem_config_db,
+        "tem_config_json": tem_config_json,
+        "tem_forms": tem_forms,
+        "tem_smtp": tem_smtp,
+        "modelos": modelos,
+        "modelos_qtd": len(modelos),
+        "templates_qtd": templates_qtd,
+        "arquivos_total": arquivos_total,
+        "usuarios_ativos": usuarios_ativos,
+        "usuarios_ativos_lista": usuarios_ativos_lista[:10],
+        "entregas_agendadas": entregas_agendadas,
+        "entregas_entregues": entregas_entregues,
+        "solicitacoes_chat_pendentes": solicitacoes_chat_pendentes,
+        "solicitacoes_cadastro_pendentes": solicitacoes_cadastro_pendentes,
+        "bloqueado": len(motivos_bloqueio) > 0,
+        "motivos_bloqueio": motivos_bloqueio,
+    }
+
+
+def arquivar_e_excluir_loja(loja: str, usuario_nome: str = "") -> dict:
+    """
+    Executa backup do banco, arquiva toda a loja em ZIP na quarentena e remove
+    a pasta física + entrada em lojas_config.
+    """
+    import json as _json
+    import zipfile
+    from core.paths import sanitizar_nome_arquivo
+
+    loja_up = (loja or "").strip().upper()
+    impacto = diagnosticar_impacto_loja(loja_up)
+    if not impacto["existe"]:
+        raise FileNotFoundError(f"Loja '{loja_up}' não encontrada.")
+    if impacto["bloqueado"]:
+        raise ValueError("; ".join(impacto["motivos_bloqueio"]))
+
+    backup_db_path = fazer_backup()
+    pasta_q = _pasta_quarentena_lojas()
+    os.makedirs(pasta_q, exist_ok=True)
+
+    prefixo = sanitizar_nome_arquivo(loja_up, "LOJA")
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    zip_name = f"{prefixo}_{ts}.zip"
+    zip_path = os.path.join(pasta_q, zip_name)
+    sufixo = 1
+    while os.path.exists(zip_path):
+        zip_name = f"{prefixo}_{ts}_{sufixo}.zip"
+        zip_path = os.path.join(pasta_q, zip_name)
+        sufixo += 1
+
+    try:
+        raw_db = _json.loads(get_config("lojas_config", "{}") or "{}")
+    except Exception:
+        raw_db = {}
+    cfg_loja_db = None
+    if isinstance(raw_db, dict):
+        for k, v in raw_db.items():
+            if str(k).strip().upper() == loja_up and isinstance(v, dict):
+                cfg_loja_db = v
+                break
+
+    manifest = {
+        "loja": loja_up,
+        "excluida_em": datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
+        "excluida_por": usuario_nome or "Sistema",
+        "config_db": cfg_loja_db,
+        "modelos": impacto["modelos"],
+        "modelos_qtd": impacto["modelos_qtd"],
+        "templates_qtd": impacto["templates_qtd"],
+        "arquivos_total": impacto["arquivos_total"],
+        "backup_db": os.path.basename(backup_db_path),
+    }
+
+    pasta_loja = _resolver_pasta_loja_existente(loja_up)
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("__manifest__.json", _json.dumps(manifest, ensure_ascii=False, indent=2))
+        if pasta_loja and os.path.isdir(pasta_loja):
+            for root, dirs, files in os.walk(pasta_loja):
+                rel_root = os.path.relpath(root, pasta_loja).replace("\\", "/")
+                for d in sorted(dirs):
+                    rel_dir = d if rel_root == "." else f"{rel_root}/{d}"
+                    zf.writestr(rel_dir.strip("/") + "/", b"")
+                for fn in sorted(files):
+                    full_f = os.path.join(root, fn)
+                    rel_f = fn if rel_root == "." else f"{rel_root}/{fn}"
+                    zf.write(full_f, rel_f)
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        if zf.testzip() is not None:
+            raise RuntimeError("Falha na verificação de integridade do pacote de quarentena.")
+
+    if pasta_loja and os.path.exists(pasta_loja):
+        shutil.rmtree(pasta_loja)
+    remover_config_loja(loja_up)
+
+    registrar_log(
+        "EXCLUIR_LOJA",
+        detalhe=(
+            f"Loja={loja_up} | Quarentena={zip_name} | Backup={os.path.basename(backup_db_path)} | "
+            f"Modelos={impacto['modelos_qtd']} | Templates={impacto['templates_qtd']}"
+        ),
+        usuario=usuario_nome,
+    )
+    return {
+        "loja": loja_up,
+        "arquivo_quarentena": zip_name,
+        "backup_db": os.path.basename(backup_db_path),
+        "modelos_qtd": impacto["modelos_qtd"],
+        "templates_qtd": impacto["templates_qtd"],
+        "arquivos_total": impacto["arquivos_total"],
+    }
+
+
+def listar_lojas_quarentena() -> list[dict]:
+    """Lista os pacotes .zip de lojas em quarentena ordenados do mais recente ao mais antigo."""
+    import json as _json
+    import zipfile
+
+    pasta_q = _pasta_quarentena_lojas()
+    if not os.path.isdir(pasta_q):
+        return []
+
+    arquivos = [
+        fn for fn in os.listdir(pasta_q)
+        if fn.lower().endswith(".zip") and os.path.isfile(os.path.join(pasta_q, fn))
+    ]
+    arquivos.sort(
+        key=lambda fn: (os.stat(os.path.join(pasta_q, fn)).st_mtime, fn),
+        reverse=True,
+    )
+
+    itens: list[dict] = []
+    for fn in arquivos:
+        caminho = os.path.join(pasta_q, fn)
+        st = os.stat(caminho)
+        manifest = {}
+        try:
+            with zipfile.ZipFile(caminho, "r") as zf:
+                if "__manifest__.json" in zf.namelist():
+                    manifest = _json.loads(zf.read("__manifest__.json").decode("utf-8"))
+        except Exception:
+            manifest = {}
+
+        itens.append({
+            "arquivo": fn,
+            "loja": manifest.get("loja") or fn.rsplit("_", 2)[0],
+            "excluida_em": manifest.get("excluida_em") or datetime.fromtimestamp(st.st_mtime).strftime("%d/%m/%Y %H:%M:%S"),
+            "excluida_por": manifest.get("excluida_por") or "—",
+            "modelos_qtd": int(manifest.get("modelos_qtd") or 0),
+            "templates_qtd": int(manifest.get("templates_qtd") or 0),
+            "arquivos_total": int(manifest.get("arquivos_total") or 0),
+            "backup_db": manifest.get("backup_db") or "",
+            "tamanho": st.st_size,
+        })
+    return itens
+
+
+def restaurar_loja_quarentena(arquivo_zip: str, usuario_nome: str = "") -> tuple[bool, str, str | None]:
+    """Restaura uma loja da quarentena com validação anti zip-slip."""
+    import json as _json
+    import zipfile
+    from core.paths import caminho_seguro, validar_nome_segmento
+
+    nome_zip = (arquivo_zip or "").strip()
+    if not validar_nome_segmento(nome_zip) or not nome_zip.lower().endswith(".zip"):
+        return False, "Nome de arquivo de quarentena inválido.", None
+
+    pasta_q = _pasta_quarentena_lojas()
+    zip_path = caminho_seguro(pasta_q, nome_zip)
+    if not zip_path or not os.path.isfile(zip_path):
+        return False, "Pacote de quarentena não encontrado.", None
+
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            if "__manifest__.json" not in zf.namelist():
+                return False, "Pacote de quarentena sem manifesto válido.", None
+            manifest = _json.loads(zf.read("__manifest__.json").decode("utf-8"))
+            loja_up = str(manifest.get("loja") or "").strip().upper()
+            if not validar_nome_segmento(loja_up):
+                return False, "Nome da loja no manifesto é inválido.", None
+
+            try:
+                raw_db = _json.loads(get_config("lojas_config", "{}") or "{}")
+            except Exception:
+                raw_db = {}
+            ja_no_db = isinstance(raw_db, dict) and any(
+                str(k).strip().upper() == loja_up for k in raw_db.keys()
+            )
+            if _resolver_pasta_loja_existente(loja_up) or ja_no_db:
+                return False, f"A loja '{loja_up}' já existe ativa. Remova ou renomeie antes de restaurar.", None
+
+            pasta_destino = caminho_seguro(PASTA_ARQUIVOS, loja_up)
+            if not pasta_destino:
+                return False, "Caminho de destino inválido.", None
+
+            # Validação anti zip-slip e symlinks antes de gravar qualquer arquivo
+            membros_validos: list[tuple[zipfile.ZipInfo, str, bool]] = []
+            for info in zf.infolist():
+                raw_name = info.filename
+                if raw_name.startswith("/") or raw_name.startswith("\\"):
+                    return False, "Pacote contém caminho absoluto não permitido.", None
+                # Rejeita symlinks UNIX
+                if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                    return False, "Pacote contém link simbólico não permitido.", None
+                norm = raw_name.replace("\\", "/").strip("/")
+                if not norm or norm == "__manifest__.json":
+                    continue
+                partes = [p for p in norm.split("/") if p]
+                if any(p in (".", "..") for p in partes):
+                    return False, "Pacote contém travessia de diretório.", None
+                destino_item = caminho_seguro(pasta_destino, *partes)
+                if not destino_item:
+                    return False, "Pacote contém caminho fora da pasta da loja.", None
+                membros_validos.append((info, destino_item, info.is_dir() or raw_name.endswith("/")))
+
+            os.makedirs(pasta_destino, exist_ok=True)
+            for info, destino_item, eh_dir in membros_validos:
+                if eh_dir:
+                    os.makedirs(destino_item, exist_ok=True)
+                else:
+                    os.makedirs(os.path.dirname(destino_item), exist_ok=True)
+                    with zf.open(info, "r") as src, open(destino_item, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+
+            cfg_restaurar = manifest.get("config_db")
+            if not isinstance(cfg_restaurar, dict):
+                cfg_json_path = os.path.join(pasta_destino, "config.json")
+                if os.path.isfile(cfg_json_path):
+                    try:
+                        with open(cfg_json_path, "r", encoding="utf-8") as f:
+                            cfg_restaurar = _json.load(f)
+                    except Exception:
+                        cfg_restaurar = None
+            if not isinstance(cfg_restaurar, dict):
+                cfg_restaurar = {
+                    "cnpj": "", "dominio": "", "app_name": "App Cliente",
+                    "forms_url": "", "forms_mapping": "",
+                    "smtp_host": "", "smtp_port": "", "smtp_user": "",
+                    "smtp_pass": "", "smtp_from": "", "smtp_nome": "",
+                }
+            salvar_config_loja(loja_up, cfg_restaurar)
+    except Exception:
+        logger.exception("Erro ao restaurar loja da quarentena '%s'", nome_zip)
+        return False, "Erro interno ao restaurar pacote da loja.", None
+
+    try:
+        os.remove(zip_path)
+    except Exception:
+        pass
+
+    registrar_log(
+        "RESTAURAR_LOJA",
+        detalhe=f"Loja={loja_up} | Arquivo={nome_zip}",
+        usuario=usuario_nome,
+    )
+    return True, f"Loja '{loja_up}' restaurada com sucesso.", loja_up
+
+
 def get_exclusoes_loja() -> tuple[set[str], set[str], set[str]]:
     """Retorna (cnpjs_normalizados, dominios_lower, nomes_upper) de todas as lojas para exclusão no extrator."""
     import re as _re
@@ -884,54 +1348,53 @@ def get_exclusoes_loja() -> tuple[set[str], set[str], set[str]]:
 
 def get_metricas(nomes_equipe: list = None, loja_filtro: str = None) -> dict:
     try:
-        conn   = sqlite3.connect(DB_NAME)
-        cursor = conn.cursor()
-        hoje   = datetime.now().strftime("%d/%m/%Y")
+        with get_db_conn(DB_NAME) as conn:
+            cursor = conn.cursor()
+            hoje   = datetime.now().strftime("%d/%m/%Y")
 
-        extra, ep = "", []
-        if nomes_equipe:
-            ph    = ",".join("UPPER(?)" for _ in nomes_equipe)
-            extra += f" AND UPPER(vendedor) IN ({ph})"
-            ep.extend(n.upper() for n in nomes_equipe)
-        if loja_filtro is not None:
-            l_conds = []
-            _append_loja_cond(l_conds, ep, loja_filtro)
-            if l_conds:
-                extra += " AND " + " AND ".join(l_conds)
+            extra, ep = "", []
+            if nomes_equipe:
+                ph    = ",".join("UPPER(?)" for _ in nomes_equipe)
+                extra += f" AND UPPER(vendedor) IN ({ph})"
+                ep.extend(n.upper() for n in nomes_equipe)
+            if loja_filtro is not None:
+                l_conds = []
+                _append_loja_cond(l_conds, ep, loja_filtro)
+                if l_conds:
+                    extra += " AND " + " AND ".join(l_conds)
 
-        cursor.execute(f"SELECT COUNT(*) FROM entregas WHERE status='agendado'{extra}", ep)
-        agendados = cursor.fetchone()[0]
+            cursor.execute(f"SELECT COUNT(*) FROM entregas WHERE status='agendado'{extra}", ep)
+            agendados = cursor.fetchone()[0]
 
-        cursor.execute(f"SELECT COUNT(*) FROM entregas WHERE status='entregue'{extra}", ep)
-        entregues = cursor.fetchone()[0]
+            cursor.execute(f"SELECT COUNT(*) FROM entregas WHERE status='entregue'{extra}", ep)
+            entregues = cursor.fetchone()[0]
 
-        cursor.execute(
-            f"SELECT COUNT(*) FROM entregas WHERE status='agendado' AND data_entrega=?{extra}",
-            [hoje] + ep,
-        )
-        hoje_count = cursor.fetchone()[0]
+            cursor.execute(
+                f"SELECT COUNT(*) FROM entregas WHERE status='agendado' AND data_entrega=?{extra}",
+                [hoje] + ep,
+            )
+            hoje_count = cursor.fetchone()[0]
 
-        cursor.execute(
-            f"SELECT vendedor, COUNT(*) FROM entregas WHERE status='entregue'{extra} "
-            f"GROUP BY vendedor ORDER BY 2 DESC LIMIT 5",
-            ep,
-        )
-        top_vendedores = cursor.fetchall()
+            cursor.execute(
+                f"SELECT vendedor, COUNT(*) FROM entregas WHERE status='entregue'{extra} "
+                f"GROUP BY vendedor ORDER BY 2 DESC LIMIT 5",
+                ep,
+            )
+            top_vendedores = cursor.fetchall()
 
-        cursor.execute(
-            f"SELECT veiculo, COUNT(*) FROM entregas WHERE status='entregue'{extra} "
-            f"GROUP BY veiculo ORDER BY 2 DESC LIMIT 5",
-            ep,
-        )
-        top_veiculos = cursor.fetchall()
+            cursor.execute(
+                f"SELECT veiculo, COUNT(*) FROM entregas WHERE status='entregue'{extra} "
+                f"GROUP BY veiculo ORDER BY 2 DESC LIMIT 5",
+                ep,
+            )
+            top_veiculos = cursor.fetchall()
 
-        conn.close()
         return {
-            "agendados":     agendados,
-            "entregues":     entregues,
-            "hoje":          hoje_count,
-            "top_vendedores":top_vendedores,
-            "top_veiculos":  top_veiculos,
+            "agendados":      agendados,
+            "entregues":      entregues,
+            "hoje":           hoje_count,
+            "top_vendedores": top_vendedores,
+            "top_veiculos":   top_veiculos,
         }
     except Exception as e:
         logger.error(f"Erro nas métricas: {e}")
@@ -940,8 +1403,6 @@ def get_metricas(nomes_equipe: list = None, loja_filtro: str = None) -> dict:
 
 def get_entregas_hoje(nomes_equipe: list = None, loja_filtro: str = None) -> list:
     hoje   = datetime.now().strftime("%d/%m/%Y")
-    conn   = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
     extra, ep = "", []
     if nomes_equipe:
         ph    = ",".join("UPPER(?)" for _ in nomes_equipe)
@@ -952,28 +1413,27 @@ def get_entregas_hoje(nomes_equipe: list = None, loja_filtro: str = None) -> lis
         _append_loja_cond(l_conds, ep, loja_filtro)
         if l_conds:
             extra += " AND " + " AND ".join(l_conds)
-    cursor.execute(
-        f"SELECT id, hora, veiculo, nome, chassi FROM entregas "
-        f"WHERE status='agendado' AND data_entrega=?{extra} ORDER BY hora",
-        [hoje] + ep,
-    )
-    rows = cursor.fetchall()
-    conn.close()
+    with get_db_conn(DB_NAME) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            f"SELECT id, hora, veiculo, nome, chassi FROM entregas "
+            f"WHERE status='agendado' AND data_entrega=?{extra} ORDER BY hora",
+            [hoje] + ep,
+        )
+        rows = cursor.fetchall()
     return [{"id":r[0],"hora":r[1],"veiculo":r[2],"nome":r[3],"chassi":r[4]} for r in rows]
 
 
 def get_logs(limite: int = 100) -> list:
     try:
-        conn   = sqlite3.connect(DB_NAME)
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT timestamp, usuario, acao, entrega_id, detalhe "
-            "FROM log_alteracoes ORDER BY id DESC LIMIT ?",
-            (limite,)
-        )
-        rows = cursor.fetchall()
-        conn.close()
-        return rows
+        with get_db_conn(DB_NAME) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT timestamp, usuario, acao, entrega_id, detalhe "
+                "FROM log_alteracoes ORDER BY id DESC LIMIT ?",
+                (limite,)
+            )
+            return cursor.fetchall()
     except Exception as e:
         logger.error(f"Erro ao buscar logs: {e}")
         return []
@@ -984,152 +1444,140 @@ def get_logs(limite: int = 100) -> list:
 # ---------------------------------------------------------------------------
 
 def _setup_agendamentos_chat():
-    conn = sqlite3.connect(DB_NAME)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS agendamentos_chat (
-            id              INTEGER PRIMARY KEY AUTOINCREMENT,
-            criado_em       TEXT NOT NULL,
-            criado_por      TEXT NOT NULL,
-            nome_vendedor   TEXT DEFAULT '',
-            nome_cliente    TEXT NOT NULL,
-            cpfcnpj         TEXT DEFAULT '',
-            veiculo         TEXT NOT NULL,
-            veiculo_bruto   TEXT DEFAULT '',
-            proposta        TEXT DEFAULT '',
-            data_desejada   TEXT NOT NULL,
-            hora_desejada   TEXT NOT NULL,
-            observacao      TEXT DEFAULT '',
-            telefone        TEXT DEFAULT '',
-            email           TEXT DEFAULT '',
-            status          TEXT NOT NULL DEFAULT 'pendente',
-            data_confirmada TEXT,
-            hora_confirmada TEXT,
-            confirmado_por  TEXT,
-            confirmado_em   TEXT,
-            motivo_recusa   TEXT,
-            entrega_id      INTEGER
-        )
-    """)
-    for col_def in [
-        "nome_vendedor TEXT DEFAULT ''",
-        "cpfcnpj TEXT DEFAULT ''",
-        "proposta TEXT DEFAULT ''",
-        "telefone TEXT DEFAULT ''",
-        "email TEXT DEFAULT ''",
-        "chassi TEXT DEFAULT ''",
-        "cor TEXT DEFAULT ''",
-        "endereco TEXT DEFAULT ''",
-        "cep TEXT DEFAULT ''",
-        "cidade TEXT DEFAULT ''",
-        "estado TEXT DEFAULT ''",
-        "emplacamento INTEGER DEFAULT 0",
-        "acessorios TEXT DEFAULT ''",
-        "entrega_id INTEGER",
-        "motivo_alteracao TEXT DEFAULT ''",
-        "loja TEXT DEFAULT ''",
-        "tipo_proposta TEXT DEFAULT ''",
-        "veiculo_bruto TEXT DEFAULT ''",
-    ]:
-        try:
-            conn.execute(f"ALTER TABLE agendamentos_chat ADD COLUMN {col_def}")
-        except sqlite3.OperationalError:
-            pass
+    with get_db_conn(DB_NAME) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS agendamentos_chat (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                criado_em       TEXT NOT NULL,
+                criado_por      TEXT NOT NULL,
+                nome_vendedor   TEXT DEFAULT '',
+                nome_cliente    TEXT NOT NULL,
+                cpfcnpj         TEXT DEFAULT '',
+                veiculo         TEXT NOT NULL,
+                veiculo_bruto   TEXT DEFAULT '',
+                proposta        TEXT DEFAULT '',
+                data_desejada   TEXT NOT NULL,
+                hora_desejada   TEXT NOT NULL,
+                observacao      TEXT DEFAULT '',
+                telefone        TEXT DEFAULT '',
+                email           TEXT DEFAULT '',
+                status          TEXT NOT NULL DEFAULT 'pendente',
+                data_confirmada TEXT,
+                hora_confirmada TEXT,
+                confirmado_por  TEXT,
+                confirmado_em   TEXT,
+                motivo_recusa   TEXT,
+                entrega_id      INTEGER
+            )
+        """)
+        for col_def in [
+            "nome_vendedor TEXT DEFAULT ''",
+            "cpfcnpj TEXT DEFAULT ''",
+            "proposta TEXT DEFAULT ''",
+            "telefone TEXT DEFAULT ''",
+            "email TEXT DEFAULT ''",
+            "chassi TEXT DEFAULT ''",
+            "cor TEXT DEFAULT ''",
+            "endereco TEXT DEFAULT ''",
+            "cep TEXT DEFAULT ''",
+            "cidade TEXT DEFAULT ''",
+            "estado TEXT DEFAULT ''",
+            "emplacamento INTEGER DEFAULT 0",
+            "acessorios TEXT DEFAULT ''",
+            "entrega_id INTEGER",
+            "motivo_alteracao TEXT DEFAULT ''",
+            "loja TEXT DEFAULT ''",
+            "tipo_proposta TEXT DEFAULT ''",
+            "veiculo_bruto TEXT DEFAULT ''",
+        ]:
+            try:
+                conn.execute(f"ALTER TABLE agendamentos_chat ADD COLUMN {col_def}")
+            except sqlite3.OperationalError:
+                pass
 
-    # Índices para velocidade de buscas no chat agendamentos
-    try:
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_agendamentos_status ON agendamentos_chat(status)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_agendamentos_criador ON agendamentos_chat(criado_por)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_agendamentos_loja ON agendamentos_chat(loja)")
-    except Exception:
-        pass
-
-    conn.commit()
-    conn.close()
+        for idx_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_agendamentos_status ON agendamentos_chat(status)",
+            "CREATE INDEX IF NOT EXISTS idx_agendamentos_criador ON agendamentos_chat(criado_por)",
+            "CREATE INDEX IF NOT EXISTS idx_agendamentos_loja ON agendamentos_chat(loja)",
+        ):
+            try:
+                conn.execute(idx_sql)
+            except Exception:
+                pass
 
 
 def _setup_solicitacoes_vinculo():
-    conn = sqlite3.connect(DB_NAME)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS solicitacoes_vinculo (
-            id              INTEGER PRIMARY KEY AUTOINCREMENT,
-            vendedor_id     INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-            gerente_id      INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-            loja            TEXT NOT NULL,
-            status          TEXT NOT NULL DEFAULT 'pendente',
-            criado_em       TEXT NOT NULL,
-            respondido_por  TEXT,
-            respondido_em   TEXT
-        )
-    """)
-    try:
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitacoes_vinculo_status ON solicitacoes_vinculo(status)")
-    except Exception:
-        pass
-    conn.commit()
-    conn.close()
+    with get_db_conn(DB_NAME) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS solicitacoes_vinculo (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                vendedor_id     INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+                gerente_id      INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+                loja            TEXT NOT NULL,
+                status          TEXT NOT NULL DEFAULT 'pendente',
+                criado_em       TEXT NOT NULL,
+                respondido_por  TEXT,
+                respondido_em   TEXT
+            )
+        """)
+        try:
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitacoes_vinculo_status ON solicitacoes_vinculo(status)")
+        except Exception:
+            pass
 
 
 def _setup_solicitacoes_cadastro():
-    conn = sqlite3.connect(DB_NAME)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS solicitacoes_cadastro (
-            id              INTEGER PRIMARY KEY AUTOINCREMENT,
-            nome            TEXT NOT NULL,
-            login           TEXT NOT NULL UNIQUE,
-            senha_hash      TEXT NOT NULL,
-            salt            TEXT NOT NULL,
-            nivel           TEXT NOT NULL,
-            loja            TEXT DEFAULT '',
-            cpf             TEXT DEFAULT '',
-            email           TEXT DEFAULT '',
-            telefone        TEXT DEFAULT '',
-            status          TEXT NOT NULL DEFAULT 'pendente',
-            criado_em       TEXT NOT NULL,
-            processado_por  TEXT,
-            processado_em   TEXT
-        )
-    """)
-    try:
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitacoes_cadastro_status ON solicitacoes_cadastro(status)")
-    except Exception:
-        pass
-    conn.commit()
-    conn.close()
+    with get_db_conn(DB_NAME) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS solicitacoes_cadastro (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                nome            TEXT NOT NULL,
+                login           TEXT NOT NULL UNIQUE,
+                senha_hash      TEXT NOT NULL,
+                salt            TEXT NOT NULL,
+                nivel           TEXT NOT NULL,
+                loja            TEXT DEFAULT '',
+                cpf             TEXT DEFAULT '',
+                email           TEXT DEFAULT '',
+                telefone        TEXT DEFAULT '',
+                status          TEXT NOT NULL DEFAULT 'pendente',
+                criado_em       TEXT NOT NULL,
+                processado_por  TEXT,
+                processado_em   TEXT
+            )
+        """)
+        try:
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_solicitacoes_cadastro_status ON solicitacoes_cadastro(status)")
+        except Exception:
+            pass
 
 
 def criar_solicitacao_vinculo(vendedor_id: int, gerente_id: int, loja: str) -> int:
-    conn = sqlite3.connect(DB_NAME)
-    cur = conn.cursor()
-    # Verifica se já existe uma pendente idêntica para evitar spam
-    cur.execute(
-        "SELECT id FROM solicitacoes_vinculo WHERE vendedor_id=? AND gerente_id=? AND loja=? AND status='pendente'",
-        (vendedor_id, gerente_id, loja.strip().upper())
-    )
-    row = cur.fetchone()
-    if row:
-        conn.close()
-        return row[0]
-        
-    cur.execute(
-        "INSERT INTO solicitacoes_vinculo (vendedor_id, gerente_id, loja, status, criado_em) "
-        "VALUES (?, ?, ?, 'pendente', ?)",
-        (vendedor_id, gerente_id, loja.strip().upper(), datetime.now().strftime("%d/%m/%Y %H:%M:%S"))
-    )
-    id_ = cur.lastrowid
-    conn.commit()
-    conn.close()
-    return id_
+    with get_db_conn(DB_NAME) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT id FROM solicitacoes_vinculo WHERE vendedor_id=? AND gerente_id=? AND loja=? AND status='pendente'",
+            (vendedor_id, gerente_id, loja.strip().upper())
+        )
+        row = cur.fetchone()
+        if row:
+            return row[0]
+
+        cur.execute(
+            "INSERT INTO solicitacoes_vinculo (vendedor_id, gerente_id, loja, status, criado_em) "
+            "VALUES (?, ?, ?, 'pendente', ?)",
+            (vendedor_id, gerente_id, loja.strip().upper(), datetime.now().strftime("%d/%m/%Y %H:%M:%S"))
+        )
+        return cur.lastrowid
 
 
 def listar_solicitacoes_vinculo(status: str = None) -> list[dict]:
-    conn = sqlite3.connect(DB_NAME)
-    cur = conn.cursor()
     conds = []
     params = []
     if status:
         conds.append("s.status=?")
         params.append(status)
-        
+
     query = """
         SELECT s.id, s.vendedor_id, s.gerente_id, s.loja, s.status, s.criado_em,
                s.respondido_por, s.respondido_em,
@@ -1142,47 +1590,41 @@ def listar_solicitacoes_vinculo(status: str = None) -> list[dict]:
     if conds:
         query += " WHERE " + " AND ".join(conds)
     query += " ORDER BY s.id DESC"
-    
-    cur.execute(query, params)
-    cols = [d[0] for d in cur.description]
-    rows = [dict(zip(cols, r)) for r in cur.fetchall()]
-    conn.close()
-    return rows
+
+    with get_db_conn(DB_NAME) as conn:
+        cur = conn.cursor()
+        cur.execute(query, params)
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
 def responder_solicitacao_vinculo(id_: int, status_novo: str, respondido_por: str) -> bool:
     try:
-        conn = sqlite3.connect(DB_NAME)
-        cur = conn.cursor()
-        
-        cur.execute("SELECT vendedor_id, gerente_id, status, loja FROM solicitacoes_vinculo WHERE id=?", (id_,))
-        row = cur.fetchone()
-        if not row:
-            conn.close()
-            return False
-            
-        vendedor_id, gerente_id, status_atual, loja = row
-        if status_atual != "pendente":
-            conn.close()
-            return False
-            
-        cur.execute(
-            "UPDATE solicitacoes_vinculo SET status=?, respondido_por=?, respondido_em=? WHERE id=?",
-            (status_novo, respondido_por, datetime.now().strftime("%d/%m/%Y %H:%M:%S"), id_)
-        )
-        
-        if status_novo == "aprovado":
+        with get_db_conn(DB_NAME) as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT vendedor_id, gerente_id, status, loja FROM solicitacoes_vinculo WHERE id=?", (id_,))
+            row = cur.fetchone()
+            if not row:
+                return False
+
+            vendedor_id, gerente_id, status_atual, _loja = row
+            if status_atual != "pendente":
+                return False
+
             cur.execute(
-                "INSERT OR IGNORE INTO vendedor_gerentes (vendedor_id, gerente_id) VALUES (?, ?)",
-                (vendedor_id, gerente_id)
+                "UPDATE solicitacoes_vinculo SET status=?, respondido_por=?, respondido_em=? WHERE id=?",
+                (status_novo, respondido_por, datetime.now().strftime("%d/%m/%Y %H:%M:%S"), id_)
             )
-            cur.execute(
-                "UPDATE usuarios SET gerente_id = ? WHERE id = ? AND (gerente_id IS NULL OR gerente_id = '')",
-                (gerente_id, vendedor_id)
-            )
-            
-        conn.commit()
-        conn.close()
+
+            if status_novo == "aprovado":
+                cur.execute(
+                    "INSERT OR IGNORE INTO vendedor_gerentes (vendedor_id, gerente_id) VALUES (?, ?)",
+                    (vendedor_id, gerente_id)
+                )
+                cur.execute(
+                    "UPDATE usuarios SET gerente_id = ? WHERE id = ? AND (gerente_id IS NULL OR gerente_id = '')",
+                    (gerente_id, vendedor_id)
+                )
         return True
     except Exception as e:
         logger.error(f"Erro ao responder solicitacao vinculo {id_}: {e}")
@@ -1200,37 +1642,31 @@ def criar_agendamento_chat(criado_por: str, nome_vendedor: str, nome_cliente: st
                             loja: str = "", tipo_proposta: str = "",
                             veiculo_bruto: str = "") -> int:
     def _u(v): return v.strip().upper() if isinstance(v, str) else v
-    conn = sqlite3.connect(DB_NAME)
-    cur = conn.cursor()
-    cur.execute(
-        "INSERT INTO agendamentos_chat "
-        "(criado_em, criado_por, nome_vendedor, nome_cliente, cpfcnpj, veiculo, veiculo_bruto, proposta, "
-        "data_desejada, hora_desejada, observacao, telefone, email, "
-        "chassi, cor, endereco, cep, cidade, estado, emplacamento, acessorios, loja, tipo_proposta) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (datetime.now().strftime("%d/%m/%Y %H:%M:%S"), criado_por, _u(nome_vendedor),
-         _u(nome_cliente), _u(cpfcnpj), _u(veiculo), _u(veiculo_bruto), _u(proposta),
-         data_desejada, hora_desejada, observacao, telefone, email,
-         _u(chassi), _u(cor), _u(endereco), cep, _u(cidade), _u(estado), emplacamento, _u(acessorios),
-         _u(loja), _u(tipo_proposta)),
-    )
-    id_ = cur.lastrowid
-    conn.commit()
-    conn.close()
-    return id_
+    with get_db_conn(DB_NAME) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO agendamentos_chat "
+            "(criado_em, criado_por, nome_vendedor, nome_cliente, cpfcnpj, veiculo, veiculo_bruto, proposta, "
+            "data_desejada, hora_desejada, observacao, telefone, email, "
+            "chassi, cor, endereco, cep, cidade, estado, emplacamento, acessorios, loja, tipo_proposta) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (datetime.now().strftime("%d/%m/%Y %H:%M:%S"), criado_por, _u(nome_vendedor),
+             _u(nome_cliente), _u(cpfcnpj), _u(veiculo), _u(veiculo_bruto), _u(proposta),
+             data_desejada, hora_desejada, observacao, telefone, email,
+             _u(chassi), _u(cor), _u(endereco), cep, _u(cidade), _u(estado), emplacamento, _u(acessorios),
+             _u(loja), _u(tipo_proposta)),
+        )
+        return cur.lastrowid
 
 
 def listar_agendamentos_chat(status: str = None, loja: str = None) -> list[dict]:
-    conn = sqlite3.connect(DB_NAME)
-    cur = conn.cursor()
-    
     conds = []
     params = []
-    
+
     if status:
         conds.append("status=?")
         params.append(status)
-        
+
     if loja:
         if "," in loja:
             lojas_lista = [l.strip().upper() for l in loja.split(",") if l.strip()]
@@ -1241,41 +1677,39 @@ def listar_agendamentos_chat(status: str = None, loja: str = None) -> list[dict]
         else:
             conds.append("UPPER(loja)=UPPER(?)")
             params.append(loja.strip())
-            
+
     query = "SELECT * FROM agendamentos_chat"
     if conds:
         query += " WHERE " + " AND ".join(conds)
     query += " ORDER BY id DESC"
-    
-    cur.execute(query, params)
-    cols = [d[0] for d in cur.description]
-    rows = [dict(zip(cols, r)) for r in cur.fetchall()]
-    conn.close()
-    return rows
+
+    with get_db_conn(DB_NAME) as conn:
+        cur = conn.cursor()
+        cur.execute(query, params)
+        cols = [d[0] for d in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
 def get_agendamento_chat(id_: int) -> dict | None:
-    conn = sqlite3.connect(DB_NAME)
-    cur = conn.cursor()
-    cur.execute("SELECT * FROM agendamentos_chat WHERE id=?", (id_,))
-    cols = [d[0] for d in cur.description]
-    row = cur.fetchone()
-    conn.close()
-    return dict(zip(cols, row)) if row else None
+    with get_db_conn(DB_NAME) as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM agendamentos_chat WHERE id=?", (id_,))
+        cols = [d[0] for d in cur.description]
+        row = cur.fetchone()
+        return dict(zip(cols, row)) if row else None
 
 
 def get_agendamento_chat_recente(criado_por: str) -> dict | None:
     """Retorna o agendamento mais recente do usuário (qualquer status)."""
-    conn = sqlite3.connect(DB_NAME)
-    cur = conn.cursor()
-    cur.execute(
-        "SELECT * FROM agendamentos_chat WHERE criado_por=? ORDER BY id DESC LIMIT 1",
-        (criado_por,),
-    )
-    cols = [d[0] for d in cur.description]
-    row = cur.fetchone()
-    conn.close()
-    return dict(zip(cols, row)) if row else None
+    with get_db_conn(DB_NAME) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT * FROM agendamentos_chat WHERE criado_por=? ORDER BY id DESC LIMIT 1",
+            (criado_por,),
+        )
+        cols = [d[0] for d in cur.description]
+        row = cur.fetchone()
+        return dict(zip(cols, row)) if row else None
 
 
 def confirmar_agendamento_chat(id_: int, confirmado_por: str,
@@ -1283,65 +1717,63 @@ def confirmar_agendamento_chat(id_: int, confirmado_por: str,
                                 veiculo_confirmado: str = "",
                                 motivo_alteracao: str = "") -> bool:
     try:
-        conn = sqlite3.connect(DB_NAME)
-        cur  = conn.cursor()
+        ag = None
+        entrega_id = None
+        with get_db_conn(DB_NAME) as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM agendamentos_chat WHERE id=?", (id_,))
+            cols = [d[0] for d in cur.description]
+            row  = cur.fetchone()
+            if not row:
+                return False
+            ag = dict(zip(cols, row))
 
-        cur.execute("SELECT * FROM agendamentos_chat WHERE id=?", (id_,))
-        cols = [d[0] for d in cur.description]
-        row  = cur.fetchone()
-        if not row:
-            conn.close()
-            return False
-        ag = dict(zip(cols, row))
+            entrega_id = ag.get("entrega_id")
+            if not entrega_id:
+                chassi_val = ag.get("chassi","")
+                if chassi_val:
+                    cur.execute("SELECT id FROM entregas WHERE chassi=?", (chassi_val,))
+                    row_exist = cur.fetchone()
+                    if row_exist:
+                        entrega_id = row_exist[0]
 
-        entrega_id = ag.get("entrega_id")
-        if not entrega_id:
-            # Prevent duplicate: if chassi known, check for existing entrega
-            chassi_val = ag.get("chassi","")
-            if chassi_val:
-                cur.execute("SELECT id FROM entregas WHERE chassi=?", (chassi_val,))
-                row_exist = cur.fetchone()
-                if row_exist:
-                    entrega_id = row_exist[0]
+            if not entrega_id:
+                campos = [
+                    "hora","data_entrega","veiculo","cor","chassi","tipo_proposta",
+                    "proposta","vendedor","vu","emplacamento","acessorios","nome",
+                    "cpfcnpj","telefone","email","endereco","cep","cidade","estado",
+                    "observacoes","fordpass","revisao","pendencias",
+                    "sales","pend_financeiro","pend_oficina",
+                    "loja","gerente",
+                ]
+                def _U(v): return v.strip().upper() if isinstance(v, str) else (v or 0)  # noqa
+                veiculo_final = veiculo_confirmado.strip().upper() if veiculo_confirmado else _U(ag["veiculo"])
+                valores = [
+                    hora_confirmada, data_confirmada, veiculo_final,
+                    _U(ag.get("cor","")), _U(ag.get("chassi","")), _U(ag.get("tipo_proposta","")),
+                    _U(ag.get("proposta","")), _U(ag.get("nome_vendedor") or ag["criado_por"]),
+                    "", ag.get("emplacamento", 0), _U(ag.get("acessorios","")), _U(ag["nome_cliente"]),
+                    _U(ag.get("cpfcnpj","")), ag.get("telefone",""), ag.get("email",""),
+                    _U(ag.get("endereco","")), ag.get("cep",""), _U(ag.get("cidade","")), _U(ag.get("estado","")),
+                    ag.get("observacao",""), 0, 0, "", 0, 0, 0,
+                    _U(ag.get("loja","")), _U(confirmado_por),
+                ]
+                ph = ",".join("?" for _ in campos)
+                cur.execute(
+                    f"INSERT INTO entregas ({','.join(campos)}, status) VALUES ({ph}, ?)",
+                    valores + ["agendado"],
+                )
+                entrega_id = cur.lastrowid
 
-        if not entrega_id:
-            campos = [
-                "hora","data_entrega","veiculo","cor","chassi","tipo_proposta",
-                "proposta","vendedor","vu","emplacamento","acessorios","nome",
-                "cpfcnpj","telefone","email","endereco","cep","cidade","estado",
-                "observacoes","fordpass","revisao","pendencias",
-                "sales","pend_financeiro","pend_oficina",
-                "loja","gerente",
-            ]
-            def _U(v): return v.strip().upper() if isinstance(v, str) else (v or 0)  # noqa
-            veiculo_final = veiculo_confirmado.strip().upper() if veiculo_confirmado else _U(ag["veiculo"])
-            valores = [
-                hora_confirmada, data_confirmada, veiculo_final,
-                _U(ag.get("cor","")), _U(ag.get("chassi","")), _U(ag.get("tipo_proposta","")),
-                _U(ag.get("proposta","")), _U(ag.get("nome_vendedor") or ag["criado_por"]),
-                "", ag.get("emplacamento", 0), _U(ag.get("acessorios","")), _U(ag["nome_cliente"]),
-                _U(ag.get("cpfcnpj","")), ag.get("telefone",""), ag.get("email",""),
-                _U(ag.get("endereco","")), ag.get("cep",""), _U(ag.get("cidade","")), _U(ag.get("estado","")),
-                ag.get("observacao",""), 0, 0, "", 0, 0, 0,
-                _U(ag.get("loja","")), _U(confirmado_por),
-            ]
-            ph = ",".join("?" for _ in campos)
             cur.execute(
-                f"INSERT INTO entregas ({','.join(campos)}, status) VALUES ({ph}, ?)",
-                valores + ["agendado"],
+                "UPDATE agendamentos_chat SET status='confirmado', confirmado_por=?, "
+                "confirmado_em=?, data_confirmada=?, hora_confirmada=?, entrega_id=?,"
+                " motivo_alteracao=? WHERE id=?",
+                (confirmado_por, datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
+                 data_confirmada, hora_confirmada, entrega_id, motivo_alteracao, id_),
             )
-            entrega_id = cur.lastrowid
 
-        cur.execute(
-            "UPDATE agendamentos_chat SET status='confirmado', confirmado_por=?, "
-            "confirmado_em=?, data_confirmada=?, hora_confirmada=?, entrega_id=?,"
-            " motivo_alteracao=? WHERE id=?",
-            (confirmado_por, datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
-             data_confirmada, hora_confirmada, entrega_id, motivo_alteracao, id_),
-        )
-        conn.commit()
-        conn.close()
-        if not ag.get("entrega_id"):
+        if ag and not ag.get("entrega_id"):
             registrar_log("INSERIR", entrega_id=entrega_id,
                           detalhe=f"Via chat | {ag['nome_cliente']}")
         return True
@@ -1352,14 +1784,12 @@ def confirmar_agendamento_chat(id_: int, confirmado_por: str,
 
 def recusar_agendamento_chat(id_: int, recusado_por: str, motivo: str = "") -> bool:
     try:
-        conn = sqlite3.connect(DB_NAME)
-        conn.execute(
-            "UPDATE agendamentos_chat SET status='recusado', confirmado_por=?, "
-            "confirmado_em=?, motivo_recusa=? WHERE id=?",
-            (recusado_por, datetime.now().strftime("%d/%m/%Y %H:%M:%S"), motivo, id_),
-        )
-        conn.commit()
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            conn.execute(
+                "UPDATE agendamentos_chat SET status='recusado', confirmado_por=?, "
+                "confirmado_em=?, motivo_recusa=? WHERE id=?",
+                (recusado_por, datetime.now().strftime("%d/%m/%Y %H:%M:%S"), motivo, id_),
+            )
         return True
     except Exception as e:
         logger.error(f"Erro ao recusar agendamento {id_}: {e}")
@@ -1368,23 +1798,21 @@ def recusar_agendamento_chat(id_: int, recusado_por: str, motivo: str = "") -> b
 
 def contar_pendentes_chat(loja: str = None) -> int:
     try:
-        conn = sqlite3.connect(DB_NAME)
-        cur  = conn.cursor()
-        if loja:
-            if "," in loja:
-                lojas_lista = [l.strip().upper() for l in loja.split(",") if l.strip()]
-                if lojas_lista:
-                    ph = ",".join("?" for _ in lojas_lista)
-                    cur.execute(f"SELECT COUNT(*) FROM agendamentos_chat WHERE status='pendente' AND UPPER(loja) IN ({ph})", lojas_lista)
+        with get_db_conn(DB_NAME) as conn:
+            cur = conn.cursor()
+            if loja:
+                if "," in loja:
+                    lojas_lista = [l.strip().upper() for l in loja.split(",") if l.strip()]
+                    if lojas_lista:
+                        ph = ",".join("?" for _ in lojas_lista)
+                        cur.execute(f"SELECT COUNT(*) FROM agendamentos_chat WHERE status='pendente' AND UPPER(loja) IN ({ph})", lojas_lista)
+                    else:
+                        cur.execute("SELECT COUNT(*) FROM agendamentos_chat WHERE status='pendente'")
                 else:
-                    cur.execute("SELECT COUNT(*) FROM agendamentos_chat WHERE status='pendente'")
+                    cur.execute("SELECT COUNT(*) FROM agendamentos_chat WHERE status='pendente' AND UPPER(loja)=UPPER(?)", (loja.strip(),))
             else:
-                cur.execute("SELECT COUNT(*) FROM agendamentos_chat WHERE status='pendente' AND UPPER(loja)=UPPER(?)", (loja.strip(),))
-        else:
-            cur.execute("SELECT COUNT(*) FROM agendamentos_chat WHERE status='pendente'")
-        n = cur.fetchone()[0]
-        conn.close()
-        return n
+                cur.execute("SELECT COUNT(*) FROM agendamentos_chat WHERE status='pendente'")
+            return cur.fetchone()[0]
     except Exception:
         return 0
 
@@ -1429,22 +1857,21 @@ def get_modelos_disponiveis(loja: str = None) -> list[str]:
 
     # 3. Fallback: Histórico de entregas do banco
     try:
-        conn = sqlite3.connect(DB_NAME)
-        cur  = conn.cursor()
-        if loja:
-            cur.execute(
-                "SELECT DISTINCT veiculo FROM entregas "
-                "WHERE veiculo IS NOT NULL AND TRIM(veiculo) != '' AND UPPER(loja)=UPPER(?) "
-                "ORDER BY veiculo", (loja.strip(),)
-            )
-        else:
-            cur.execute(
-                "SELECT DISTINCT veiculo FROM entregas "
-                "WHERE veiculo IS NOT NULL AND TRIM(veiculo) != '' "
-                "ORDER BY veiculo"
-            )
-        modelos = [r[0].strip() for r in cur.fetchall() if r[0] and r[0].strip()]
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            cur = conn.cursor()
+            if loja:
+                cur.execute(
+                    "SELECT DISTINCT veiculo FROM entregas "
+                    "WHERE veiculo IS NOT NULL AND TRIM(veiculo) != '' AND UPPER(loja)=UPPER(?) "
+                    "ORDER BY veiculo", (loja.strip(),)
+                )
+            else:
+                cur.execute(
+                    "SELECT DISTINCT veiculo FROM entregas "
+                    "WHERE veiculo IS NOT NULL AND TRIM(veiculo) != '' "
+                    "ORDER BY veiculo"
+                )
+            modelos = [r[0].strip() for r in cur.fetchall() if r[0] and r[0].strip()]
         if modelos:
             return modelos[:30]
     except Exception:
@@ -1459,17 +1886,16 @@ def buscar_cliente_por_cpfcnpj(cpfcnpj: str) -> dict | None:
     if len(digitos) < 5:
         return None
     try:
-        conn = sqlite3.connect(DB_NAME)
-        cur  = conn.cursor()
-        cur.execute(
-            "SELECT nome, cpfcnpj, telefone, email FROM entregas "
-            "WHERE REPLACE(REPLACE(REPLACE(cpfcnpj,'.',''),'-',''),'/','') LIKE ? "
-            "AND nome IS NOT NULL AND TRIM(nome) != '' "
-            "ORDER BY id DESC LIMIT 1",
-            (f"%{digitos}%",),
-        )
-        row = cur.fetchone()
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT nome, cpfcnpj, telefone, email FROM entregas "
+                "WHERE REPLACE(REPLACE(REPLACE(cpfcnpj,'.',''),'-',''),'/','') LIKE ? "
+                "AND nome IS NOT NULL AND TRIM(nome) != '' "
+                "ORDER BY id DESC LIMIT 1",
+                (f"%{digitos}%",),
+            )
+            row = cur.fetchone()
         if row and row[0]:
             return dict(zip(["nome","cpfcnpj","telefone","email"], row))
     except Exception as e:
@@ -1517,24 +1943,20 @@ def obter_tipos_proposta_existentes() -> list[str]:
     """
     tipos = {"VD", "SR"}
     try:
-        conn = sqlite3.connect(DB_NAME)
-        cursor = conn.cursor()
-        
-        # Obter de entregas
-        cursor.execute("SELECT DISTINCT tipo_proposta FROM entregas WHERE tipo_proposta IS NOT NULL AND tipo_proposta != ''")
-        for row in cursor.fetchall():
-            val = row[0].strip().upper()
-            if val:
-                tipos.add(val)
-                
-        # Obter de agendamentos_chat
-        cursor.execute("SELECT DISTINCT tipo_proposta FROM agendamentos_chat WHERE tipo_proposta IS NOT NULL AND tipo_proposta != ''")
-        for row in cursor.fetchall():
-            val = row[0].strip().upper()
-            if val:
-                tipos.add(val)
-                
-        conn.close()
+        with get_db_conn(DB_NAME) as conn:
+            cursor = conn.cursor()
+
+            cursor.execute("SELECT DISTINCT tipo_proposta FROM entregas WHERE tipo_proposta IS NOT NULL AND tipo_proposta != ''")
+            for row in cursor.fetchall():
+                val = row[0].strip().upper()
+                if val:
+                    tipos.add(val)
+
+            cursor.execute("SELECT DISTINCT tipo_proposta FROM agendamentos_chat WHERE tipo_proposta IS NOT NULL AND tipo_proposta != ''")
+            for row in cursor.fetchall():
+                val = row[0].strip().upper()
+                if val:
+                    tipos.add(val)
     except Exception as e:
         logger.error(f"Erro ao obter tipos de proposta existentes: {e}")
         
@@ -1550,24 +1972,26 @@ def buscar_campos_extras_entregas(ids: list[int]) -> dict[int, dict]:
     extra_map: dict[int, dict] = {}
     with get_db_conn(DB_NAME) as conn:
         cur = conn.cursor()
-        ph = ",".join("?" for _ in ids)
-        cur.execute(
-            f"SELECT id, fordpass, revisao, pendencias, sales, pend_financeiro, pend_oficina, acessorios, acessorios_ok, forms_enviado "
-            f"FROM entregas WHERE id IN ({ph})",
-            ids,
-        )
-        for item in cur.fetchall():
-            extra_map[item[0]] = {
-                "fordpass": item[1],
-                "revisao": item[2],
-                "pendencias": item[3],
-                "sales": item[4],
-                "pend_financeiro": item[5],
-                "pend_oficina": item[6],
-                "acessorios": item[7] or "",
-                "acessorios_ok": item[8] or 0,
-                "forms_enviado": item[9] or 0,
-            }
+        for i in range(0, len(ids), 500):
+            lote = ids[i:i + 500]
+            ph = ",".join("?" for _ in lote)
+            cur.execute(
+                f"SELECT id, fordpass, revisao, pendencias, sales, pend_financeiro, pend_oficina, acessorios, acessorios_ok, forms_enviado "
+                f"FROM entregas WHERE id IN ({ph})",
+                lote,
+            )
+            for item in cur.fetchall():
+                extra_map[item[0]] = {
+                    "fordpass": item[1],
+                    "revisao": item[2],
+                    "pendencias": item[3],
+                    "sales": item[4],
+                    "pend_financeiro": item[5],
+                    "pend_oficina": item[6],
+                    "acessorios": item[7] or "",
+                    "acessorios_ok": item[8] or 0,
+                    "forms_enviado": item[9] or 0,
+                }
     return extra_map
 
 

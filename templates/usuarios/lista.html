@@ -60,12 +60,13 @@
                   :class="{
                     'badge-cancelado': u.nivel === 'admin',
                     'badge-entregue':  u.nivel === 'entrega-tecnica',
-                    'badge-agendado':  u.nivel === 'consultor' || u.nivel === 'vendedor',
+                    'badge-agendado':  u.nivel === 'consultor' || u.nivel === 'vendedor' || u.nivel === 'acessorio',
                   }"
-                  x-text="u.nivel === 'entrega-tecnica' ? 'ENTREGA TÉCNICA' : u.nivel.toUpperCase()">
+                  :style="u.nivel === 'admin-operacional' ? 'background: rgba(212,175,55,0.18); color: var(--jeep-gold); border: 1px solid rgba(212,175,55,0.4);' : ''"
+                  x-text="labelNivel(u.nivel)">
                 </span>
               </td>
-              <td class="text-muted text-xs" x-text="u.loja || '—'"></td>
+              <td class="text-muted text-xs" x-text="u.loja === '*' ? 'Todas as Lojas (*)' : (u.loja ? u.loja.split(',').join(', ') : '—')"></td>
               <td class="text-muted text-xs"
                   x-text="u.gerentes_nomes || (u.nivel === 'vendedor' ? '⚠ Sem Entrega Técnica' : '—')"></td>
               <td>
@@ -77,11 +78,16 @@
               <td class="text-muted text-xs" x-text="u.ultimo_login || 'Nunca'"></td>
               <td>
                 <div class="flex gap-1 justify-center">
-                  <button @click="abrirModal(u)" class="btn btn-neutral btn-xs" title="Editar">✏️</button>
-                  {% if session_nivel == 'admin' %}
-                  <button @click="abrirRedefinirSenha(u)" class="btn btn-gold btn-xs" title="Redefinir Senha">🔑</button>
-                  {% endif %}
-                  <button @click="excluir(u.id)" class="btn btn-danger btn-xs" title="Excluir">🗑️</button>
+                  <template x-if="!podeGerenciarAdmins && (u.nivel === 'admin' || u.nivel === 'admin-operacional')">
+                    <span class="text-muted text-xs" title="Somente o Administrador Principal pode gerenciar esta conta">🔒 Protegido</span>
+                  </template>
+                  <template x-if="podeGerenciarAdmins || (u.nivel !== 'admin' && u.nivel !== 'admin-operacional')">
+                    <div class="flex gap-1 justify-center">
+                      <button @click="abrirModal(u)" class="btn btn-neutral btn-xs" title="Editar">✏️</button>
+                      <button @click="abrirRedefinirSenha(u)" class="btn btn-gold btn-xs" title="Redefinir Senha">🔑</button>
+                      <button @click="excluir(u.id)" class="btn btn-danger btn-xs" title="Excluir">🗑️</button>
+                    </div>
+                  </template>
                 </div>
               </td>
             </tr>
@@ -159,9 +165,17 @@
           </div>
           <div class="form-row">
             <label>Nível de Acesso</label>
+            {% set labels_nivel = {
+              'vendedor': 'Vendedor',
+              'acessorio': 'Vendedor de Acessórios',
+              'consultor': 'Consultor',
+              'entrega-tecnica': 'Entrega Técnica',
+              'admin-operacional': 'Admin Operacional',
+              'admin': 'Administrador Principal'
+            } %}
             <select x-model="modal.form.nivel">
               {% for n in niveis %}
-              <option value="{{ n }}">{{ n | capitalize }}</option>
+              <option value="{{ n }}">{{ labels_nivel.get(n, n | capitalize) }}</option>
               {% endfor %}
             </select>
           </div>
@@ -188,7 +202,7 @@
                 <label style="display:flex; align-items:center; gap:8px; padding:4px 0; cursor:pointer;" :style="modal.form.todas_lojas ? 'opacity:0.5;' : ''">
                   <input type="checkbox"
                          :disabled="modal.form.todas_lojas"
-                         :checked="modal.form.todas_lojas || (modal.form.lojas_sel || []).includes(l)"
+                         :checked="modal.form.todas_lojas || (modal.form.lojas_sel || []).includes(l.toUpperCase())"
                          @change="toggleLojaUsuario(l, $event.target.checked)">
                   <span class="text-sm" x-text="l"></span>
                 </label>
@@ -208,16 +222,16 @@
                          :checked="(modal.form.gerente_ids || []).includes(g.id)"
                          @change="toggleGerente(g.id, $event.target.checked)">
                   <span class="text-sm"
-                        x-text="g.nome + (g.loja ? ' (' + g.loja + ')' : (g.nivel === 'admin' ? ' (Admin)' : ''))"></span>
+                        x-text="g.nome + (g.loja ? ' (' + g.loja + ')' : (g.nivel === 'admin' ? ' (Admin)' : (g.nivel === 'admin-operacional' ? ' (Admin Operacional)' : '')))"></span>
                 </label>
               </template>
             </div>
           </div>
           <template x-if="!modal.id">
             <div class="form-row col-span-2">
-              <label>Senha * (mínimo 6 caracteres)</label>
+              <label>Senha * (mínimo 8 caracteres)</label>
               <input type="password" x-model="modal.form.senha"
-                     required minlength="6" placeholder="••••••••">
+                     required minlength="8" placeholder="••••••••">
             </div>
           </template>
           <template x-if="modal.id">
@@ -243,8 +257,7 @@
   </div>
 
 
-  <!-- ══ MODAL: Redefinir Senha (admin) ════════════════════ -->
-  {% if session_nivel == 'admin' %}
+  <!-- ══ MODAL: Redefinir Senha ════════════════════ -->
   <div x-show="redef.aberto" x-cloak class="modal-overlay" @click.self="redef.aberto = false">
     <div class="modal-box" style="max-width:400px;">
       <div class="modal-title">🔑 Redefinir Senha</div>
@@ -253,12 +266,12 @@
       </p>
       <form @submit.prevent="confirmarRedefinirSenha()">
         <div class="form-row mb-3">
-          <label>Nova Senha * (mínimo 6 caracteres)</label>
-          <input type="password" x-model="redef.nova" required minlength="6" placeholder="••••••••">
+          <label>Nova Senha * (mínimo 8 caracteres)</label>
+          <input type="password" x-model="redef.nova" required minlength="8" placeholder="••••••••">
         </div>
         <div class="form-row mb-4">
           <label>Confirmar Senha *</label>
-          <input type="password" x-model="redef.confirmar" required minlength="6" placeholder="••••••••">
+          <input type="password" x-model="redef.confirmar" required minlength="8" placeholder="••••••••">
         </div>
         <div class="modal-footer">
           <button type="button" @click="redef.aberto = false" class="btn btn-neutral">Cancelar</button>
@@ -267,7 +280,6 @@
       </form>
     </div>
   </div>
-  {% endif %}
 
   <!-- ══ MODAL: Link de Convite de Cadastro ════════════════════ -->
   <div x-show="conviteModal.aberto" x-cloak class="modal-overlay" @click.self="conviteModal.aberto = false">
@@ -306,12 +318,20 @@
 <script>
 function usuarios() {
   return {
+    podeGerenciarAdmins: {{ 'true' if pode_gerenciar_admins else 'false' }},
     rows:    [],
     logs:    [],
     gerentes:[],
     lojas:   [],
     aba:     'usuarios',
     busca:   '',
+    labelNivel(n) {
+      if (n === 'admin') return 'ADMIN PRINCIPAL';
+      if (n === 'admin-operacional') return 'ADMIN OPERACIONAL';
+      if (n === 'entrega-tecnica') return 'ENTREGA TÉCNICA';
+      if (n === 'acessorio') return 'ACESSÓRIOS';
+      return (n || '').toUpperCase();
+    },
     modal: {
       aberto: false,
       id:     null,
@@ -445,6 +465,10 @@ function usuarios() {
       if (['consultor', 'acessorio'].includes(body.nivel)) {
         body.loja = body.todas_lojas ? '*' : (body.lojas_sel || []).join(',');
       }
+      if (body.nivel === 'consultor' && !body.loja) {
+        toast('Selecione ao menos uma loja autorizada para o Consultor.', 'error');
+        return;
+      }
       body.gerente_ids = body.gerente_ids || [];
       const res    = await fetch(url, {
         method,
@@ -477,7 +501,7 @@ function usuarios() {
     },
 
     async confirmarRedefinirSenha() {
-      if (this.redef.nova.length < 6) { toast('Mínimo 6 caracteres.', 'error'); return; }
+      if (this.redef.nova.length < 8) { toast('Mínimo 8 caracteres.', 'error'); return; }
       if (this.redef.nova !== this.redef.confirmar) { toast('Senhas não coincidem.', 'error'); return; }
       const res = await fetch('/usuarios/api/' + this.redef.id + '/redefinir-senha', {
         method: 'POST',

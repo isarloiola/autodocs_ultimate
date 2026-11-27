@@ -10,28 +10,22 @@
       <input type="text" x-model="q" @input.debounce.400ms="carregar()"
              placeholder="Buscar por nome, chassi ou vendedor..." style="flex:1; min-width:220px;">
       <input type="date" x-model="data" @change="carregar()" style="min-width:150px;">
-      {% if session_nivel in ('admin', 'consultor') %}
+      {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') and lojas %}
       <select x-model="lojaFiltro" @change="carregar()" style="min-width:130px;">
-        <option value="">Todas as lojas</option>
+        <option value="">{{ 'Todas as lojas' if session_nivel in ('admin', 'admin-operacional') else 'Todas as lojas autorizadas' }}</option>
         {% for l in lojas|default([]) %}
         <option value="{{ l }}">{{ l }}</option>
         {% endfor %}
       </select>
       {% endif %}
       <div style="margin-left:auto; display:flex; gap:8px;">
-        {% if session_nivel in ('admin', 'consultor') %}
-        <button @click="toggleMostrarTodos()" class="btn btn-sm"
-                :class="mostrarTodos ? 'btn-gold' : 'btn-neutral'">
-          <span x-text="mostrarTodos ? '👁 Mostrando Todos' : '👤 Apenas Minhas'"></span>
-        </button>
-        {% endif %}
         {% if 'enviar_forms' in session_perms %}
         <button @click="abrirModalForms(selecionados)" class="btn btn-primary btn-sm">📋 Enviar Forms</button>
         {% endif %}
         {% if 'exportar_dados' in session_perms %}
         <button @click="exportar()" class="btn btn-gold btn-sm">↓ Exportar CSV</button>
         {% endif %}
-        <button @click="q=''; data=''; lojaFiltro=''; mostrarTodos=false; carregar()" class="btn btn-neutral btn-sm">✕ Limpar</button>
+        <button @click="q=''; data=''; lojaFiltro=''; carregar()" class="btn btn-neutral btn-sm">✕ Limpar</button>
       </div>
     </div>
   </div>
@@ -85,7 +79,12 @@
             <td class="text-muted text-xs" x-text="r.id"></td>
             <td x-text="r.hora"></td>
             <td x-text="r.data"></td>
-            <td x-text="r.veiculo"></td>
+            <td>
+              <div x-text="r.veiculo"></div>
+              {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') %}
+              <div class="text-muted text-xs" x-show="r.loja" x-text="'🏪 ' + r.loja"></div>
+              {% endif %}
+            </td>
             <td x-text="r.cliente"></td>
             <td class="font-mono text-xs" x-text="r.chassi || '—'"></td>
             <td>
@@ -306,7 +305,6 @@ function entreguesPage() {
     rows:         [],
     carregando:   false,
     selecionados: [],
-    mostrarTodos: false,
     detalhe:      { aberto: false, dados: {} },
     modalForms:   {
       aberto: false,
@@ -334,7 +332,6 @@ function entreguesPage() {
         const p = new URLSearchParams({ status: 'entregue' });
         if (this.q)            p.set('q',            this.q);
         if (this.data)         p.set('data',          this.data);
-        if (this.mostrarTodos) p.set('mostrar_todos', '1');
         if (this.lojaFiltro)   p.set('loja',          this.lojaFiltro);
         const res  = await fetch('/entregas/api/?' + p.toString());
         this.rows  = await res.json();
@@ -343,11 +340,6 @@ function entreguesPage() {
       } finally {
         this.carregando = false;
       }
-    },
-
-    toggleMostrarTodos() {
-      this.mostrarTodos = !this.mostrarTodos;
-      this.carregar();
     },
 
     toggleTodos(e) {

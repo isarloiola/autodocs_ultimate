@@ -6,7 +6,7 @@ Adiciona novas tabelas ao banco existente sem quebrar nada.
 HIERARQUIA (do mais alto ao mais baixo):
   admin      → acesso total, gerencia usuários
   gerente    → acesso total exceto gerenciar usuários
-  consultor  → visualizar + confirmar entregas, sem excluir
+  consultor  → somente visualização nas lojas autorizadas pelo admin (sem editar/criar/excluir)
   vendedor   → visualizar próprias entregas, confirmar
 
 As permissões são verificadas via has_perm(permissao) em qualquer parte do app.
@@ -14,6 +14,7 @@ As permissões são verificadas via has_perm(permissao) em qualquer parte do app
 
 import sqlite3
 import hashlib
+import hmac
 import os
 import secrets
 import logging
@@ -37,7 +38,37 @@ logger = logging.getLogger("autodocs.auth")
 # ---------------------------------------------------------------------------
 
 # Níveis de acesso disponíveis
-HIERARQUIA = ["vendedor", "acessorio", "consultor", "entrega-tecnica", "admin"]
+HIERARQUIA = [
+    "vendedor",
+    "acessorio",
+    "consultor",
+    "entrega-tecnica",
+    "admin-operacional",
+    "admin",
+]
+NIVEIS_ADMIN = ("admin", "admin-operacional")
+
+
+def eh_admin_principal(nivel: str) -> bool:
+    """True apenas para o perfil Administrador Principal ('admin')."""
+    return (nivel or "").strip() == "admin"
+
+
+def eh_nivel_administrativo(nivel: str) -> bool:
+    """True para perfis administrativos globais ('admin' e 'admin-operacional')."""
+    return (nivel or "").strip() in NIVEIS_ADMIN
+
+
+def pode_gerenciar_alvo_usuario(executor_nivel: str, alvo_nivel: str) -> bool:
+    """Admin principal gerencia todos; admin-operacional não gerencia contas administrativas."""
+    exec_n = (executor_nivel or "").strip()
+    alvo_n = (alvo_nivel or "").strip()
+    if exec_n == "admin":
+        return True
+    if exec_n == "admin-operacional":
+        return alvo_n not in NIVEIS_ADMIN
+    return False
+
 
 PERMISSOES: dict[str, set[str]] = {
     "vendedor": {
@@ -79,9 +110,35 @@ PERMISSOES: dict[str, set[str]] = {
         "gerar_relatorio",
         "confirmar_entrega",
     },
+    "admin-operacional": {
+        "ver_entregas_escopo",
+        "ver_todas_entregas",
+        "acesso_todas_lojas",
+        "ver_historico",
+        "exportar_dados",
+        "gerenciar_contatos",
+        "criar_entrega",
+        "editar_entrega",
+        "editar_acessorios",
+        "excluir_entrega",
+        "entregar_veiculo",
+        "enviar_forms",
+        "ver_dashboard",
+        "ver_usuarios",
+        "criar_vendedor",
+        "gerenciar_solicitacoes_cadastro",
+        "gerenciar_usuarios",
+        "aprovar_vinculos",
+        "ver_todos_logs",
+        "gerar_word",
+        "gerar_relatorio",
+        "confirmar_entrega",
+        "consultar_lojas",
+    },
     "admin": {
         "ver_entregas_escopo",
         "ver_todas_entregas",
+        "acesso_todas_lojas",
         "ver_historico",
         "exportar_dados",
         "gerenciar_contatos",
@@ -101,9 +158,14 @@ PERMISSOES: dict[str, set[str]] = {
         "gerar_relatorio",
         "confirmar_entrega",
         "gerenciar_usuarios",
+        "aprovar_vinculos",
         "ver_todos_logs",
         "configurar_smtp",
         "configurar_sistema",
+        "consultar_lojas",
+        "configurar_lojas",
+        "excluir_loja",
+        "gerenciar_admins",
         "restaurar_backup",
     },
 }
@@ -338,6 +400,16 @@ def setup_auth_db():
             )
         """)
 
+        for idx_sql in (
+            "CREATE INDEX IF NOT EXISTS idx_usuarios_cpf ON usuarios(cpf)",
+            "CREATE INDEX IF NOT EXISTS idx_usuarios_nivel_loja ON usuarios(nivel, loja)",
+            "CREATE INDEX IF NOT EXISTS idx_log_acesso_ts ON log_acesso(timestamp)",
+        ):
+            try:
+                cur.execute(idx_sql)
+            except Exception:
+                pass
+
         # ── CORREÇÃO EXTRA: garante hash_version correto em admins legados ──
         # Caso o banco já exista mas tenha sido criado com a versão bugada
         # (hash PBKDF2 gravado com hash_version='sha256'), corrige silenciosamente.
@@ -383,6 +455,34 @@ def _hash_senha(senha: str, salt: str) -> str:
 def _hash_senha_sha256_legacy(senha: str, salt: str) -> str:
     """SHA-256 simples — usado apenas para migração de senhas antigas."""
     return hashlib.sha256(f"{salt}{senha}".encode("utf-8")).hexdigest()
+
+
+def verificar_senha_usuario(id_usuario: int, senha: str) -> bool:
+    """Verifica a senha atual de um usuário ativo sem alterar sessão ou ultimo_login."""
+    if not id_usuario or not senha:
+        return False
+    try:
+        with _conn() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT senha_hash, salt, COALESCE(hash_version, 'sha256'), ativo "
+                "FROM usuarios WHERE id=?",
+                (int(id_usuario),),
+            )
+            row = cur.fetchone()
+        if not row:
+            return False
+        hsh, salt, hash_ver, ativo = row
+        if not ativo:
+            return False
+        if hash_ver == "pbkdf2":
+            calculado = _hash_senha(senha, salt)
+        else:
+            calculado = _hash_senha_sha256_legacy(senha, salt)
+        return hmac.compare_digest(calculado, hsh or "")
+    except Exception:
+        logger.exception("Erro ao verificar senha do usuário %s", id_usuario)
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -553,40 +653,40 @@ def criar_usuario(nome: str, login: str, senha: str,
                   loja: str = "",
                   cpf: str = "",
                   email: str = "",
-                  telefone: str = "") -> tuple[bool, str]:
+                  telefone: str = "",
+                  executor_nivel: str | None = None) -> tuple[bool, str]:
     if nivel not in HIERARQUIA:
         return False, f"Nível inválido. Use: {', '.join(HIERARQUIA)}"
+    if not senha or len(senha) < 8:
+        return False, "A senha deve ter no mínimo 8 caracteres."
 
-    # ── Regra: se o gerente o criou, será dele (para Vendedor) ────────────────
-    if nivel == "vendedor" and criado_por:
+    exec_nivel = (executor_nivel or "").strip()
+    creator_row = None
+    if criado_por:
         with _conn() as conn:
             cur = conn.cursor()
-            cur.execute("SELECT nivel, id FROM usuarios WHERE id=?", (criado_por,))
-            creator = cur.fetchone()
-            if creator and creator[0] in ("entrega-tecnica", "admin"):
-                if not gerente_ids or not any(gerente_ids):
-                    gerente_ids = [creator[1]]
+            cur.execute("SELECT id, nivel, loja FROM usuarios WHERE id=?", (criado_por,))
+            creator_row = cur.fetchone()
+        if not exec_nivel and creator_row:
+            exec_nivel = (creator_row[1] or "").strip()
 
-    # ── Regra: consultor só pode ser criado por admin
-    if nivel == "consultor" and criado_por:
-        with _conn() as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT nivel FROM usuarios WHERE id=?", (criado_por,))
-            creator = cur.fetchone()
-            if not creator or creator[0] != "admin":
-                return False, "Apenas administradores podem criar contas de Consultor."
+    # ── Regra anti-escalonamento: só Admin Principal cria perfis administrativos ──
+    if exec_nivel and nivel in NIVEIS_ADMIN and exec_nivel != "admin":
+        return False, "Apenas o Administrador Principal pode criar contas administrativas."
+
+    # ── Regra: se o gerente/admin o criou, vincula ao criador (para Vendedor) ──
+    if nivel == "vendedor" and creator_row and creator_row[1] in ("entrega-tecnica", "admin", "admin-operacional"):
+        if not gerente_ids or not any(gerente_ids):
+            gerente_ids = [creator_row[0]]
+
+    # ── Regra: consultor só pode ser criado por administradores
+    if nivel == "consultor" and (criado_por or exec_nivel):
+        if not exec_nivel or exec_nivel not in NIVEIS_ADMIN:
+            return False, "Apenas administradores podem criar contas de Consultor."
 
     # ── Regra: se acessório for criado por entrega-tecnica, fica restrito à loja dele
-    if nivel == "acessorio" and criado_por:
-        with _conn() as conn:
-            cur = conn.cursor()
-            cur.execute("SELECT nivel, loja FROM usuarios WHERE id=?", (criado_por,))
-            creator = cur.fetchone()
-            if creator and creator[0] == "entrega-tecnica":
-                loja = creator[1] or ""
-
-    if nivel in ("consultor", "acessorio"):
-        loja = formatar_lojas_usuario(loja)
+    if nivel == "acessorio" and creator_row and creator_row[1] == "entrega-tecnica":
+        loja = creator_row[2] or ""
 
     # Validações Estritas
     if nivel == "entrega-tecnica" and not str(loja or "").strip():
@@ -594,6 +694,8 @@ def criar_usuario(nome: str, login: str, senha: str,
 
     if nivel in ("consultor", "acessorio"):
         loja = formatar_lojas_usuario(loja)
+        if nivel == "consultor" and not loja:
+            return False, "Selecione ao menos uma loja autorizada para o perfil Consultor."
     else:
         loja = str(loja or "").strip()
 
@@ -649,8 +751,9 @@ def criar_usuario(nome: str, login: str, senha: str,
         return True, "Usuário criado com sucesso."
     except sqlite3.IntegrityError:
         return False, f"Login '{login}' já está em uso."
-    except Exception as e:
-        return False, str(e)
+    except Exception:
+        logger.exception("Erro ao criar usuário")
+        return False, "Erro interno ao criar usuário."
 
 
 def alterar_senha(id_usuario: int, nova_senha: str) -> tuple[bool, str]:
@@ -686,9 +789,10 @@ def alterar_login(id_usuario: int, novo_login: str) -> tuple[bool, str]:
 def atualizar_usuario(id_usuario: int, nome: str, nivel: str, ativo: bool,
                       gerente_ids: list = None,
                       loja: str = "",
-                      cpf: str = "",
-                      email: str = "",
-                      telefone: str = "") -> tuple[bool, str]:
+                      cpf: str | None = None,
+                      email: str | None = None,
+                      telefone: str | None = None,
+                      executor_nivel: str | None = None) -> tuple[bool, str]:
     if nivel not in HIERARQUIA:
         return False, f"Nível inválido. Use: {', '.join(HIERARQUIA)}"
 
@@ -698,6 +802,8 @@ def atualizar_usuario(id_usuario: int, nome: str, nivel: str, ativo: bool,
 
     if nivel in ("consultor", "acessorio"):
         loja = formatar_lojas_usuario(loja)
+        if nivel == "consultor" and not loja:
+            return False, "Selecione ao menos uma loja autorizada para o perfil Consultor."
     else:
         loja = str(loja or "").strip()
 
@@ -705,18 +811,49 @@ def atualizar_usuario(id_usuario: int, nome: str, nivel: str, ativo: bool,
     
     try:
         old_nome = None
+        cpf_atual = ""
+        email_atual = ""
+        tel_atual = ""
         with _conn() as conn:
             cur = conn.cursor()
-            cur.execute("SELECT nome FROM usuarios WHERE id=?", (id_usuario,))
+            cur.execute(
+                "SELECT nome, cpf, email, telefone, nivel, ativo FROM usuarios WHERE id=?",
+                (id_usuario,),
+            )
             row = cur.fetchone()
-            if row:
-                old_nome = row[0]
+            if not row:
+                return False, "Usuário não encontrado."
+            old_nome = row[0]
+            cpf_atual = row[1] or ""
+            email_atual = row[2] or ""
+            tel_atual = row[3] or ""
+            nivel_atual = (row[4] or "").strip()
+
+            if executor_nivel is not None:
+                exec_n = (executor_nivel or "").strip()
+                if exec_n != "admin":
+                    if nivel_atual in NIVEIS_ADMIN:
+                        return False, "Apenas o Administrador Principal pode alterar contas administrativas."
+                    if nivel in NIVEIS_ADMIN:
+                        return False, "Apenas o Administrador Principal pode promover usuários a níveis administrativos."
+
+            if nivel_atual == "admin" and (nivel != "admin" or not ativo):
+                cur.execute(
+                    "SELECT COUNT(*) FROM usuarios WHERE nivel='admin' AND ativo=1 AND id!=?",
+                    (id_usuario,),
+                )
+                if cur.fetchone()[0] == 0:
+                    return False, "Não é possível rebaixar ou desativar o último Administrador Principal."
+
+        cpf = cpf_atual if cpf is None else str(cpf).strip()
+        email = email_atual if email is None else str(email).strip()
+        telefone = tel_atual if telefone is None else str(telefone).strip()
 
         primary = int(gerente_ids[0]) if gerente_ids else None
         with _conn() as conn:
             conn.execute(
                 "UPDATE usuarios SET nome=?, nivel=?, ativo=?, gerente_id=?, loja=?, cpf=?, email=?, telefone=? WHERE id=?",
-                (nome, nivel, 1 if ativo else 0, primary, loja or "", cpf.strip(), email.strip(), telefone.strip(), id_usuario),
+                (nome, nivel, 1 if ativo else 0, primary, loja or "", cpf, email, telefone, id_usuario),
             )
         if gerente_ids is not None:
             sincronizar_gerentes_do_vendedor(id_usuario, gerente_ids)
@@ -761,29 +898,40 @@ def atualizar_usuario(id_usuario: int, nome: str, nivel: str, ativo: bool,
                 logger.warning(f"Falha ao sincronizar contato do vendedor/consultor '{nome}' na atualização: {e}")
 
         return True, "Usuário atualizado."
-    except Exception as e:
-        return False, str(e)
-    except Exception as e:
-        return False, str(e)
+    except Exception:
+        logger.exception("Erro ao atualizar usuário")
+        return False, "Erro interno ao atualizar usuário."
 
 
-def excluir_usuario(id_usuario: int) -> tuple[bool, str]:
-    """Não permite excluir o próprio usuário logado nem o último admin."""
-    if id_usuario == Sessao.usuario_id():
+def excluir_usuario(id_usuario: int, executor_id: int | None = None,
+                    executor_nivel: str | None = None) -> tuple[bool, str]:
+    """Não permite excluir o próprio usuário logado, contas protegidas sem privilégio nem o último admin."""
+    meu_id = executor_id if executor_id is not None else Sessao.usuario_id()
+    if meu_id is not None and int(id_usuario) == int(meu_id):
         return False, "Você não pode excluir seu próprio usuário."
     try:
         with _conn() as conn:
             cur = conn.cursor()
-            cur.execute(
-                "SELECT COUNT(*) FROM usuarios WHERE nivel='admin' AND ativo=1 AND id!=?",
-                (id_usuario,),
-            )
-            if cur.fetchone()[0] == 0:
-                return False, "Não é possível remover o último administrador."
+            cur.execute("SELECT nivel FROM usuarios WHERE id=?", (id_usuario,))
+            alvo = cur.fetchone()
+            if not alvo:
+                return False, "Usuário não encontrado."
+            alvo_nivel = (alvo[0] or "").strip()
+            if executor_nivel is not None and (executor_nivel or "").strip() != "admin":
+                if alvo_nivel in NIVEIS_ADMIN:
+                    return False, "Apenas o Administrador Principal pode excluir contas administrativas."
+            if alvo_nivel == "admin":
+                cur.execute(
+                    "SELECT COUNT(*) FROM usuarios WHERE nivel='admin' AND ativo=1 AND id!=?",
+                    (id_usuario,),
+                )
+                if cur.fetchone()[0] == 0:
+                    return False, "Não é possível remover o último administrador."
             cur.execute("DELETE FROM usuarios WHERE id=?", (id_usuario,))
         return True, "Usuário removido."
-    except Exception as e:
-        return False, str(e)
+    except Exception:
+        logger.exception("Erro ao excluir usuário %s", id_usuario)
+        return False, "Erro interno ao remover usuário."
 
 
 def excluir_usuarios_por_nomes(nomes: list[str]) -> tuple[int, list[str]]:
@@ -844,12 +992,12 @@ def get_log_acesso(limite: int = 200) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 def listar_gerentes() -> list[dict]:
-    """Retorna todos os usuários de nível entrega-tecnica ou admin ativos."""
+    """Retorna todos os usuários de nível entrega-tecnica ou administrativo ativos."""
     with _conn() as conn:
         cur = conn.cursor()
         cur.execute(
             "SELECT id, nome, loja, nivel FROM usuarios "
-            "WHERE nivel IN ('entrega-tecnica','admin') AND ativo=1 "
+            "WHERE nivel IN ('entrega-tecnica','admin','admin-operacional') AND ativo=1 "
             "ORDER BY UPPER(TRIM(COALESCE(loja, ''))), nome"
         )
         return [
@@ -955,7 +1103,7 @@ def get_vendedores_disponiveis_para(nivel: str, nome: str, loja: str = "") -> li
 
     with _conn() as conn:
         cur = conn.cursor()
-        if nivel in ("admin", "consultor"):
+        if nivel in ("admin", "admin-operacional", "consultor"):
             cur.execute(
                 "SELECT id, nome, nivel, loja FROM usuarios "
                 "WHERE ativo=1 AND nivel IN ('vendedor','consultor','entrega-tecnica') ORDER BY nome"
@@ -1007,7 +1155,7 @@ def get_vendedores_disponiveis_para(nivel: str, nome: str, loja: str = "") -> li
                     "WHERE UPPER(TRIM(loja))=UPPER(?) AND vendedor IS NOT NULL AND TRIM(vendedor) != ''",
                     (loja_up,),
                 )
-            elif nivel in ("admin", "consultor"):
+            elif nivel in ("admin", "admin-operacional", "consultor"):
                 cur.execute(
                     "SELECT DISTINCT UPPER(TRIM(vendedor)) FROM entregas "
                     "WHERE vendedor IS NOT NULL AND TRIM(vendedor) != ''"
@@ -1074,7 +1222,7 @@ def get_todas_lojas_gerentes() -> list[str]:
         cur = conn.cursor()
         cur.execute(
             "SELECT DISTINCT loja FROM usuarios "
-            "WHERE nivel IN ('entrega-tecnica','admin') AND ativo=1 AND loja IS NOT NULL AND TRIM(loja) != ''"
+            "WHERE nivel IN ('entrega-tecnica','admin','admin-operacional') AND ativo=1 AND loja IS NOT NULL AND TRIM(loja) != ''"
         )
         return [r[0] for r in cur.fetchall()]
 
@@ -1083,7 +1231,7 @@ def get_todas_lojas_gerentes() -> list[str]:
 # AUTO-CADASTRO E SOLICITAÇÕES
 # ---------------------------------------------------------------------------
 
-def criar_solicitacao_cadastro(nome: str, login: str, senha: str, nivel: str, loja: str, cpf: str, email: str, telefone: str) -> tuple[bool, str]:
+def criar_solicitacao_cadastro(nome: str, login: str, senha: str, nivel: str, loja: str | list | tuple | set, cpf: str, email: str, telefone: str) -> tuple[bool, str]:
     """Cria uma solicitação de cadastro pendente no banco, com hash da senha."""
     import secrets
     nome = nome.strip()
@@ -1092,9 +1240,19 @@ def criar_solicitacao_cadastro(nome: str, login: str, senha: str, nivel: str, lo
     
     if not nome or not login or not senha:
         return False, "Nome, usuário e senha são obrigatórios."
+    if len(senha) < 8:
+        return False, "A senha deve ter no mínimo 8 caracteres."
         
     if nivel not in ("vendedor", "acessorio", "consultor", "entrega-tecnica"):
         return False, "Perfil inválido selecionado."
+
+    if nivel in ("consultor", "acessorio"):
+        loja = formatar_lojas_usuario(loja)
+    else:
+        loja = str(loja or "").strip()
+
+    if not loja:
+        return False, "Selecione ao menos uma loja."
 
     # Verifica se já existe um usuário ativo/inativo com o mesmo login
     with _conn() as conn:
@@ -1147,7 +1305,7 @@ def listar_solicitacoes_cadastro(
     """Lista as solicitações de cadastro, filtrando por perfil e loja do aprovador."""
     with _conn() as conn:
         cur = conn.cursor()
-        if nivel_usuario_atual == "admin":
+        if nivel_usuario_atual in NIVEIS_ADMIN:
             cur.execute(
                 "SELECT id, nome, login, nivel, loja, cpf, email, telefone, status, criado_em "
                 "FROM solicitacoes_cadastro WHERE status = ? ORDER BY id DESC",
@@ -1198,12 +1356,16 @@ def processar_solicitacao_cadastro(solic_id: int, status_acao: str, processado_p
 
         # Mesclar dados se houver edições do aprovador
         if dados_editados:
-            nome = dados_editados.get("nome", nome).strip()
-            nivel = dados_editados.get("nivel", nivel).strip()
-            loja = dados_editados.get("loja", loja).strip()
-            cpf = dados_editados.get("cpf", cpf).strip()
-            email = dados_editados.get("email", email).strip()
-            telefone = dados_editados.get("telefone", telefone).strip()
+            nome = str(dados_editados.get("nome", nome) or "").strip()
+            nivel = str(dados_editados.get("nivel", nivel) or "").strip()
+            loja_edit = dados_editados.get("loja", loja)
+            if isinstance(loja_edit, (list, tuple, set)):
+                loja = loja_edit
+            else:
+                loja = str(loja_edit or "").strip()
+            cpf = str(dados_editados.get("cpf", cpf) or "").strip()
+            email = str(dados_editados.get("email", email) or "").strip()
+            telefone = str(dados_editados.get("telefone", telefone) or "").strip()
 
         # Encontra o nível e loja de quem está processando
         cur.execute("SELECT id, nivel, loja FROM usuarios WHERE nome = ? OR login = ?", (processado_por, processado_por))
@@ -1212,16 +1374,26 @@ def processar_solicitacao_cadastro(solic_id: int, status_acao: str, processado_p
             return False, "Usuário processador não encontrado."
         proc_id, proc_nivel, proc_loja = proc_row
 
-        # Apenas admin pode processar solicitações de entrega-tecnica e consultor
-        if nivel in ("entrega-tecnica", "consultor") and proc_nivel != "admin":
+        # Bloqueia tentativa de aprovar/alterar solicitação para perfis administrativos ou inválidos
+        if nivel not in ("vendedor", "acessorio", "entrega-tecnica", "consultor"):
+            return False, "Perfil inválido para aprovação de auto-cadastro."
+
+        # Apenas administradores podem processar solicitações de entrega-tecnica e consultor
+        if nivel in ("entrega-tecnica", "consultor") and proc_nivel not in NIVEIS_ADMIN:
             return False, "Apenas administradores podem aprovar/recusar contas de Entrega Técnica ou Consultor."
-        if nivel in ("vendedor", "acessorio") and proc_nivel not in ("admin", "entrega-tecnica"):
+        if nivel in ("vendedor", "acessorio") and proc_nivel not in ("admin", "admin-operacional", "entrega-tecnica"):
             return False, "Sem permissão para aprovar/recusar contas."
-        if proc_nivel == "entrega-tecnica" and proc_loja and loja and proc_loja.strip().upper() != loja.strip().upper():
-            return False, "Entrega Técnica só pode aprovar cadastros da própria loja."
 
         if nivel in ("consultor", "acessorio"):
             loja = formatar_lojas_usuario(loja)
+        else:
+            loja = str(loja or "").strip()
+
+        if proc_nivel == "entrega-tecnica" and proc_loja and loja and proc_loja.strip().upper() != loja.strip().upper():
+            return False, "Entrega Técnica só pode aprovar cadastros da própria loja."
+
+        if status_acao == "aprovado" and nivel == "consultor" and not loja:
+            return False, "Selecione ao menos uma loja autorizada para o perfil Consultor."
 
         agora = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
@@ -1246,8 +1418,8 @@ def processar_solicitacao_cadastro(solic_id: int, status_acao: str, processado_p
                 )
                 novo_user_id = cur.lastrowid
                 
-                # Se for vendedor ou consultor, associa ao entregador/gerente que o aprovou
-                if nivel in ("vendedor", "consultor") and proc_nivel in ("entrega-tecnica", "admin"):
+                # Se for vendedor, associa ao entregador/gerente que o aprovou
+                if nivel == "vendedor" and proc_nivel in ("entrega-tecnica", "admin", "admin-operacional"):
                     cur.execute(
                         "INSERT INTO vendedor_gerentes (vendedor_id, gerente_id) VALUES (?, ?)",
                         (novo_user_id, proc_id)
@@ -1267,7 +1439,7 @@ def processar_solicitacao_cadastro(solic_id: int, status_acao: str, processado_p
 
         except Exception as e:
             logger.error(f"Erro ao processar solicitação de cadastro {solic_id}: {e}", exc_info=True)
-            return False, f"Erro interno de banco ao processar: {e}"
+            return False, "Erro interno de banco ao processar solicitação."
 
 
 def contar_solicitacoes_cadastro_pendentes() -> int:
@@ -1345,6 +1517,7 @@ def buscar_usuarios_para_autocomplete(termo: str) -> list[dict]:
     like = f"%{termo}%"
     mapa_tipos = {
         "admin": "Administrador",
+        "admin-operacional": "Admin Operacional",
         "vendedor": "Vendedor",
         "entrega-tecnica": "Entrega Técnica",
         "consultor": "Consultor",

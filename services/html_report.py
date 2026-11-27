@@ -39,18 +39,41 @@ def _texto_data_cabecalho(data_str: str) -> str:
         return data_str
 
 
-def _buscar_dados_relatorio(data_str: str) -> list:
+def _buscar_dados_relatorio(
+    data_str: str,
+    loja_filtro=None,
+    nome_usuario: str | None = None,
+) -> list:
+    conds = ["status = 'agendado'", "data_entrega = ?"]
+    params: list = [data_str]
+
+    if nome_usuario:
+        conds.append("UPPER(vendedor) = UPPER(?)")
+        params.append(nome_usuario)
+    elif loja_filtro is not None and loja_filtro != "":
+        if isinstance(loja_filtro, (list, tuple, set)):
+            lojas = [str(l).strip().upper() for l in loja_filtro if str(l).strip()]
+            if not lojas:
+                return []
+            ph = ",".join("?" for _ in lojas)
+            conds.append(f"UPPER(loja) IN ({ph})")
+            params.extend(lojas)
+        else:
+            conds.append("UPPER(loja) = UPPER(?)")
+            params.append(str(loja_filtro).strip())
+
+    where_sql = " AND ".join(conds)
     with get_db_conn() as conn:
         cursor = conn.cursor()
         cursor.execute(
-            """
+            f"""
             SELECT hora, veiculo, cor, chassi, proposta, vendedor, vu,
                    emplacamento, acessorios, nome, cpfcnpj, telefone, email, observacoes
             FROM   entregas
-            WHERE  status = 'agendado' AND data_entrega = ?
+            WHERE  {where_sql}
             ORDER  BY hora
             """,
-            (data_str,),
+            params,
         )
         return cursor.fetchall()
 
@@ -150,9 +173,13 @@ def _montar_linhas_tabela(dados: list) -> str:
     return "\n".join(linhas)
 
 
-def _montar_html(data_str: str) -> str:
+def _montar_html(
+    data_str: str,
+    loja_filtro=None,
+    nome_usuario: str | None = None,
+) -> str:
     cabecalho = _texto_data_cabecalho(data_str)
-    dados     = _buscar_dados_relatorio(data_str)
+    dados     = _buscar_dados_relatorio(data_str, loja_filtro=loja_filtro, nome_usuario=nome_usuario)
     linhas    = _montar_linhas_tabela(dados)
     total     = len(dados)
 

@@ -5,7 +5,7 @@ from flask import Blueprint, request, jsonify, render_template, session
 from blueprints.auth_bp import login_required, perm_required
 from core.db import get_db_conn
 from core.paths import PASTA_ARQUIVOS as PASTA_ARQ
-from core.security import autorizar_acesso_entrega, get_current_user
+from core.security import autorizar_acesso_entrega, get_current_user, resolver_escopo_usuario
 from core.text_utils import converter_data_iso_para_br
 from services.database import (
     buscar_entregas, buscar_registro_completo,
@@ -108,7 +108,7 @@ def api_vendedores_disponiveis():
     user = get_current_user() or {}
     nivel = user.get("nivel", "vendedor")
     nome = user.get("nome", "")
-    if nivel in ("admin", "consultor"):
+    if nivel in ("admin", "admin-operacional", "consultor"):
         loja = (request.args.get("loja") or "").strip()
     elif nivel == "entrega-tecnica":
         loja = (user.get("loja") or "").strip()
@@ -126,7 +126,7 @@ def api_vendedores_temporarios():
 
     user = get_current_user() or {}
     nivel = user.get("nivel", "")
-    if nivel == "admin":
+    if nivel in ("admin", "admin-operacional"):
         loja_escopo = (request.args.get("loja") or "").strip().upper() or None
     elif nivel == "entrega-tecnica":
         loja_escopo = (user.get("loja") or "").strip().upper()
@@ -183,7 +183,7 @@ def api_migrar_vendedores_temporarios():
             destino["id"], destino.get("nivel", ""), destino.get("loja", ""), loja_escopo
         ):
             return jsonify({"ok": False, "msg": "Acesso negado: conta de destino pertence a outra loja."}), 403
-    elif nivel == "admin":
+    elif nivel in ("admin", "admin-operacional"):
         loja_escopo = (body.get("loja") or "").strip().upper() or None
     else:
         return jsonify({"ok": False, "msg": "Sem permissão."}), 403
@@ -203,7 +203,7 @@ def _lojas_visiveis_ui() -> list[str]:
     """Retorna lojas disponíveis para dropdown de filtro na UI conforme o perfil."""
     user = get_current_user() or {}
     nivel = user.get("nivel", "")
-    if nivel == "admin":
+    if nivel in ("admin", "admin-operacional"):
         from services.database import get_lojas_disponiveis
         return get_lojas_disponiveis()
     if nivel in ("consultor", "acessorio"):
@@ -256,55 +256,33 @@ def api_listar():
     status      = request.args.get("status", "agendado")
     data_filtro = request.args.get("data")
     termo       = request.args.get("q")
-    mostrar_todos = request.args.get("mostrar_todos") == "1"
 
     # Convert YYYY-MM-DD → DD/MM/YYYY (input[type=date] sends ISO format)
     if data_filtro and "-" in data_filtro:
         data_filtro = converter_data_iso_para_br(data_filtro)
 
-    user = get_current_user()
-    nivel = user.get("nivel", "vendedor")
-    nome  = user.get("nome", "")
-    loja_user = (user.get("loja") or "").strip()
+    limit_raw = request.args.get("limit")
+    limit = None
+    offset = 0
+    if limit_raw is not None and str(limit_raw).strip() != "":
+        try:
+            limit = max(1, min(int(limit_raw), 1000))
+            offset = max(0, int(request.args.get("offset", 0) or 0))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "msg": "Parâmetro limit/offset inválido."}), 400
 
-    nome_usuario   = None
-    gerente_nomes  = None
-    nomes_equipe   = None
-    gerente_filtro = None
-    loja_filtro    = None
-
-    loja_filtro_url = request.args.get("loja") or None
-
-    if nivel == "admin":
-        if loja_filtro_url:
-            loja_filtro = loja_filtro_url
-    elif nivel == "entrega-tecnica":
-        # Entregador só vê entregas da própria loja (fail-closed se sem loja)
-        if not loja_user:
-            return jsonify([])
-        loja_filtro = loja_user
-    elif nivel in ("consultor", "acessorio"):
-        lojas_user = user.get("lojas")
-        if loja_filtro_url:
-            loja_req = loja_filtro_url.strip().upper()
-            if lojas_user is not None and loja_req not in lojas_user:
-                return jsonify([])
-            loja_filtro = loja_req
-        else:
-            loja_filtro = lojas_user  # None = todas, [] = nenhuma, list = especificas
-    else:
-        # Vendedor só vê as próprias entregas
-        nome_usuario = nome
+    escopo = resolver_escopo_usuario(get_current_user(), request.args.get("loja"))
+    if escopo["vazio"]:
+        return jsonify([])
 
     rows = buscar_entregas(
         status=status, data_filtro=data_filtro,
         termo_busca=termo,
-        nome_usuario=nome_usuario,
-        gerente_nomes=gerente_nomes,
-        nomes_equipe=nomes_equipe,
-        gerente_filtro=gerente_filtro,
-        loja_filtro=loja_filtro,
+        nome_usuario=escopo["nome_usuario"],
+        loja_filtro=escopo["loja_filtro"],
         ordenar_desc=(status == "entregue"),
+        limit=limit,
+        offset=offset,
     )
 
     extra_map = {}
@@ -400,27 +378,61 @@ def api_criar():
 
 
 @entregas_bp.post("/api/extrair-pdf")
+@entregas_bp.post("/api/extrair-documento")
 @perm_required("criar_entrega")
 def api_extrair_pdf():
-    """Extrai dados de Nota Fiscal (DANFE) ou Proposta em PDF para preencher o formulário."""
-    if "file" not in request.files:
-        return jsonify({"ok": False, "erro": "Nenhum arquivo enviado."}), 400
+    """Extrai dados de NF-e (arquivo PDF/XML ou XML colado) ou Proposta Comercial."""
+    body = request.get_json(silent=True) or {}
+    xml_raw = (
+        body.get("xml_texto")
+        or body.get("xml")
+        or request.form.get("xml_texto")
+        or request.form.get("xml")
+        or ""
+    ).strip()
 
-    file = request.files["file"]
-    if not (file.filename or "").lower().endswith(".pdf"):
-        return jsonify({"ok": False, "erro": "Apenas PDFs são aceitos."}), 400
+    user = get_current_user() or {}
+    loja = (
+        body.get("loja")
+        or request.form.get("loja")
+        or user.get("loja")
+        or session.get("loja")
+        or ""
+    ).strip() or None
 
-    conteudo = file.read()
-    if len(conteudo) > 15 * 1024 * 1024:
-        return jsonify({"ok": False, "erro": "Arquivo muito grande (máx. 15 MB)."}), 400
+    origem = "pdf"
+    if xml_raw:
+        if len(xml_raw.encode("utf-8", errors="ignore")) > 5 * 1024 * 1024:
+            return jsonify({"ok": False, "erro": "XML muito grande (máx. 5 MB)."}), 400
+        from services.nfe_xml_extractor import extract_data_from_nfe_xml
+        extraido = extract_data_from_nfe_xml(xml_raw, loja=loja)
+        origem = "xml"
+    else:
+        if "file" not in request.files:
+            return jsonify({"ok": False, "erro": "Envie um arquivo PDF/XML de NF-e ou cole o conteúdo XML."}), 400
 
-    from services.pdf_extractor import extract_data_from_pdf
-    extraido = extract_data_from_pdf(conteudo)
+        file = request.files["file"]
+        nome_arq = (file.filename or "").lower().strip()
+        conteudo = file.read()
+        if len(conteudo) > 15 * 1024 * 1024:
+            return jsonify({"ok": False, "erro": "Arquivo muito grande (máx. 15 MB)."}), 400
+
+        if nome_arq.endswith(".xml"):
+            from services.nfe_xml_extractor import extract_data_from_nfe_xml
+            extraido = extract_data_from_nfe_xml(conteudo, loja=loja)
+            origem = "xml"
+        elif nome_arq.endswith(".pdf"):
+            from services.pdf_extractor import extract_data_from_pdf
+            extraido = extract_data_from_pdf(conteudo, loja=loja)
+            origem = "pdf"
+        else:
+            return jsonify({"ok": False, "erro": "Formato não suportado. Envie um arquivo .pdf ou .xml."}), 400
+
     if "erro" in extraido:
         if extraido["erro"] == "scanned":
             erro_msg = (
                 "⚠️ O arquivo enviado é uma imagem/foto escaneada e não possui texto digital legível. "
-                "Por favor, faça upload de um PDF digital legível ou digite as informações manualmente."
+                "Por favor, faça upload de um PDF digital legível, envie o arquivo XML ou cole o XML manualmente."
             )
         else:
             erro_msg = extraido["erro"]
@@ -437,14 +449,19 @@ def api_extrair_pdf():
         if k in _CAMPOS_VALIDOS and (v or v == 0) and v != ""
     }
     if not campos:
-        return jsonify({"ok": False, "erro": "Nenhum campo reconhecido no PDF.", "campos": {}}), 422
+        return jsonify({"ok": False, "erro": f"Nenhum campo reconhecido no {origem.upper()}.", "campos": {}}), 422
 
-    return jsonify({"ok": True, "campos": campos})
+    return jsonify({"ok": True, "origem": origem, "campos": campos})
 
 
 @entregas_bp.post("/api/<int:id>/sobrescrever")
 @perm_required("editar_entrega")
 def api_sobrescrever(id):
+    reg = buscar_registro_completo(id)
+    if not reg:
+        return jsonify({"ok": False, "msg": "Não encontrado"}), 404
+    if not autorizar_acesso_entrega(reg, get_current_user()):
+        return jsonify({"ok": False, "msg": "Acesso negado a esta entrega"}), 403
     dados = request.get_json()
     ok, msg = atualizar_entrega_existente(dados, id)
     return jsonify({"ok": ok, "msg": msg})
@@ -453,6 +470,11 @@ def api_sobrescrever(id):
 @entregas_bp.put("/api/<int:id>")
 @perm_required("editar_entrega")
 def api_editar(id):
+    reg = buscar_registro_completo(id)
+    if not reg:
+        return jsonify({"ok": False, "msg": "Não encontrado"}), 404
+    if not autorizar_acesso_entrega(reg, get_current_user()):
+        return jsonify({"ok": False, "msg": "Acesso negado a esta entrega"}), 403
     dados = request.get_json()
     _upper_campos(dados)
     ok, msg = salvar_entrega(dados, modo="editar", id_registro=id)
@@ -517,6 +539,8 @@ def api_enviar_forms():
             return jsonify({"ok": False, "msg": "ID de entrega inválido."}), 400
         if eid not in ids_validos:
             ids_validos.append(eid)
+    if len(ids_validos) > 40:
+        return jsonify({"ok": False, "msg": "Envie no máximo 40 entregas por lote."}), 400
 
     user = get_current_user()
     for eid in ids_validos:
@@ -641,6 +665,11 @@ def api_atualizar_campo(id):
 @entregas_bp.post("/api/<int:id>/resolver")
 @perm_required("editar_entrega")
 def api_resolver_pendencias(id):
+    reg = buscar_registro_completo(id)
+    if not reg:
+        return jsonify({"ok": False, "msg": "Não encontrado"}), 404
+    if not autorizar_acesso_entrega(reg, get_current_user()):
+        return jsonify({"ok": False, "msg": "Acesso negado a esta entrega"}), 403
     from services.database import resolver_pendencias_entrega
     ok = resolver_pendencias_entrega(id)
     return jsonify({"ok": ok})
@@ -653,30 +682,20 @@ def revisoes():
 
 
 def _filtrar_rows_por_escopo(rows: list[dict], loja_param: str | None = None) -> list[dict]:
-    user = get_current_user()
-    nivel = user.get("nivel", "")
-    loja = (user.get("loja") or "").strip().upper()
-    nome = (user.get("nome") or "").strip().upper()
-
-    if nivel == "admin":
-        if loja_param:
-            return [r for r in rows if (r.get("loja") or "").strip().upper() == loja_param.strip().upper()]
+    escopo = resolver_escopo_usuario(get_current_user(), loja_param)
+    if escopo["vazio"]:
+        return []
+    if escopo["nome_usuario"]:
+        nome_up = escopo["nome_usuario"].strip().upper()
+        return [r for r in rows if (r.get("vendedor") or "").strip().upper() == nome_up]
+    lf = escopo["loja_filtro"]
+    if lf is None:
         return rows
-    if nivel == "entrega-tecnica":
-        if not loja:
-            return []
-        return [r for r in rows if (r.get("loja") or "").strip().upper() == loja]
-    if nivel in ("consultor", "acessorio"):
-        lojas_user = user.get("lojas")
-        if loja_param:
-            lp = loja_param.strip().upper()
-            if lojas_user is not None and lp not in lojas_user:
-                return []
-            return [r for r in rows if (r.get("loja") or "").strip().upper() == lp]
-        if lojas_user is None:
-            return rows
-        return [r for r in rows if (r.get("loja") or "").strip().upper() in lojas_user]
-    return [r for r in rows if (r.get("vendedor") or "").strip().upper() == nome]
+    if isinstance(lf, (list, tuple, set)):
+        lojas_set = {str(x).strip().upper() for x in lf if str(x).strip()}
+        return [r for r in rows if (r.get("loja") or "").strip().upper() in lojas_set]
+    lp = str(lf).strip().upper()
+    return [r for r in rows if (r.get("loja") or "").strip().upper() == lp]
 
 
 @entregas_bp.get("/api/revisoes-pendentes")

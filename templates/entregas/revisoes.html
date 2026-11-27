@@ -30,9 +30,9 @@
         <p class="text-sm text-slate-400">Agendamentos e entregas da loja com a revisão desmarcada.</p>
       </div>
       <div class="flex gap-2 items-center flex-wrap">
-        {% if session_nivel in ('admin', 'consultor') and lojas %}
+        {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') and lojas %}
         <select x-model="filtroLoja" @change="carregar()" style="min-width: 150px;">
-          <option value="">Todas as lojas</option>
+          <option value="">{{ 'Todas as lojas' if session_nivel in ('admin', 'admin-operacional') else 'Todas as lojas autorizadas' }}</option>
           {% for l in lojas %}
           <option value="{{ l }}">{{ l }}</option>
           {% endfor %}
@@ -57,13 +57,15 @@
           <th>Status</th>
           <th>Vendedor</th>
           <th>Acessórios</th>
+          {% if 'editar_entrega' in session_perms %}
           <th class="text-center" style="width: 150px;">Marcar Revisão</th>
+          {% endif %}
         </tr>
       </thead>
       <tbody>
         <template x-if="carregando">
           <tr>
-            <td colspan="9" class="text-center" style="padding: 24px;">
+            <td colspan="{{ 9 if 'editar_entrega' in session_perms else 8 }}" class="text-center" style="padding: 24px;">
               <span class="spinner" style="margin-right: 8px;"></span>
               <span class="text-muted">Carregando revisões pendentes...</span>
             </td>
@@ -72,7 +74,7 @@
 
         <template x-if="!carregando && rows.length === 0">
           <tr>
-            <td colspan="9" class="text-center text-muted" style="padding: 24px;">
+            <td colspan="{{ 9 if 'editar_entrega' in session_perms else 8 }}" class="text-center text-muted" style="padding: 24px;">
               Parabéns! Nenhuma revisão pendente para os veículos atuais.
             </td>
           </tr>
@@ -85,7 +87,12 @@
               <div x-text="r.data_entrega"></div>
               <div class="text-muted text-xs" x-text="r.hora"></div>
             </td>
-            <td class="font-bold text-slate-200" x-text="r.veiculo"></td>
+            <td>
+              <div class="font-bold text-slate-200" x-text="r.veiculo"></div>
+              {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') %}
+              <div class="text-muted text-xs" x-show="r.loja" x-text="'🏪 ' + r.loja"></div>
+              {% endif %}
+            </td>
             <td>
               <div x-text="r.nome"></div>
               <div class="text-muted text-xs" x-text="r.cpfcnpj || ''"></div>
@@ -102,11 +109,13 @@
             </td>
             <td x-text="r.vendedor"></td>
             <td class="text-muted text-xs" x-text="r.acessorios || '—'"></td>
+            {% if 'editar_entrega' in session_perms %}
             <td class="text-center">
               <button @click="marcarRevisaoAgendada(r.id)" class="btn btn-gold btn-sm w-full" style="padding: 4px 12px;">
                 ✔ Agendada
               </button>
             </td>
+            {% endif %}
           </tr>
         </template>
       </tbody>

@@ -19,7 +19,7 @@
         <button @click="abrirModalImportarExterno()" class="btn btn-neutral btn-sm"
                 title="Importar vendedor de outra loja por nome ou CPF">📥 Importar Vendedor de Outra Loja</button>
         {% if 'criar_vendedor' in session_perms %}
-        <button @click="abrirModalVendedor()" class="btn btn-gold btn-sm">＋ Novo Vendedor/Consultor</button>
+        <button @click="abrirModalVendedor()" class="btn btn-gold btn-sm">＋ Novo Vendedor</button>
         {% endif %}
         <button @click="abrirModal()" class="btn btn-primary">＋ Novo Contato</button>
       </div>
@@ -89,26 +89,26 @@
   <p class="text-muted text-xs" x-text="rows.length + ' contato(s) encontrado(s)'"></p>
 
 
-  <!-- ══ MODAL: Novo Vendedor/Consultor (entrega-tecnica) ═══════════════════ -->
+  <!-- ══ MODAL: Novo Vendedor (entrega-tecnica) ═══════════════════ -->
   {% if 'criar_vendedor' in session_perms %}
   <div x-show="vendedor.aberto" x-cloak class="modal-overlay" @click.self="vendedor.aberto = false">
     <div class="modal-box" style="max-width:440px;">
-      <div class="modal-title">＋ Novo Vendedor/Consultor</div>
+      <div class="modal-title">＋ Novo Vendedor</div>
       <p class="text-muted text-sm mb-4">
-        O vendedor/consultor será criado para a loja <strong>{{ session_loja or '—' }}</strong>.
+        O vendedor será criado para a loja <strong>{{ session_loja or '—' }}</strong>.
       </p>
       <form @submit.prevent="salvarVendedor()">
         <div class="form-grid mb-4">
           <div class="form-row col-span-2">
             <label>Nome Completo *</label>
-            <input type="text" x-model="vendedor.form.nome" required placeholder="Nome do vendedor/consultor"
+            <input type="text" x-model="vendedor.form.nome" required placeholder="Nome do vendedor"
                    @input="vendedor.form.login = sugerirLogin($event.target.value)">
           </div>
           <div class="form-row">
             <label>Cargo/Nível *</label>
             <select x-model="vendedor.form.nivel" required>
               <option value="vendedor">Vendedor</option>
-              <option value="consultor">Consultor</option>
+              <option value="acessorio">Vendedor de Acessórios</option>
             </select>
           </div>
           <div class="form-row">
@@ -130,13 +130,13 @@
             <input type="text" x-model="vendedor.form.login" required placeholder="nome.sobrenome">
           </div>
           <div class="form-row col-span-2">
-            <label>Senha * (mín. 6 caracteres)</label>
-            <input type="password" x-model="vendedor.form.senha" required minlength="6" placeholder="••••••••">
+            <label>Senha * (mín. 8 caracteres)</label>
+            <input type="password" x-model="vendedor.form.senha" required minlength="8" placeholder="••••••••">
           </div>
         </div>
         <div class="modal-footer">
           <button type="button" @click="vendedor.aberto = false" class="btn btn-neutral">Cancelar</button>
-          <button type="submit" class="btn btn-gold">✔ Criar Vendedor/Consultor</button>
+          <button type="submit" class="btn btn-gold">✔ Criar Vendedor</button>
         </div>
       </form>
     </div>
@@ -160,12 +160,12 @@
             <input type="text" x-model="quickUser.form.login" required placeholder="nome.sobrenome">
           </div>
           <div class="form-row col-span-2">
-            <label>Senha Inicial *</label>
-            <input type="password" x-model="quickUser.form.senha" required minlength="6" placeholder="••••••••">
+            <label>Senha Inicial * (mín. 8 caracteres)</label>
+            <input type="password" x-model="quickUser.form.senha" required minlength="8" placeholder="••••••••">
           </div>
           
-          <!-- Se for Admin, pode escolher a loja. Se for Entrega Técnica, herda de forma estática -->
-          {% if session_nivel == 'admin' %}
+          <!-- Se for Admin / Admin Operacional, pode escolher a loja. Se for Entrega Técnica, herda de forma estática -->
+          {% if session_nivel in ('admin', 'admin-operacional') %}
           <div class="form-row col-span-2">
             <label>Loja *</label>
             <select x-model="quickUser.form.loja" required>
@@ -485,10 +485,10 @@ function contatos() {
       const data = await res.json();
       if (data.ok) {
         this.vendedor.aberto = false;
-        toast('Vendedor/Consultor criado com sucesso!', 'success');
+        toast('Vendedor criado com sucesso!', 'success');
         this.carregar();
       } else {
-        toast(data.msg || 'Erro ao criar vendedor/consultor.', 'error');
+        toast(data.msg || 'Erro ao criar vendedor.', 'error');
       }
     },
 
@@ -663,8 +663,8 @@ function contatos() {
         lojas: []
       };
       
-      // Se for admin, carrega as lojas disponíveis
-      {% if session_nivel == 'admin' %}
+      // Se for admin / admin-operacional, carrega as lojas disponíveis
+      {% if session_nivel in ('admin', 'admin-operacional') %}
       this.carregarLojas();
       {% endif %}
     },

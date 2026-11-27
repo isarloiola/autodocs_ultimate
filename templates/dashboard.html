@@ -4,13 +4,13 @@
 {% block content %}
 <div x-data="dashboard()" x-init="init()">
 
-  {% if session_nivel in ('admin', 'consultor') and lojas %}
+  {% if session_nivel in ('admin', 'admin-operacional', 'consultor') and lojas %}
   <!-- Filtro de loja para admin/consultor -->
   <div class="card mb-4" style="padding: 10px 16px;">
     <div class="flex gap-3 items-center">
       <span class="text-muted text-sm">Filtrar por loja:</span>
       <select x-model="lojaFiltro" @change="init()" style="min-width:160px;">
-        <option value="">Todas as lojas</option>
+        <option value="">{{ 'Todas as lojas' if session_nivel in ('admin', 'admin-operacional') else 'Todas as lojas autorizadas' }}</option>
         {% for l in lojas %}
         <option value="{{ l }}">{{ l }}</option>
         {% endfor %}

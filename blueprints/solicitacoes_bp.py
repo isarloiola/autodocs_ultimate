@@ -1,14 +1,27 @@
 """blueprints/solicitacoes_bp.py — Gestor: confirmar/recusar solicitações de chat"""
 from flask import Blueprint, abort, request, jsonify, render_template, session
 from blueprints.auth_bp import login_required
+from core.security import get_current_user
 
 solicitacoes_bp = Blueprint("solicitacoes", __name__, url_prefix="/solicitacoes")
 
-_NIVEIS_GESTOR = ("entrega-tecnica", "admin")
+_NIVEIS_GESTOR = ("entrega-tecnica", "admin", "admin-operacional")
+_NIVEIS_ADMIN = ("admin", "admin-operacional")
+
+
+def _user_atual() -> dict:
+    user = get_current_user()
+    if user:
+        return user
+    return {
+        "nivel": session.get("nivel", ""),
+        "loja": session.get("loja", ""),
+        "nome": session.get("nome", "Sistema"),
+    }
 
 
 def _check_gestor():
-    return session.get("nivel", "") in _NIVEIS_GESTOR
+    return _user_atual().get("nivel", "") in _NIVEIS_GESTOR
 
 
 @solicitacoes_bp.get("/")
@@ -26,14 +39,19 @@ def api_listar():
         abort(403)
     from services.database import listar_agendamentos_chat
     status = request.args.get("status") or None
-    
+    user = _user_atual()
+    nivel = user.get("nivel", "")
+
     loja = None
-    if session.get("nivel") == "entrega-tecnica" and session.get("loja"):
-        loja = session.get("loja")
+    if nivel == "entrega-tecnica":
+        loja_u = (user.get("loja") or "").strip().upper()
+        if not loja_u:
+            return jsonify([])
+        loja = loja_u
     elif request.args.get("loja"):
         loja = request.args.get("loja")
-        
-    rows   = listar_agendamentos_chat(status, loja=loja)
+
+    rows = listar_agendamentos_chat(status, loja=loja)
     return jsonify(rows)
 
 
@@ -43,21 +61,26 @@ def api_count():
     if not _check_gestor():
         return jsonify({"count": 0})
     from services.database import contar_pendentes_chat
-    
+    user = _user_atual()
+    nivel = user.get("nivel", "")
+
     loja = None
-    if session.get("nivel") == "entrega-tecnica" and session.get("loja"):
-        loja = session.get("loja")
-        
+    if nivel == "entrega-tecnica":
+        loja_u = (user.get("loja") or "").strip().upper()
+        if not loja_u:
+            return jsonify({"count": 0})
+        loja = loja_u
+
     count = contar_pendentes_chat(loja=loja)
-    
-    # Se for admin, também soma os vínculos de vendedor pendentes
-    if session.get("nivel") == "admin":
+
+    # Se for admin ou admin-operacional, também soma os vínculos de vendedor pendentes
+    if nivel in _NIVEIS_ADMIN:
         from services.database import listar_solicitacoes_vinculo
         try:
             count += len(listar_solicitacoes_vinculo("pendente"))
         except Exception:
             pass
-        
+
     return jsonify({"count": count})
 
 
@@ -66,6 +89,7 @@ def api_count():
 def api_confirmar(id):
     if not _check_gestor():
         abort(403)
+    user     = _user_atual()
     dados    = request.get_json() or {}
     data     = (dados.get("data_confirmada")  or "").strip()
     hora     = (dados.get("hora_confirmada")  or "").strip()
@@ -80,15 +104,15 @@ def api_confirmar(id):
     ag = get_agendamento_chat(id)
     if not ag:
         return jsonify({"ok": False, "msg": "Solicitação não encontrada"}), 404
-    if session.get("nivel") == "entrega-tecnica":
-        loja_user = (session.get("loja") or "").strip().upper()
+    if user.get("nivel") == "entrega-tecnica":
+        loja_user = (user.get("loja") or "").strip().upper()
         loja_ag = (ag.get("loja") or "").strip().upper()
         if not loja_user or loja_user != loja_ag:
             return jsonify({"ok": False, "msg": "Sem permissão para solicitação de outra loja"}), 403
     if data != ag.get("data_desejada","") or hora != ag.get("hora_desejada",""):
         if not motivo:
             return jsonify({"ok": False, "msg": "Informe o motivo da alteração de data/hora"}), 400
-    ok = confirmar_agendamento_chat(id, session["nome"], data, hora, veiculo, motivo)
+    ok = confirmar_agendamento_chat(id, user.get("nome", "Sistema"), data, hora, veiculo, motivo)
     entrega_id = None
     if ok:
         ag_atualizado = get_agendamento_chat(id)
@@ -106,17 +130,26 @@ def api_confirmar(id):
 def api_recusar(id):
     if not _check_gestor():
         abort(403)
+    user   = _user_atual()
     dados  = request.get_json() or {}
     motivo = (dados.get("motivo") or "").strip()
-    from services.database import recusar_agendamento_chat
-    ok = recusar_agendamento_chat(id, session["nome"], motivo)
+    from services.database import get_agendamento_chat, recusar_agendamento_chat
+    ag = get_agendamento_chat(id)
+    if not ag:
+        return jsonify({"ok": False, "msg": "Solicitação não encontrada"}), 404
+    if user.get("nivel") == "entrega-tecnica":
+        loja_user = (user.get("loja") or "").strip().upper()
+        loja_ag = (ag.get("loja") or "").strip().upper()
+        if not loja_user or loja_user != loja_ag:
+            return jsonify({"ok": False, "msg": "Sem permissão para solicitação de outra loja"}), 403
+    ok = recusar_agendamento_chat(id, user.get("nome", "Sistema"), motivo)
     return jsonify({"ok": ok, "msg": "Recusado." if ok else "Erro ao recusar."})
 
 
 @solicitacoes_bp.get("/api/vinculos")
 @login_required
 def api_listar_vinculos():
-    if session.get("nivel") != "admin":
+    if _user_atual().get("nivel") not in _NIVEIS_ADMIN:
         abort(403)
     status = request.args.get("status") or None
     from services.database import listar_solicitacoes_vinculo
@@ -127,18 +160,20 @@ def api_listar_vinculos():
 @solicitacoes_bp.post("/api/vinculos/<int:id>/aprovar")
 @login_required
 def api_aprovar_vinculo(id):
-    if session.get("nivel") != "admin":
+    user = _user_atual()
+    if user.get("nivel") not in _NIVEIS_ADMIN:
         abort(403)
     from services.database import responder_solicitacao_vinculo
-    ok = responder_solicitacao_vinculo(id, "aprovado", session["nome"])
+    ok = responder_solicitacao_vinculo(id, "aprovado", user.get("nome", "Sistema"))
     return jsonify({"ok": ok, "msg": "Aprovado com sucesso." if ok else "Erro ao aprovar."})
 
 
 @solicitacoes_bp.post("/api/vinculos/<int:id>/recusar")
 @login_required
 def api_recusar_vinculo(id):
-    if session.get("nivel") != "admin":
+    user = _user_atual()
+    if user.get("nivel") not in _NIVEIS_ADMIN:
         abort(403)
     from services.database import responder_solicitacao_vinculo
-    ok = responder_solicitacao_vinculo(id, "recusado", session["nome"])
+    ok = responder_solicitacao_vinculo(id, "recusado", user.get("nome", "Sistema"))
     return jsonify({"ok": ok, "msg": "Recusado com sucesso." if ok else "Erro ao recusar."})

@@ -1,35 +1,19 @@
 """blueprints/dashboard_bp.py — Dashboard de métricas e atividade"""
-from flask import Blueprint, jsonify, request, render_template, session
+from flask import Blueprint, jsonify, request, render_template
 from blueprints.auth_bp import perm_required
-from core.security import get_current_user
+from core.security import get_current_user, resolver_escopo_usuario
 from services.database import get_metricas, get_entregas_hoje, get_logs
 from services.contacts_db import entregas_pendentes_48h
 
 dashboard_bp = Blueprint("dashboard", __name__, url_prefix="/dashboard")
 
 
-def _equipe_do_usuario() -> list | None:
-    """Mantido por compatibilidade; o filtro de entrega-tecnica é feito por loja."""
-    return None
-
-
 def _loja_filtro_do_request():
     """Admin pode filtrar por ?loja=X; entrega-tecnica é restrito à própria loja; consultor às suas lojas."""
-    user = get_current_user() or {}
-    nivel = user.get("nivel", "")
-    loja_param = (request.args.get("loja") or "").strip().upper() or None
-    if nivel == "admin":
-        return loja_param
-    if nivel == "entrega-tecnica":
-        return user.get("loja") or "__SEM_LOJA__"
-    if nivel == "consultor":
-        lojas_user = user.get("lojas")
-        if loja_param:
-            if lojas_user is not None and loja_param not in lojas_user:
-                return ["__SEM_LOJA__"]
-            return loja_param
-        return lojas_user
-    return None
+    escopo = resolver_escopo_usuario(get_current_user(), request.args.get("loja"))
+    if escopo["vazio"]:
+        return ["__SEM_LOJA__"]
+    return escopo["loja_filtro"]
 
 
 @dashboard_bp.get("/")
@@ -38,7 +22,7 @@ def pagina():
     user = get_current_user() or {}
     nivel = user.get("nivel", "")
     lojas = []
-    if nivel == "admin":
+    if nivel in ("admin", "admin-operacional"):
         from services.database import get_lojas_disponiveis
         lojas = get_lojas_disponiveis()
     elif nivel == "consultor":
@@ -54,19 +38,13 @@ def pagina():
 @dashboard_bp.get("/api/metricas")
 @perm_required("ver_dashboard")
 def api_metricas():
-    return jsonify(get_metricas(
-        nomes_equipe=_equipe_do_usuario(),
-        loja_filtro=_loja_filtro_do_request(),
-    ))
+    return jsonify(get_metricas(loja_filtro=_loja_filtro_do_request()))
 
 
 @dashboard_bp.get("/api/hoje")
 @perm_required("ver_dashboard")
 def api_hoje():
-    return jsonify(get_entregas_hoje(
-        nomes_equipe=_equipe_do_usuario(),
-        loja_filtro=_loja_filtro_do_request(),
-    ))
+    return jsonify(get_entregas_hoje(loja_filtro=_loja_filtro_do_request()))
 
 
 @dashboard_bp.get("/api/pendentes")
