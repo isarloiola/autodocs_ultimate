@@ -6,6 +6,8 @@
 {% set pode_excluir_loja = 'excluir_loja' in session_perms %}
 {% set pode_gerenciar_templates = 'gerenciar_templates' in session_perms %}
 {% set pode_sistema_backups = 'configurar_sistema' in session_perms %}
+{% set pode_gerenciar_doc_padrao = 'gerenciar_doc_padrao' in session_perms %}
+{% set pode_ver_doc_padrao = pode_gerenciar_doc_padrao or ('consultar_lojas' in session_perms) %}
 {% set modo_consulta = ('consultar_lojas' in session_perms) and not pode_configurar_lojas %}
 
 <div x-data="configPage()" x-init="init()">
@@ -26,11 +28,17 @@
               x-show="aba === 'lojas'"
               @click="ajudaTemplatesAberto = true"
               class="btn btn-gold btn-sm">❓ Ajuda (Templates &amp; Chaves)</button>
-      {% if pode_sistema_backups %}
+      {% if pode_sistema_backups or pode_ver_doc_padrao %}
       <button type="button"
               @click="aba='lojas'; carregarLojas()"
               :class="aba==='lojas' ? 'btn-primary' : 'btn-neutral'"
               class="btn btn-sm">🏢 Lojas &amp; Documentos</button>
+      <button type="button"
+              @click="aba='doc_padrao'; abrirAbaDocPadrao('GLOBAL')"
+              :class="aba==='doc_padrao' ? 'btn-primary' : 'btn-neutral'"
+              class="btn btn-sm">📄 Documento Padrão</button>
+      {% endif %}
+      {% if pode_sistema_backups %}
       <button type="button"
               @click="aba='sistema'; carregarSistema()"
               :class="aba==='sistema' ? 'btn-primary' : 'btn-neutral'"
@@ -84,9 +92,11 @@
           </button>
           <span class="font-bold text-gold" x-text="loja.nome"></span>
           <span class="text-muted text-xs"
-                x-text="loja.veiculos.length > 0 ? loja.veiculos.length + ' modelo(s)' : ''"></span>
+                x-text="(loja.veiculosCarregados ? loja.veiculos.length : loja.modelos_qtd) + ' modelo(s)'"></span>
           {% if pode_configurar_lojas or modo_consulta %}
           <div style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap;">
+            <span x-show="loja.tem_logo" class="badge" style="background:rgba(212,175,55,0.16); color:var(--jeep-gold);">🖼️ Logo OK</span>
+            <span x-show="loja.tem_doc_override" class="badge" style="background:rgba(59,130,246,0.16); color:#93c5fd;">📄 Modelo Próprio</span>
             <span x-show="loja.forms_url" class="badge badge-entregue">Forms OK</span>
             <span x-show="loja.smtp_host && loja.smtp_user" class="badge badge-agendado">SMTP OK</span>
           </div>
@@ -129,13 +139,112 @@
                        placeholder="exemplo.com.br"
                        @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
               </div>
-              <div class="form-row col-span-2">
-                <label>Nome do Aplicativo da Loja (ex: FordPass, VW Play, My Uconnect)</label>
+              <div class="form-row">
+                <label class="flex items-center gap-2 cursor-pointer" style="text-transform:none;">
+                  <input type="checkbox" x-model="loja.tem_app"
+                         :disabled="!podeConfigurarLojas || !loja.editavel"
+                         @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+                  <span>Esta loja possui aplicativo conectado</span>
+                </label>
                 <input type="text" x-model="loja.app_name"
+                       :readonly="!podeConfigurarLojas || !loja.editavel || !loja.tem_app"
+                       :class="{'opacity-60 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel || !loja.tem_app}"
+                       placeholder="Ex: FordPass, My Uconnect, Meu VW"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>Nome da Concessionária no Documento Padrão</label>
+                <input type="text" x-model="loja.nome_exibicao_doc"
                        :readonly="!podeConfigurarLojas || !loja.editavel"
                        :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
-                       placeholder="Ex: FordPass"
+                       :placeholder="loja.nome"
                        @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>Cidade do Termo (Documento Padrão)</label>
+                <input type="text" x-model="loja.cidade_doc"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="Rio de Janeiro"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>Telefone Pós-Venda (Opcional no Documento)</label>
+                <input type="text" x-model="loja.telefone_posvenda"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="(21) 0000-0000"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row col-span-2">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <label style="margin-bottom:0;">Regra de Revisão / Garantia desta Loja (Opcional — vazio herda o Template Geral)</label>
+                  <select class="text-xs" style="max-width:270px;"
+                          :disabled="!podeConfigurarLojas || !loja.editavel"
+                          @change="aplicarPresetLoja(loja, $event.target.value); $event.target.value='';">
+                    <option value="">⚡ Escolher preset de 1ª revisão...</option>
+                    <template x-for="pr in presetsRevisao" :key="'pr-loja-' + pr.id">
+                      <option :value="pr.id" x-text="pr.label"></option>
+                    </template>
+                  </select>
+                </div>
+                <textarea x-model="loja.regra_revisao"
+                          :readonly="!podeConfigurarLojas || !loja.editavel"
+                          :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                          rows="2"
+                          placeholder="Ex: Declaro estar ciente de que a 1ª Revisão será feita a cada 10.000 km ou 12 meses, o que ocorrer primeiro..."
+                          @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)"></textarea>
+              </div>
+              <div class="form-row col-span-2">
+                <label class="flex items-center gap-2 cursor-pointer" style="text-transform:none;">
+                  <input type="checkbox" x-model="loja.exibir_pesquisa_entrega"
+                         :disabled="!podeConfigurarLojas || !loja.editavel"
+                         @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+                  <span>Exibir etapa de Pesquisa de Satisfação na Entrega Digital (Tablet)</span>
+                </label>
+              </div>
+
+              <!-- Logo e Atalho Documento Padrão -->
+              <div class="form-row col-span-2 p-3 rounded border border-slate-700 bg-slate-950/60">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div class="flex items-center gap-3">
+                    <div style="width:120px; height:48px; border-radius:6px; border:1px dashed var(--border); background:#0f172a; display:flex; align-items:center; justify-content:center; overflow:hidden;">
+                      <template x-if="loja.tem_logo">
+                        <img :src="'/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/logo?v=' + (loja.logoVersao || 0)"
+                             :alt="'Logo ' + loja.nome"
+                             style="max-width:100%; max-height:100%; object-fit:contain;">
+                      </template>
+                      <template x-if="!loja.tem_logo">
+                        <span class="text-muted" style="font-size:11px;">Sem logo</span>
+                      </template>
+                    </div>
+                    <div>
+                      <div class="text-xs font-bold text-gold">🖼️ Logo da Loja (Documento Padrão &amp; Tag logo_loja)</div>
+                      <div class="text-muted" style="font-size:11px;">PNG, JPG ou WEBP até 2 MB.</div>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    {% if pode_configurar_lojas %}
+                    <input type="file" accept="image/png,image/jpeg,image/webp" style="display:none"
+                           :id="'logo-upl-' + loja.nome"
+                           @change="uploadLogoLoja(loja, $event)">
+                    <button type="button"
+                            :disabled="!loja.editavel"
+                            @click="document.getElementById('logo-upl-' + loja.nome).click()"
+                            class="btn btn-neutral btn-xs">🖼️ Enviar Logo</button>
+                    <button type="button"
+                            x-show="loja.tem_logo"
+                            :disabled="!loja.editavel"
+                            @click="removerLogoLoja(loja)"
+                            class="btn btn-danger btn-xs">🗑️ Remover Logo</button>
+                    {% endif %}
+                    <button type="button"
+                            @click="aba='doc_padrao'; abrirAbaDocPadrao(loja.nome)"
+                            class="btn btn-blue btn-xs">
+                      <span x-text="loja.tem_doc_override ? '📄 Editar Checklist Próprio' : '📄 Personalizar Checklist/Termos'"></span>
+                    </button>
+                  </div>
+                </div>
               </div>
               <div class="form-row col-span-2">
                 <label>Google Forms Submission URL</label>
@@ -256,6 +365,10 @@
                   <span x-text="veiculo.aberto ? '▼' : '▶'"></span>
                 </button>
                 <span class="font-mono text-sm" x-text="veiculo.nome"></span>
+                <span x-show="loja.regras_revisao_modelos && loja.regras_revisao_modelos[veiculo.nome.toUpperCase()]"
+                      class="badge" style="background:rgba(212,175,55,0.16); color:var(--jeep-gold); font-size:10px;">
+                  🔧 Revisão própria
+                </span>
                 <span class="text-muted text-xs"
                       x-text="veiculo.templates.length > 0 ? veiculo.templates.length + ' template(s)' : ''"></span>
                 {% if pode_gerenciar_templates %}
@@ -273,8 +386,45 @@
                 {% endif %}
               </div>
 
-              <!-- Templates do modelo -->
+              <!-- Templates e Regra de Revisão do modelo -->
               <div x-show="veiculo.aberto" style="padding:0 12px 12px 48px;">
+                {% if pode_configurar_lojas or modo_consulta %}
+                <div class="mb-3 p-2.5 rounded border border-slate-700 bg-slate-950/60">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <span class="text-xs font-bold text-gold">🔧 Regra de 1ª Revisão deste Modelo (Exceção)</span>
+                    <span class="text-xs text-muted"
+                          x-text="(loja.regras_revisao_modelos && loja.regras_revisao_modelos[veiculo.nome.toUpperCase()]) ? 'Regra específica ativa' : 'Herdando regra da loja/global'"></span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2 mb-2" x-show="podeConfigurarLojas">
+                    <select class="text-xs" style="max-width:280px;"
+                            @change="aplicarPresetModelo(veiculo, $event.target.value); $event.target.value='';">
+                      <option value="">⚡ Escolher preset de revisão...</option>
+                      <template x-for="pr in presetsRevisao" :key="'pr-mod-' + pr.id">
+                        <option :value="pr.id" x-text="pr.label"></option>
+                      </template>
+                    </select>
+                  </div>
+                  <textarea x-model="veiculo.regraRevisaoDraft"
+                            rows="2"
+                            :readonly="!podeConfigurarLojas"
+                            :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas}"
+                            placeholder="Vazio = herda a regra padrão da loja..."></textarea>
+                  {% if pode_configurar_lojas %}
+                  <div class="flex flex-wrap gap-2 mt-2">
+                    <button type="button" @click="salvarRevisaoModelo(loja, veiculo, false)"
+                            :disabled="veiculo.salvandoRevisao" class="btn btn-primary btn-xs">
+                      💾 Salvar Regra do Modelo
+                    </button>
+                    <button type="button"
+                            x-show="loja.regras_revisao_modelos && loja.regras_revisao_modelos[veiculo.nome.toUpperCase()]"
+                            @click="salvarRevisaoModelo(loja, veiculo, true)"
+                            :disabled="veiculo.salvandoRevisao" class="btn btn-neutral btn-xs">
+                      ↩️ Herdar da Loja
+                    </button>
+                  </div>
+                  {% endif %}
+                </div>
+                {% endif %}
                 <template x-if="veiculo.templates.length === 0">
                   <p class="text-muted text-xs">Nenhum template cadastrado.{% if pode_gerenciar_templates %} Faça upload de um arquivo .docx, .odt, .ods ou .xlsx.{% endif %}</p>
                 </template>
@@ -322,6 +472,314 @@
     </template>
 
   </div>
+
+  {% if pode_ver_doc_padrao %}
+  <!-- ══ ABA: Documento Padrão (Global + Personalização por Loja) ═══════ -->
+  <div x-show="aba === 'doc_padrao'" x-cloak>
+    <div class="card mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          <div class="section-title" style="margin-bottom:0;">📄 Editor do Documento Padrão (Entrega Digital)</div>
+          <p class="text-muted text-xs mt-1" style="margin-bottom:0;">
+            Defina o Template Geral usado por todas as lojas e personalize exceções para lojas específicas quando necessário.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select x-model="docPadrao.escopo" @change="trocarEscopoDocPadrao(docPadrao.escopo)" style="min-width:240px;">
+            <option value="GLOBAL">🌐 GLOBAL (Padrão de Todas as Lojas)</option>
+            <template x-for="l in lojas" :key="'dp-opt-' + l.nome">
+              <option :value="l.nome" x-text="'🏪 ' + l.nome + (l.tem_doc_override ? ' (Personalizado)' : ' (Herda Global)')"></option>
+            </template>
+          </select>
+        </div>
+      </div>
+
+      <template x-if="docPadrao.carregando">
+        <div class="text-center text-muted text-sm" style="padding:24px;">
+          <span class="spinner" style="margin-right:8px;"></span>Carregando estrutura do documento...
+        </div>
+      </template>
+
+      <template x-if="!docPadrao.carregando && docPadrao.schema">
+        <div class="space-y-4">
+
+          <!-- Banner de controle de edição quando escopo é GLOBAL -->
+          <template x-if="docPadrao.escopo === 'GLOBAL'">
+            <div class="p-3 rounded flex flex-wrap items-center justify-between gap-3"
+                 :style="docPadrao.editando ? 'background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.4);' : 'background:rgba(212,175,55,0.1); border:1px solid rgba(212,175,55,0.35);'">
+              <div class="text-xs">
+                <template x-if="!docPadrao.editando">
+                  <span>
+                    🔒 O <strong class="text-gold">Template Padrão Geral</strong> está protegido contra alterações acidentais.
+                    {% if pode_gerenciar_doc_padrao %}Clique em <em>Editar Template Geral</em> para modificar.{% endif %}
+                  </span>
+                </template>
+                {% if pode_gerenciar_doc_padrao %}
+                <template x-if="docPadrao.editando">
+                  <span>
+                    ✏️ <strong>Editando Template Padrão Geral</strong> — ao concluir, salve ou clique em <em>Cancelar Edição</em> para descartar alterações.
+                  </span>
+                </template>
+                {% endif %}
+              </div>
+              {% if pode_gerenciar_doc_padrao %}
+              <div class="flex flex-wrap gap-2">
+                <button type="button" x-show="!docPadrao.editando" @click="iniciarEdicaoDocPadrao()" class="btn btn-blue btn-xs">
+                  ✏️ Editar Template Geral
+                </button>
+                <button type="button" x-show="docPadrao.editando" @click="cancelarEdicaoDocPadrao()"
+                        :disabled="docPadrao.salvando" class="btn btn-neutral btn-xs">
+                  ✖ Cancelar Edição
+                </button>
+                <button type="button" x-show="docPadrao.editando" @click="salvarDocPadrao()"
+                        :disabled="docPadrao.salvando" class="btn btn-primary btn-xs">
+                  💾 Salvar Template Geral
+                </button>
+              </div>
+              {% else %}
+              <span class="text-xs px-2 py-0.5 rounded font-medium bg-slate-800 text-slate-300 border border-slate-600">👁️ Somente Leitura</span>
+              {% endif %}
+            </div>
+          </template>
+
+          <!-- Banner de estado de herança e edição quando escopo é uma loja -->
+          <template x-if="docPadrao.escopo !== 'GLOBAL'">
+            <div class="p-3 rounded flex flex-wrap items-center justify-between gap-3"
+                 :style="(docPadrao.usaOverride || docPadrao.editando) ? 'background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.4);' : 'background:rgba(212,175,55,0.1); border:1px solid rgba(212,175,55,0.35);'">
+              <div class="text-xs">
+                <template x-if="!docPadrao.usaOverride && !docPadrao.editando">
+                  <span>
+                    🔗 A loja <strong class="text-gold" x-text="docPadrao.escopo"></strong> está <strong>herdando o Template Geral</strong>.
+                    {% if pode_gerenciar_doc_padrao %}Clique em <em>Personalizar para esta loja</em> para editar itens/textos só dela.{% endif %}
+                  </span>
+                </template>
+                <template x-if="docPadrao.usaOverride && !docPadrao.editando">
+                  <span>
+                    🔒 A loja <strong style="color:#93c5fd;" x-text="docPadrao.escopo"></strong> possui <strong>modelo personalizado</strong> protegido (não afetado por alterações no Global).
+                  </span>
+                </template>
+                {% if pode_gerenciar_doc_padrao %}
+                <template x-if="docPadrao.editando && !docPadrao.usaOverride">
+                  <span>
+                    ✏️ Criando modelo personalizado para <strong style="color:#93c5fd;" x-text="docPadrao.escopo"></strong> — salve ou clique em <em>Cancelar Edição</em> para manter a herança Global.
+                  </span>
+                </template>
+                <template x-if="docPadrao.editando && docPadrao.usaOverride">
+                  <span>
+                    ✏️ Editando modelo personalizado de <strong style="color:#93c5fd;" x-text="docPadrao.escopo"></strong> — salve ou clique em <em>Cancelar Edição</em> para descartar alterações.
+                  </span>
+                </template>
+                {% endif %}
+              </div>
+              {% if pode_gerenciar_doc_padrao %}
+              <div class="flex flex-wrap gap-2">
+                <button type="button" x-show="!docPadrao.usaOverride && !docPadrao.editando" @click="personalizarLojaDoc()" class="btn btn-blue btn-xs">
+                  ✏️ Personalizar para esta loja
+                </button>
+                <button type="button" x-show="docPadrao.usaOverride && !docPadrao.editando" @click="iniciarEdicaoDocPadrao()" class="btn btn-blue btn-xs">
+                  ✏️ Editar Modelo da Loja
+                </button>
+                <button type="button" x-show="docPadrao.editando" @click="cancelarEdicaoDocPadrao()"
+                        :disabled="docPadrao.salvando" class="btn btn-neutral btn-xs">
+                  ✖ Cancelar Edição
+                </button>
+                <button type="button" x-show="docPadrao.editando" @click="salvarDocPadrao()"
+                        :disabled="docPadrao.salvando" class="btn btn-primary btn-xs">
+                  💾 Salvar Modelo
+                </button>
+                <button type="button" x-show="docPadrao.usaOverride" @click="restaurarLojaGlobal()"
+                        :disabled="docPadrao.salvando" class="btn btn-neutral btn-xs">
+                  ↩️ Restaurar Padrão Global
+                </button>
+              </div>
+              {% else %}
+              <span class="text-xs px-2 py-0.5 rounded font-medium bg-slate-800 text-slate-300 border border-slate-600">👁️ Somente Leitura</span>
+              {% endif %}
+            </div>
+          </template>
+
+          <!-- Cabeçalho do documento -->
+          <div class="p-3 rounded border border-slate-700 bg-slate-900/40">
+            <div class="section-title mb-2" style="font-size:13px;">🏷️ Cabeçalho do Documento</div>
+            <div class="form-grid">
+              <div class="form-row">
+                <label>Título Principal</label>
+                <input type="text" x-model="docPadrao.schema.titulo_documento" :disabled="!podeEditarDocAtual()">
+              </div>
+              <div class="form-row">
+                <label>Subtítulo</label>
+                <input type="text" x-model="docPadrao.schema.subtitulo_documento" :disabled="!podeEditarDocAtual()">
+              </div>
+            </div>
+          </div>
+
+          <!-- Grupos e itens do Checklist -->
+          <div class="p-3 rounded border border-slate-700 bg-slate-900/40 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="section-title mb-0" style="font-size:13px;">☑️ Grupos e Itens do Checklist</div>
+              {% if pode_gerenciar_doc_padrao %}
+              <button type="button" x-show="podeEditarDocAtual()" @click="adicionarGrupoChecklist()" class="btn btn-neutral btn-xs">
+                ＋ Novo Grupo
+              </button>
+              {% endif %}
+            </div>
+            <p class="text-muted text-xs" style="margin:0;">
+              Dica: use <code>{% raw %}{{ app_name }}{% endraw %}</code> em itens ligados ao aplicativo da marca e marque <strong>Só c/ App</strong> — lojas sem aplicativo ocultam o item automaticamente.
+            </p>
+
+            <template x-for="(grp, gi) in docPadrao.schema.checklist_grupos" :key="'grp-' + gi">
+              <div class="p-3 rounded border border-slate-700/80 bg-slate-950/50 space-y-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <input type="text" x-model="grp.titulo" :disabled="!podeEditarDocAtual()"
+                         class="flex-1 font-bold text-gold" placeholder="Título do grupo...">
+                  {% if pode_gerenciar_doc_padrao %}
+                  <button type="button" x-show="podeEditarDocAtual()" @click="adicionarItemChecklist(gi)" class="btn btn-neutral btn-xs">＋ Item</button>
+                  <button type="button" x-show="podeEditarDocAtual() && docPadrao.schema.checklist_grupos.length > 1"
+                          @click="removerGrupoChecklist(gi)" class="btn btn-danger btn-xs" title="Remover grupo">🗑️</button>
+                  {% endif %}
+                </div>
+
+                <div class="space-y-2 mt-2">
+                  <template x-for="(it, ii) in grp.itens" :key="'it-' + gi + '-' + ii">
+                    <div class="flex flex-wrap items-center gap-2 p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+                      <input type="text" x-model="it.label" :disabled="!podeEditarDocAtual()"
+                             style="flex:1; min-width:240px;" placeholder="Descrição do item...">
+                      <label class="flex items-center gap-1 text-xs cursor-pointer" style="text-transform:none;">
+                        <input type="checkbox" x-model="it.ativo" :disabled="!podeEditarDocAtual()"> Ativo
+                      </label>
+                      <label class="flex items-center gap-1 text-xs cursor-pointer" style="text-transform:none;" title="Pré-marcado ao clicar em Marcar Padrão OK">
+                        <input type="checkbox" x-model="it.padrao_ok" :disabled="!podeEditarDocAtual()"> Padrão OK
+                      </label>
+                      <label class="flex items-center gap-1 text-xs cursor-pointer" style="text-transform:none;" title="Exibir apenas em lojas com aplicativo ativado">
+                        <input type="checkbox" x-model="it.requer_app" :disabled="!podeEditarDocAtual()"> Só c/ App
+                      </label>
+                      {% if pode_gerenciar_doc_padrao %}
+                      <div class="flex gap-1" x-show="podeEditarDocAtual()">
+                        <button type="button" @click="moverItemChecklist(gi, ii, -1)" :disabled="ii === 0" class="btn btn-neutral btn-xs" title="Subir">↑</button>
+                        <button type="button" @click="moverItemChecklist(gi, ii, 1)" :disabled="ii === grp.itens.length - 1" class="btn btn-neutral btn-xs" title="Descer">↓</button>
+                        <button type="button" @click="removerItemChecklist(gi, ii)" class="btn btn-danger btn-xs" title="Remover item">✕</button>
+                      </div>
+                      {% endif %}
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <!-- Pesquisa de Satisfação -->
+          <div class="p-3 rounded border border-slate-700 bg-slate-900/40 space-y-3">
+            <div class="section-title mb-0" style="font-size:13px;">⭐ Pesquisa de Satisfação Padrão</div>
+
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-gold">Notas (1 a 5 ou 1 a 10)</span>
+              {% if pode_gerenciar_doc_padrao %}
+              <button type="button" x-show="podeEditarDocAtual()" @click="adicionarNotaPesquisa()" class="btn btn-neutral btn-xs">＋ Nota</button>
+              {% endif %}
+            </div>
+            <div class="space-y-2">
+              <template x-for="(n, ni) in docPadrao.schema.pesquisa_notas" :key="'pn-' + ni">
+                <div class="flex flex-wrap items-center gap-2 p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+                  <input type="text" x-model="n.label" :disabled="!podeEditarDocAtual()" style="flex:1; min-width:220px;">
+                  <select x-model.number="n.escala_max" :disabled="!podeEditarDocAtual()" style="width:110px;">
+                    <option :value="10">Nota 1–10</option>
+                    <option :value="5">Nota 1–5</option>
+                  </select>
+                  <label class="flex items-center gap-1 text-xs cursor-pointer" style="text-transform:none;">
+                    <input type="checkbox" x-model="n.ativo" :disabled="!podeEditarDocAtual()"> Ativa
+                  </label>
+                  {% if pode_gerenciar_doc_padrao %}
+                  <button type="button" x-show="podeEditarDocAtual()" @click="docPadrao.schema.pesquisa_notas.splice(ni, 1)" class="btn btn-danger btn-xs">✕</button>
+                  {% endif %}
+                </div>
+              </template>
+            </div>
+
+            <div class="flex items-center justify-between pt-2">
+              <span class="text-xs font-bold text-gold">Perguntas SIM / NÃO</span>
+              {% if pode_gerenciar_doc_padrao %}
+              <button type="button" x-show="podeEditarDocAtual()" @click="adicionarPerguntaPesquisa()" class="btn btn-neutral btn-xs">＋ Pergunta</button>
+              {% endif %}
+            </div>
+            <div class="space-y-2">
+              <template x-for="(p, pi) in docPadrao.schema.pesquisa_perguntas" :key="'pp-' + pi">
+                <div class="flex flex-wrap items-center gap-2 p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+                  <input type="text" x-model="p.label" :disabled="!podeEditarDocAtual()" style="flex:1; min-width:220px;">
+                  <label class="flex items-center gap-1 text-xs cursor-pointer" style="text-transform:none;">
+                    <input type="checkbox" x-model="p.ativo" :disabled="!podeEditarDocAtual()"> Ativa
+                  </label>
+                  {% if pode_gerenciar_doc_padrao %}
+                  <button type="button" x-show="podeEditarDocAtual()" @click="docPadrao.schema.pesquisa_perguntas.splice(pi, 1)" class="btn btn-danger btn-xs">✕</button>
+                  {% endif %}
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <!-- Cláusulas Legais -->
+          <div class="p-3 rounded border border-slate-700 bg-slate-900/40 space-y-3">
+            <div class="section-title mb-0" style="font-size:13px;">⚖️ Cláusulas e Termos Legais</div>
+            <div class="form-row">
+              <label>Emplacamento — Opção 1 (Veículo Emplacado)</label>
+              <textarea x-model="docPadrao.schema.clausulas.emplacamento_opcoes.emplacado" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Emplacamento — Opção 2 (Conta Própria)</label>
+              <textarea x-model="docPadrao.schema.clausulas.emplacamento_opcoes.conta_propria" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Emplacamento — Opção 3 (Voltará para Emplacar)</label>
+              <textarea x-model="docPadrao.schema.clausulas.emplacamento_opcoes.voltara" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Aviso Legal de Emplacamento (CTB)</label>
+              <textarea x-model="docPadrao.schema.clausulas.emplacamento_aviso_ctb" rows="3" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Declaração de Recebimento e Vistoria</label>
+              <textarea x-model="docPadrao.schema.clausulas.declaracao_recebimento" rows="3" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Cláusula Padrão de Revisão &amp; Garantia (quando a loja não define regra própria)</label>
+              <textarea x-model="docPadrao.schema.clausulas.clausula_revisao_padrao" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Cláusula LGPD</label>
+              <textarea x-model="docPadrao.schema.clausulas.clausula_lgpd" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Autorização de Uso de Imagem/Vídeo</label>
+              <textarea x-model="docPadrao.schema.clausulas.texto_uso_imagem" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+          </div>
+
+          {% if pode_gerenciar_doc_padrao %}
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <div>
+              <button type="button" x-show="docPadrao.escopo === 'GLOBAL'" @click="resetarDocPadraoGlobal()"
+                      :disabled="docPadrao.salvando" class="btn btn-neutral btn-sm">
+                ↺ Restaurar Padrão de Fábrica
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2" x-show="podeEditarDocAtual()">
+              <button type="button" @click="cancelarEdicaoDocPadrao()"
+                      :disabled="docPadrao.salvando" class="btn btn-neutral">
+                ✖ Cancelar Edição
+              </button>
+              <button type="button" @click="salvarDocPadrao()"
+                      :disabled="docPadrao.salvando" class="btn btn-primary">
+                <span x-show="docPadrao.salvando" class="spinner"></span>
+                <span x-text="docPadrao.salvando ? 'Salvando...' : (docPadrao.escopo === 'GLOBAL' ? '💾 Salvar Template Geral' : '💾 Salvar Modelo da Loja ' + docPadrao.escopo)"></span>
+              </button>
+            </div>
+          </div>
+          {% endif %}
+
+        </div>
+      </template>
+    </div>
+  </div>
+  {% endif %}
 
   {% if pode_sistema_backups %}
   <!-- ══ ABA: Sistema & Backups (Somente Admin Principal) ════════════════ -->
@@ -646,6 +1104,20 @@
             <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ acessorios }}{% endraw %}</code> / <code>{% raw %}{{ obs }}{% endraw %}</code><br><span class="text-muted">Acessórios e observações (<code>{% raw %}{{ observacoes }}{% endraw %}</code>)</span></div>
           </div>
         </div>
+
+        <div>
+          <div class="font-bold text-gold mb-2">✍️ Chaves de Assinatura, Logo &amp; Entrega Digital</div>
+          <div class="grid gap-2" style="grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));">
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ logo_loja }}{% endraw %}</code><br><span class="text-muted">Insere a imagem da logo da loja no .docx</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ assinatura_cliente }}{% endraw %}</code><br><span class="text-muted">Insere a assinatura manuscrita do cliente</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ assinatura_entregador }}{% endraw %}</code><br><span class="text-muted">Insere a assinatura do responsável pela entrega</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ loja_nome }}{% endraw %}</code> / <code>{% raw %}{{ loja_cnpj }}{% endraw %}</code> / <code>{% raw %}{{ app_name }}{% endraw %}</code><br><span class="text-muted">Dados configurados da filial</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ regra_revisao }}{% endraw %}</code><br><span class="text-muted">Cláusula de 1ª revisão resolvida (modelo → loja → global)</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ entregador }}{% endraw %}</code> / <code>{% raw %}{{ km_entrega }}{% endraw %}</code><br><span class="text-muted">Entregador e quilometragem registrada</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ data_assinatura }}{% endraw %}</code> / <code>{% raw %}{{ hora_assinatura }}{% endraw %}</code> / <code>{% raw %}{{ protocolo_assinatura }}{% endraw %}</code><br><span class="text-muted">Data, hora e protocolo da assinatura digital</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ chk_emplacado }}{% endraw %}</code> / <code>{% raw %}{{ chk_empl_proprio }}{% endraw %}</code> / <code>{% raw %}{{ chk_empl_voltar }}{% endraw %}</code><br><span class="text-muted">Marca X na opção de emplacamento escolhida</span></div>
+          </div>
+        </div>
       </div>
 
       <div class="modal-footer mt-4">
@@ -660,19 +1132,22 @@
 {% block scripts %}
 <script>
 function configPage() {
-  const podeConfigurarLojas = {{ 'true' if pode_configurar_lojas else 'false' }};
-  const podeConsultarParams = {{ 'true' if (pode_configurar_lojas or modo_consulta) else 'false' }};
-  const podeSistemaBackups = {{ 'true' if pode_sistema_backups else 'false' }};
+  const podeConfigurarLojas = {{ 'true' if 'configurar_lojas' in session_perms else 'false' }};
+  const podeConsultarParams = {{ 'true' if ('configurar_lojas' in session_perms or 'consultar_lojas' in session_perms) else 'false' }};
+  const podeSistemaBackups = {{ 'true' if 'configurar_sistema' in session_perms else 'false' }};
+  const podeGerenciarDocPadrao = {{ 'true' if 'gerenciar_doc_padrao' in session_perms else 'false' }};
   let countdownTimer = null;
 
   return {
     podeConfigurarLojas,
+    podeGerenciarDocPadrao,
     aba: 'lojas',
     salvando: false,
     testandoSmtp: false,
     fazendoBackup: false,
     smtpPassDefinida: false,
     ajudaTemplatesAberto: false,
+    presetsRevisao: [],
     form: {
       smtp_host: '', smtp_port: '',
       smtp_user: '', smtp_pass: '', smtp_from: '',
@@ -682,6 +1157,18 @@ function configPage() {
     lojas: [],
     lojasCarregadas: false,
     novaLoja: '',
+
+    // Documento Padrão
+    docPadrao: {
+      escopo: 'GLOBAL',
+      escopoAtual: 'GLOBAL',
+      carregando: false,
+      salvando: false,
+      editando: false,
+      usaOverride: false,
+      schema: null,
+      schemaOriginalJson: '',
+    },
 
     // Sistema & Backups
     backups: [],
@@ -841,19 +1328,32 @@ function configPage() {
     // ── Lojas tab ─────────────────────────────────────────────
     async carregarLojas() {
       try {
-        const reqs = [fetch('/configuracoes/lojas/api/')];
+        const reqs = [
+          fetch('/configuracoes/lojas/api/'),
+          fetch('/configuracoes/lojas/api/resumo'),
+          fetch('/configuracoes/doc-padrao/api/presets'),
+        ];
         if (podeConsultarParams) {
           reqs.push(fetch('/configuracoes/lojas/api/params'));
         }
-        const [lojasRes, paramsRes] = await Promise.all(reqs);
+        const [lojasRes, resumoRes, presetsRes, paramsRes] = await Promise.all(reqs);
         const nomes = await lojasRes.json();
+        const resumoMap = (resumoRes && resumoRes.ok) ? await resumoRes.json() : {};
+        if (presetsRes && presetsRes.ok) {
+          const pd = await presetsRes.json();
+          this.presetsRevisao = pd.presets || [];
+        }
         const paramsMap = (podeConsultarParams && paramsRes && paramsRes.ok) ? await paramsRes.json() : {};
         this.lojas = nomes.map(nome => {
-          const cfg = paramsMap[nome.toUpperCase()] || {};
+          const lojaUp = nome.toUpperCase();
+          const cfg = paramsMap[lojaUp] || {};
+          const resLoja = resumoMap[lojaUp] || {};
           return {
             nome,
             aberto: false,
             veiculos: [],
+            veiculosCarregados: false,
+            modelos_qtd: Number(resLoja.modelos_qtd ?? cfg.modelos_qtd ?? 0),
             novoVeiculo: '',
             cnpj: cfg.cnpj || '',
             dominio: cfg.dominio || '',
@@ -867,6 +1367,16 @@ function configPage() {
             smtp_from: cfg.smtp_from || '',
             smtp_nome: cfg.smtp_nome || '',
             app_name: cfg.app_name || '',
+            tem_app: Boolean(cfg.tem_app),
+            nome_exibicao_doc: cfg.nome_exibicao_doc || '',
+            cidade_doc: cfg.cidade_doc || '',
+            regra_revisao: cfg.regra_revisao || '',
+            regras_revisao_modelos: cfg.regras_revisao_modelos || {},
+            telefone_posvenda: cfg.telefone_posvenda || '',
+            exibir_pesquisa_entrega: cfg.exibir_pesquisa_entrega !== false,
+            tem_logo: Boolean(cfg.tem_logo || resLoja.tem_logo),
+            tem_doc_override: Boolean(cfg.tem_doc_override),
+            logoVersao: Date.now(),
             editavel: false,
           };
         });
@@ -894,7 +1404,13 @@ function configPage() {
             smtp_pass: loja.smtp_pass,
             smtp_from: loja.smtp_from,
             smtp_nome: loja.smtp_nome,
-            app_name: loja.app_name
+            app_name: loja.app_name,
+            tem_app: Boolean(loja.tem_app),
+            nome_exibicao_doc: loja.nome_exibicao_doc,
+            cidade_doc: loja.cidade_doc,
+            regra_revisao: loja.regra_revisao,
+            telefone_posvenda: loja.telefone_posvenda,
+            exibir_pesquisa_entrega: Boolean(loja.exibir_pesquisa_entrega)
           })
         });
         const data = await res.json();
@@ -912,6 +1428,280 @@ function configPage() {
       }
     },
 
+    async uploadLogoLoja(loja, e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const fd = new FormData();
+      fd.append('logo', file);
+      try {
+        const res = await fetch('/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/logo', {
+          method: 'POST',
+          headers: { 'X-CSRFToken': csrfToken() },
+          body: fd,
+        });
+        const data = await res.json();
+        if (data.ok) {
+          loja.tem_logo = true;
+          loja.logoVersao = Date.now();
+          toast(data.msg || 'Logo atualizada!', 'success');
+        } else {
+          toast(data.msg || 'Erro ao enviar logo.', 'error');
+        }
+      } catch(err) {
+        toast('Erro de rede ao enviar logo.', 'error');
+      } finally {
+        e.target.value = '';
+      }
+    },
+
+    async removerLogoLoja(loja) {
+      if (!confirm('Remover a logo da loja "' + loja.nome + '"?')) return;
+      try {
+        const res = await fetch('/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/logo', {
+          method: 'DELETE',
+          headers: { 'X-CSRFToken': csrfToken() },
+        });
+        const data = await res.json();
+        if (data.ok) {
+          loja.tem_logo = false;
+          toast(data.msg || 'Logo removida.', 'success');
+        } else {
+          toast(data.msg || 'Erro ao remover logo.', 'error');
+        }
+      } catch(err) {
+        toast('Erro de rede ao remover logo.', 'error');
+      }
+    },
+
+    // ── Aba Documento Padrão (Global + Loja) ──────────────────
+    async abrirAbaDocPadrao(escopo = 'GLOBAL') {
+      this.docPadrao.escopo = escopo || 'GLOBAL';
+      await this.carregarDocPadrao(this.docPadrao.escopo);
+    },
+
+    podeEditarDocAtual() {
+      return Boolean(this.podeGerenciarDocPadrao && this.docPadrao.editando && this.docPadrao.schema);
+    },
+
+    temAlteracoesDocPadrao() {
+      return Boolean(
+        this.docPadrao.schema &&
+        this.docPadrao.schemaOriginalJson &&
+        JSON.stringify(this.docPadrao.schema) !== this.docPadrao.schemaOriginalJson
+      );
+    },
+
+    iniciarEdicaoDocPadrao() {
+      if (!this.podeGerenciarDocPadrao || !this.docPadrao.schema) return;
+      this.docPadrao.schemaOriginalJson = JSON.stringify(this.docPadrao.schema);
+      this.docPadrao.editando = true;
+      const alvo = this.docPadrao.escopo === 'GLOBAL'
+        ? 'Template Padrão Geral'
+        : ('modelo da loja ' + this.docPadrao.escopo);
+      toast('Edição liberada para ' + alvo + '. Salve ou cancele ao concluir.', 'info');
+    },
+
+    cancelarEdicaoDocPadrao() {
+      if (!this.docPadrao.editando) return;
+      if (this.temAlteracoesDocPadrao() && !confirm('Descartar as alterações não salvas no Documento Padrão?')) {
+        return;
+      }
+      if (this.docPadrao.schemaOriginalJson) {
+        try {
+          this.docPadrao.schema = JSON.parse(this.docPadrao.schemaOriginalJson);
+        } catch (e) {}
+      }
+      this.docPadrao.editando = false;
+      toast('Edição cancelada. Alterações não salvas foram descartadas.', 'info');
+    },
+
+    async trocarEscopoDocPadrao(novoEscopo) {
+      const destino = novoEscopo || 'GLOBAL';
+      if (destino === this.docPadrao.escopoAtual) return;
+      if (this.docPadrao.editando && this.temAlteracoesDocPadrao()) {
+        if (!confirm('Existem alterações não salvas no Documento Padrão. Descartar e trocar de escopo?')) {
+          this.docPadrao.escopo = this.docPadrao.escopoAtual;
+          return;
+        }
+      }
+      await this.carregarDocPadrao(destino);
+    },
+
+    async carregarDocPadrao(escopo) {
+      this.docPadrao.escopo = escopo || 'GLOBAL';
+      this.docPadrao.editando = false;
+      this.docPadrao.carregando = true;
+      try {
+        const url = this.docPadrao.escopo === 'GLOBAL'
+          ? '/configuracoes/doc-padrao/api/global'
+          : '/configuracoes/doc-padrao/api/loja/' + encodeURIComponent(this.docPadrao.escopo);
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          toast(data.msg || 'Erro ao carregar documento padrão.', 'error');
+          return;
+        }
+        this.docPadrao.escopoAtual = this.docPadrao.escopo;
+        if (this.docPadrao.escopo === 'GLOBAL') {
+          this.docPadrao.usaOverride = false;
+          this.docPadrao.schema = data.schema;
+        } else {
+          this.docPadrao.usaOverride = Boolean(data.usa_override);
+          this.docPadrao.schema = data.raw_efetivo;
+        }
+        this.docPadrao.schemaOriginalJson = JSON.stringify(this.docPadrao.schema || null);
+      } catch(e) {
+        toast('Erro de rede ao carregar documento padrão.', 'error');
+      } finally {
+        this.docPadrao.carregando = false;
+      }
+    },
+
+    personalizarLojaDoc() {
+      this.iniciarEdicaoDocPadrao();
+    },
+
+    async restaurarLojaGlobal() {
+      const lojaNome = this.docPadrao.escopo;
+      if (!confirm('Remover personalização de "' + lojaNome + '" e voltar a herdar o Template Geral?')) return;
+      this.docPadrao.salvando = true;
+      try {
+        const res = await fetch('/configuracoes/doc-padrao/api/loja/' + encodeURIComponent(lojaNome), {
+          method: 'DELETE',
+          headers: { 'X-CSRFToken': csrfToken() },
+        });
+        const data = await res.json();
+        if (data.ok) {
+          const item = this.lojas.find(l => l.nome === lojaNome);
+          if (item) item.tem_doc_override = false;
+          toast(data.msg || 'Loja restaurada ao padrão global.', 'success');
+          await this.carregarDocPadrao(lojaNome);
+        } else {
+          toast(data.msg || 'Erro ao restaurar loja.', 'error');
+        }
+      } finally {
+        this.docPadrao.salvando = false;
+      }
+    },
+
+    async salvarDocPadrao() {
+      if (!this.docPadrao.schema) return;
+      this.docPadrao.salvando = true;
+      try {
+        const ehGlobal = this.docPadrao.escopo === 'GLOBAL';
+        const url = ehGlobal
+          ? '/configuracoes/doc-padrao/api/global'
+          : '/configuracoes/doc-padrao/api/loja/' + encodeURIComponent(this.docPadrao.escopo);
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify(this.docPadrao.schema),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          if (ehGlobal) {
+            this.docPadrao.schema = data.schema;
+          } else {
+            this.docPadrao.usaOverride = true;
+            this.docPadrao.schema = data.config.raw_efetivo;
+            const item = this.lojas.find(l => l.nome === this.docPadrao.escopo);
+            if (item) item.tem_doc_override = true;
+          }
+          this.docPadrao.schemaOriginalJson = JSON.stringify(this.docPadrao.schema);
+          this.docPadrao.editando = false;
+          toast(data.msg || 'Documento padrão salvo!', 'success');
+        } else {
+          toast(data.msg || 'Erro ao salvar documento padrão.', 'error');
+        }
+      } catch(e) {
+        toast('Erro de rede ao salvar documento padrão.', 'error');
+      } finally {
+        this.docPadrao.salvando = false;
+      }
+    },
+
+    async resetarDocPadraoGlobal() {
+      if (!confirm('Restaurar o Template Padrão Geral para os itens e textos originais de fábrica?')) return;
+      this.docPadrao.salvando = true;
+      try {
+        const res = await fetch('/configuracoes/doc-padrao/api/global/reset', {
+          method: 'POST',
+          headers: { 'X-CSRFToken': csrfToken() },
+        });
+        const data = await res.json();
+        if (data.ok) {
+          this.docPadrao.schema = data.schema;
+          this.docPadrao.schemaOriginalJson = JSON.stringify(data.schema);
+          this.docPadrao.editando = false;
+          toast(data.msg || 'Padrão de fábrica restaurado.', 'success');
+        } else {
+          toast(data.msg || 'Erro ao restaurar.', 'error');
+        }
+      } finally {
+        this.docPadrao.salvando = false;
+      }
+    },
+
+    adicionarGrupoChecklist() {
+      if (!this.docPadrao.schema) return;
+      const n = this.docPadrao.schema.checklist_grupos.length + 1;
+      this.docPadrao.schema.checklist_grupos.push({
+        id: 'grupo_' + Date.now(),
+        titulo: n + '. Novo Grupo',
+        itens: [{ id: 'item_' + Date.now(), label: 'Novo item de conferência', padrao_ok: true, ativo: true, requer_app: false }],
+      });
+    },
+
+    removerGrupoChecklist(gi) {
+      if (!this.docPadrao.schema) return;
+      if (this.docPadrao.schema.checklist_grupos.length <= 1) return;
+      this.docPadrao.schema.checklist_grupos.splice(gi, 1);
+    },
+
+    adicionarItemChecklist(gi) {
+      const grp = this.docPadrao.schema?.checklist_grupos?.[gi];
+      if (!grp) return;
+      grp.itens.push({
+        id: 'item_' + Date.now() + '_' + grp.itens.length,
+        label: '',
+        padrao_ok: true,
+        ativo: true,
+        requer_app: false,
+      });
+    },
+
+    removerItemChecklist(gi, ii) {
+      const grp = this.docPadrao.schema?.checklist_grupos?.[gi];
+      if (!grp) return;
+      grp.itens.splice(ii, 1);
+    },
+
+    moverItemChecklist(gi, ii, delta) {
+      const itens = this.docPadrao.schema?.checklist_grupos?.[gi]?.itens;
+      if (!itens) return;
+      const dest = ii + delta;
+      if (dest < 0 || dest >= itens.length) return;
+      const [item] = itens.splice(ii, 1);
+      itens.splice(dest, 0, item);
+    },
+
+    adicionarNotaPesquisa() {
+      this.docPadrao.schema?.pesquisa_notas?.push({
+        id: 'nota_' + Date.now(),
+        label: 'Nova avaliação',
+        escala_max: 10,
+        ativo: true,
+      });
+    },
+
+    adicionarPerguntaPesquisa() {
+      this.docPadrao.schema?.pesquisa_perguntas?.push({
+        id: 'perg_' + Date.now(),
+        label: 'Nova pergunta SIM/NÃO?',
+        ativo: true,
+      });
+    },
+
     async criarLoja() {
       const nome = this.novaLoja.trim().toUpperCase();
       if (!nome) { toast('Informe o nome da loja.', 'error'); return; }
@@ -923,11 +1713,14 @@ function configPage() {
       const data = await res.json();
       if (data.ok) {
         this.lojas.push({
-          nome: data.nome, aberto: false, veiculos: [], novoVeiculo: '',
+          nome: data.nome, aberto: false, veiculos: [], veiculosCarregados: false, modelos_qtd: 0, novoVeiculo: '',
           cnpj: '', dominio: '', forms_url: '', forms_mapping: '',
           smtp_host: '', smtp_port: '', smtp_user: '', smtp_pass: '',
           smtp_pass_definida: false, smtp_from: '', smtp_nome: '',
-          app_name: 'App Cliente', editavel: false,
+          app_name: 'App Cliente', tem_app: false,
+          nome_exibicao_doc: '', cidade_doc: '', regra_revisao: '', regras_revisao_modelos: {}, telefone_posvenda: '',
+          exibir_pesquisa_entrega: true, tem_logo: false, tem_doc_override: false,
+          logoVersao: Date.now(), editavel: false,
         });
         this.lojas.sort((a, b) => a.nome.localeCompare(b.nome));
         this.novaLoja = '';
@@ -1044,7 +1837,56 @@ function configPage() {
     async carregarVeiculos(loja) {
       const res   = await fetch('/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/veiculos');
       const nomes = await res.json();
-      loja.veiculos = nomes.map(nome => ({ nome, aberto: false, templates: [] }));
+      const mapMod = loja.regras_revisao_modelos || {};
+      loja.veiculos = nomes.map(nome => ({
+        nome,
+        aberto: false,
+        templates: [],
+        regraRevisaoDraft: mapMod[nome.toUpperCase()] || '',
+        salvandoRevisao: false,
+      }));
+      loja.veiculosCarregados = true;
+      loja.modelos_qtd = loja.veiculos.length;
+    },
+
+    aplicarPresetLoja(loja, presetId) {
+      if (!presetId) return;
+      const pr = this.presetsRevisao.find(p => p.id === presetId);
+      if (!pr) return;
+      loja.regra_revisao = pr.texto;
+      if (this.podeConfigurarLojas && loja.editavel) {
+        this.salvarLojaParams(loja);
+      }
+    },
+
+    aplicarPresetModelo(veiculo, presetId) {
+      if (!presetId) return;
+      const pr = this.presetsRevisao.find(p => p.id === presetId);
+      if (pr) veiculo.regraRevisaoDraft = pr.texto;
+    },
+
+    async salvarRevisaoModelo(loja, veiculo, limpar = false) {
+      veiculo.salvandoRevisao = true;
+      try {
+        const regra = limpar ? '' : (veiculo.regraRevisaoDraft || '').trim();
+        const res = await fetch('/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/revisao-modelo', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({ veiculo: veiculo.nome, regra }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          loja.regras_revisao_modelos = data.regras_revisao_modelos || {};
+          veiculo.regraRevisaoDraft = loja.regras_revisao_modelos[veiculo.nome.toUpperCase()] || '';
+          toast(data.msg || 'Regra do modelo atualizada.', 'success');
+        } else {
+          toast(data.msg || 'Erro ao salvar regra do modelo.', 'error');
+        }
+      } catch(e) {
+        toast('Erro de rede ao salvar regra do modelo.', 'error');
+      } finally {
+        veiculo.salvandoRevisao = false;
+      }
     },
 
     async criarVeiculo(loja) {
@@ -1057,8 +1899,10 @@ function configPage() {
       });
       const data = await res.json();
       if (data.ok) {
-        loja.veiculos.push({ nome: data.nome, aberto: false, templates: [] });
+        loja.veiculos.push({ nome: data.nome, aberto: false, templates: [], regraRevisaoDraft: '', salvandoRevisao: false });
         loja.veiculos.sort((a, b) => a.nome.localeCompare(b.nome));
+        loja.veiculosCarregados = true;
+        loja.modelos_qtd = loja.veiculos.length;
         loja.novoVeiculo = '';
         toast('Modelo "' + data.nome + '" adicionado.', 'success');
       } else {
@@ -1075,6 +1919,7 @@ function configPage() {
       const data = await res.json();
       if (data.ok) {
         loja.veiculos = loja.veiculos.filter(v => v.nome !== veiculo.nome);
+        loja.modelos_qtd = loja.veiculos.length;
         toast('Modelo excluído.', 'success');
       } else {
         toast(data.msg || 'Erro ao excluir modelo.', 'error');

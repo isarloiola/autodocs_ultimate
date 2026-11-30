@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Entrega Digital #{{ entrega.id }} — AutoDocs</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/entrega_digital.css') }}">
+</head>
+<body>
+  <div id="ed-app" data-entrega-id="{{ entrega.id }}" data-modo="{{ modo_inicial }}">
+
+    <header class="ed-topbar">
+      <div class="ed-brand">
+        <img id="ed-logo-img" class="ed-logo ed-hidden" src="" alt="Logo da loja">
+        <div>
+          <div id="ed-store-name" class="ed-brand-title">Entrega Digital</div>
+          <div id="ed-store-sub" class="ed-brand-sub">Carregando...</div>
+        </div>
+      </div>
+      <button type="button" id="btn-voltar-painel" class="ed-btn ed-btn-neutral ed-btn-sm">
+        ← Voltar ao Painel
+      </button>
+    </header>
+
+    <main class="ed-container">
+      <div id="ed-loading" class="ed-card" style="text-align:center; padding:36px;">
+        Carregando dados da entrega e modelo da loja...
+      </div>
+
+      <div id="ed-workspace" class="ed-hidden">
+
+        <!-- Banner Modo Posterior -->
+        <div id="ed-posterior-banner" class="ed-banner ed-banner-info ed-hidden">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+            <div>
+              <strong>📋 Preenchimento Posterior:</strong> O Termo Assinado original do cliente permanece intacto e imutável.
+              Ao salvar abaixo, o sistema gera o Complemento Posterior e atualiza o Dossiê Completo.
+            </div>
+            <button type="button" id="btn-mudar-para-nova-assinatura" class="ed-btn ed-btn-neutral ed-btn-sm">
+              ✍️ Coletar Nova Assinatura (v2)
+            </button>
+          </div>
+        </div>
+
+        <!-- Resumo Fixo da Entrega -->
+        <section class="ed-summary" aria-label="Resumo do veículo e cliente">
+          <div>
+            <div class="ed-summary-label">Cliente</div>
+            <div id="ed-sum-cliente" class="ed-summary-val">—</div>
+          </div>
+          <div>
+            <div class="ed-summary-label">CPF / CNPJ</div>
+            <div id="ed-sum-cpf" class="ed-summary-val">—</div>
+          </div>
+          <div>
+            <div class="ed-summary-label">Veículo / Cor</div>
+            <div id="ed-sum-veiculo" class="ed-summary-val">—</div>
+          </div>
+          <div>
+            <div class="ed-summary-label">Chassi</div>
+            <div id="ed-sum-chassi" class="ed-summary-val" style="font-family:monospace;">—</div>
+          </div>
+          <div>
+            <div class="ed-summary-label">Placa / VU</div>
+            <div id="ed-sum-placa" class="ed-summary-val">—</div>
+          </div>
+          <div>
+            <div class="ed-summary-label">Vendedor</div>
+            <div id="ed-sum-vendedor" class="ed-summary-val">—</div>
+          </div>
+        </section>
+
+        <!-- Stepper -->
+        <nav id="ed-stepper" class="ed-stepper" aria-label="Etapas da Entrega Digital">
+          <button type="button" id="step-btn-1" class="ed-step-btn active">1. Checklist</button>
+          <button type="button" id="step-btn-2" class="ed-step-btn">2. Pesquisa</button>
+          <button type="button" id="step-btn-3" class="ed-step-btn">3. Assinatura (Obrigatória)</button>
+        </nav>
+
+        <!-- ══ ETAPA 1: CHECKLIST ═══════════════════════════════════ -->
+        <section id="ed-step-1" aria-labelledby="titulo-step-1">
+          <div class="ed-card">
+            <h2 id="titulo-step-1" class="ed-card-title">
+              <span>📋 1. Vistoria de Saída e Dados do Ato</span>
+              <button type="button" id="btn-marcar-padrao-ok" class="ed-btn ed-btn-neutral ed-btn-sm">
+                ✔️ Marcar Padrão OK
+              </button>
+            </h2>
+
+            <div class="ed-grid-2" style="margin-bottom:14px;">
+              <div class="ed-field">
+                <label for="ed-km-input">Quilometragem (KM) na Entrega</label>
+                <input id="ed-km-input" type="text" class="ed-input" inputmode="numeric" placeholder="0">
+              </div>
+              <div class="ed-field">
+                <label for="ed-rodas-select">Tipo de Rodas (Opcional)</label>
+                <select id="ed-rodas-select" class="ed-select">
+                  <option value="">Não especificar</option>
+                  <option value="liga_leve">Liga-Leve</option>
+                  <option value="calotas">Calotas</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="ed-field" style="margin-bottom:14px;">
+              <label>Situação do Emplacamento *</label>
+              <div id="ed-empl-opcoes" class="ed-radio-group"></div>
+            </div>
+          </div>
+
+          <div id="ed-app-card" class="ed-card ed-hidden">
+            <h3 id="ed-app-title" class="ed-card-title">📱 Aplicativo Conectado</h3>
+            <div id="ed-app-opcoes" class="ed-radio-group"></div>
+          </div>
+
+          <div class="ed-card">
+            <h3 class="ed-card-title">
+              <span>🔧 Regra de 1ª Revisão / Garantia deste Veículo</span>
+              <span id="ed-revisao-origem" style="font-size:0.78rem; color:var(--ed-muted); font-weight:600;"></span>
+            </h3>
+            <div class="ed-field" style="margin-bottom:10px;">
+              <label for="ed-revisao-preset">Trocar rapidamente por outro plano (se versão diferenciada)</label>
+              <select id="ed-revisao-preset" class="ed-select">
+                <option value="">Manter regra atual...</option>
+              </select>
+            </div>
+            <div class="ed-field">
+              <label for="ed-revisao-input">Texto que constará no Termo Assinado</label>
+              <textarea id="ed-revisao-input" class="ed-textarea" rows="3"></textarea>
+            </div>
+          </div>
+
+          <div class="ed-card">
+            <h3 class="ed-card-title">☑️ Itens do Checklist</h3>
+            <div id="ed-checklist-grupos"></div>
+
+            <div class="ed-field" style="margin-top:12px;">
+              <label for="ed-ressalvas-input">Ressalvas / Observações da Vistoria</label>
+              <textarea id="ed-ressalvas-input" class="ed-textarea"
+                        placeholder="Deixe em branco se não houver ressalvas na entrega..."></textarea>
+            </div>
+          </div>
+
+          <div id="ed-extras-box" class="ed-card ed-hidden">
+            <h3 class="ed-card-title">📎 Anexar Templates da Loja ao PDF Assinado (Opcional)</h3>
+            <div id="ed-extras-list" class="ed-grid-2"></div>
+          </div>
+
+          <div class="ed-actions">
+            <button type="button" id="btn-chk-rascunho" class="ed-btn ed-btn-neutral">💾 Salvar Rascunho</button>
+            <div class="ed-actions-right">
+              <button type="button" id="btn-pular-checklist" class="ed-btn ed-btn-warn">⏭️ Pular Checklist</button>
+              <button type="button" id="btn-chk-avancar" class="ed-btn ed-btn-gold">Continuar →</button>
+              <button type="button" id="btn-chk-salvar-posterior" class="ed-btn ed-btn-green ed-hidden">
+                💾 Salvar Checklist e Gerar Dossiê
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ══ ETAPA 2: PESQUISA DE SATISFAÇÃO ═════════════════════ -->
+        <section id="ed-step-2" class="ed-hidden" aria-labelledby="titulo-step-2">
+          <div class="ed-card">
+            <h2 id="titulo-step-2" class="ed-card-title">⭐ 2. Pesquisa de Satisfação do Cliente</h2>
+            <div id="ed-pesquisa-notas"></div>
+            <div id="ed-pesquisa-perguntas" class="ed-grupo-box" style="margin-top:12px;"></div>
+            <div class="ed-field" style="margin-top:12px;">
+              <label for="ed-pesquisa-comentario">Sugestões ou Comentários (Opcional)</label>
+              <textarea id="ed-pesquisa-comentario" class="ed-textarea" placeholder="Espaço livre para o cliente..."></textarea>
+            </div>
+            <label class="ed-radio-card" style="margin-top:14px;">
+              <input type="checkbox" id="ed-autoriza-imagem-2">
+              <div>
+                <div style="font-weight:700; font-size:0.9rem;">📸 Autorização de Uso de Imagem / Vídeo</div>
+                <div id="ed-txt-uso-imagem-2" style="font-size:0.82rem; color:var(--ed-muted); margin-top:2px;"></div>
+              </div>
+            </label>
+          </div>
+
+          <div class="ed-actions">
+            <button type="button" id="btn-pesq-voltar" class="ed-btn ed-btn-neutral">← Voltar</button>
+            <div class="ed-actions-right">
+              <button type="button" id="btn-pular-pesquisa" class="ed-btn ed-btn-warn">⏭️ Pular Pesquisa</button>
+              <button type="button" id="btn-pesq-avancar" class="ed-btn ed-btn-gold">Ir para Assinatura →</button>
+              <button type="button" id="btn-pesq-salvar-posterior" class="ed-btn ed-btn-green ed-hidden">
+                💾 Salvar Pesquisa e Gerar Dossiê
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ══ ETAPA 3: CONFERÊNCIA E ASSINATURA (OBRIGATÓRIA) ══════ -->
+        <section id="ed-step-3" class="ed-hidden" aria-labelledby="titulo-step-3">
+          <div class="ed-card">
+            <h2 id="titulo-step-3" class="ed-card-title">
+              <span>📄 3. Conferência do Termo</span>
+              <button type="button" id="btn-atualizar-preview" class="ed-btn ed-btn-neutral ed-btn-sm">
+                🔄 Atualizar Pré-visualização
+              </button>
+            </h2>
+            <div id="ed-preview-container" class="ed-preview-box"></div>
+          </div>
+
+          <div id="ed-uso-img-step3-box" class="ed-card ed-hidden">
+            <label class="ed-radio-card">
+              <input type="checkbox" id="ed-autoriza-imagem-3">
+              <div>
+                <div style="font-weight:700; font-size:0.9rem;">📸 Autorização de Uso de Imagem / Vídeo</div>
+                <div id="ed-txt-uso-imagem-3" style="font-size:0.82rem; color:var(--ed-muted); margin-top:2px;"></div>
+              </div>
+            </label>
+          </div>
+
+          <div class="ed-card">
+            <h3 class="ed-card-title">✍️ Assinatura Obrigatória do Cliente</h3>
+
+            <label class="ed-radio-card" style="margin-bottom:14px;">
+              <input type="checkbox" id="ed-aceite-cliente">
+              <span style="font-weight:700;">
+                Declaro que li, conferi os dados do veículo e concordo integralmente com os termos apresentados acima.
+              </span>
+            </label>
+
+            <div class="flex" style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+              <span style="font-size:0.86rem; color:var(--ed-muted);">Assine com o dedo ou caneta dentro do quadro branco:</span>
+              <div style="display:flex; gap:8px;">
+                <button type="button" id="btn-ampliar-cliente" class="ed-btn ed-btn-neutral ed-btn-sm">⛶ Ampliar</button>
+                <button type="button" id="btn-limpar-cliente" class="ed-btn ed-btn-neutral ed-btn-sm">🧹 Limpar</button>
+              </div>
+            </div>
+
+            <div id="ed-wrap-cliente" class="ed-pad-wrap">
+              <canvas id="ed-canvas-cliente" class="ed-pad-canvas"></canvas>
+              <div id="ed-hint-cliente" class="ed-pad-hint">Assinatura obrigatória do cliente aqui</div>
+            </div>
+          </div>
+
+          <div class="ed-card">
+            <h3 class="ed-card-title">🧑‍🔧 Responsável pela Entrega (Opcional)</h3>
+            <div id="ed-opcoes-ass-salva" class="ed-hidden" style="margin-bottom:10px;">
+              <label class="ed-radio-card">
+                <input type="checkbox" id="ed-usar-ass-salva">
+                <span>Usar minha assinatura já salva no perfil</span>
+              </label>
+            </div>
+
+            <div id="ed-pad-ent-container">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <span style="font-size:0.84rem; color:var(--ed-muted);">Assinatura do entregador:</span>
+                <button type="button" id="btn-limpar-entregador" class="ed-btn ed-btn-neutral ed-btn-sm">🧹 Limpar</button>
+              </div>
+              <div id="ed-wrap-entregador" class="ed-pad-wrap">
+                <canvas id="ed-canvas-entregador" class="ed-pad-canvas" style="height:150px;"></canvas>
+                <div id="ed-hint-entregador" class="ed-pad-hint">Assinatura do entregador (opcional)</div>
+              </div>
+              <label class="ed-radio-card" style="margin-top:10px;">
+                <input type="checkbox" id="ed-salvar-ass-perfil">
+                <span>Salvar esta assinatura no meu perfil para próximas entregas</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="ed-actions">
+            <button type="button" id="btn-sig-voltar" class="ed-btn ed-btn-neutral">← Voltar</button>
+            <button type="button" id="btn-finalizar-assinatura" class="ed-btn ed-btn-green" disabled>
+              ✅ Finalizar e Salvar Documento Assinado
+            </button>
+          </div>
+        </section>
+
+        <!-- ══ ETAPA 4: CONCLUÍDO ═══════════════════════════════════ -->
+        <section id="ed-step-4" class="ed-hidden" aria-labelledby="ed-done-titulo">
+          <div class="ed-card">
+            <h2 id="ed-done-titulo" class="ed-card-title" style="color:#86efac;">✅ Documento Finalizado!</h2>
+            <div class="ed-banner ed-banner-ok">
+              <div><strong>Protocolo:</strong> <span id="ed-done-protocolo" style="font-family:monospace;"></span></div>
+              <div style="margin-top:4px; word-break:break-all;"><strong>Integridade SHA-256:</strong> <span id="ed-done-sha" style="font-family:monospace; font-size:0.8rem;"></span></div>
+            </div>
+
+            <div style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+              <a id="ed-done-download" href="#" class="ed-btn ed-btn-gold">📥 Baixar PDF Salvo</a>
+              <a id="ed-done-view" href="#" target="_blank" rel="noopener" class="ed-btn ed-btn-blue">👁️ Visualizar / Imprimir PDF</a>
+              <button type="button" id="btn-done-entregar" class="ed-btn ed-btn-green ed-hidden">🚚 Marcar Veículo como Entregue</button>
+            </div>
+
+            <div class="ed-card" style="background:var(--ed-card); margin-bottom:14px;">
+              <h3 class="ed-card-title" style="font-size:0.95rem;">📧 Enviar Cópia em PDF para o Cliente</h3>
+              <div style="display:flex; flex-wrap:wrap; gap:10px;">
+                <input id="ed-done-email" type="email" class="ed-input" style="flex:1; min-width:220px;" placeholder="cliente@email.com">
+                <button type="button" id="btn-done-email" class="ed-btn ed-btn-blue">Enviar E-mail</button>
+              </div>
+            </div>
+
+            <div id="ed-done-pendencias" style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:12px;"></div>
+
+            <a href="/entregas/" class="ed-btn ed-btn-neutral">← Retornar para Agendamentos</a>
+          </div>
+        </section>
+
+      </div>
+    </main>
+
+    <!-- Modal Tela Cheia para Assinatura -->
+    <div id="ed-fs-modal" class="ed-modal-fs ed-hidden" role="dialog" aria-modal="true" aria-label="Assinatura em tela cheia">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <strong style="color:var(--ed-gold);">✍️ Assinatura do Cliente (Tela Ampliada)</strong>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="btn-fs-limpar" class="ed-btn ed-btn-neutral ed-btn-sm">🧹 Limpar</button>
+          <button type="button" id="btn-fs-cancelar" class="ed-btn ed-btn-neutral ed-btn-sm">Cancelar</button>
+          <button type="button" id="btn-fs-confirmar" class="ed-btn ed-btn-green ed-btn-sm">✔ Aplicar Assinatura</button>
+        </div>
+      </div>
+      <div id="ed-wrap-fs" class="ed-pad-wrap" style="flex:1;">
+        <canvas id="ed-canvas-fs" class="ed-pad-canvas"></canvas>
+        <div id="ed-hint-fs" class="ed-pad-hint">Assine com o dedo aqui</div>
+      </div>
+    </div>
+
+    <div id="ed-toast" class="ed-alert-live ed-hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/entrega_digital.js') }}"></script>
+</body>
+</html>

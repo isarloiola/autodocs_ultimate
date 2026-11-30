@@ -197,6 +197,7 @@ def create_app(env: str | None = None) -> Flask:
     from blueprints.configuracoes_bp import configuracoes_bp
     from blueprints.chat_bp          import chat_bp
     from blueprints.solicitacoes_bp  import solicitacoes_bp
+    from blueprints.assinaturas_bp   import assinaturas_bp
 
     app.register_blueprint(api_v1_bp)
     app.register_blueprint(auth_bp)
@@ -209,6 +210,7 @@ def create_app(env: str | None = None) -> Flask:
     app.register_blueprint(configuracoes_bp)
     app.register_blueprint(chat_bp)
     app.register_blueprint(solicitacoes_bp)
+    app.register_blueprint(assinaturas_bp)
 
     return app
 

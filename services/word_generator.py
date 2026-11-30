@@ -13,6 +13,7 @@ import zipfile
 from copy import deepcopy
 from datetime import date
 from docx import Document
+from docx.shared import Cm
 from docx.text.paragraph import Paragraph
 from lxml import etree
 from core.paths import resolver_pasta_arquivos, sanitizar_nome_arquivo
@@ -75,15 +76,28 @@ MESES_EXTENSO = {
 # Regex que captura {{ qualquer_coisa }} com qualquer quantidade de espaços
 _TAG_RE = re.compile(r'\{\{\s*(\w+)\s*\}\}')
 
+# Chaves especiais de imagem suportadas em templates .docx: (largura_max_cm, altura_max_cm)
+IMAGE_TAGS_CONFIG: dict[str, tuple[float, float]] = {
+    "logo_loja": (4.2, 1.8),
+    "assinatura_cliente": (5.0, 1.8),
+    "assinatura_entregador": (4.6, 1.6),
+}
+
+_IMAGE_TAG_SPLIT_RE = re.compile(
+    r'(\{\{\s*(?:' + "|".join(IMAGE_TAGS_CONFIG.keys()) + r')\s*\}\})',
+    re.IGNORECASE,
+)
+
 
 # ---------------------------------------------------------------------------
 # PREPARAÇÃO DOS DADOS
 # ---------------------------------------------------------------------------
 
-def preparar_dados_word(dados: dict) -> dict:
+def preparar_dados_word(dados: dict, extras: dict | None = None) -> dict:
     """
     Recebe o dict bruto do banco e devolve {chave_lower: valor} pronto para
-    substituição via regex.  Inclui aliases e campos calculados.
+    substituição via regex. Inclui aliases, campos calculados, dados da loja e
+    chaves opcionais da Entrega Digital.
     """
     d = dict(dados)
 
@@ -116,8 +130,48 @@ def preparar_dados_word(dados: dict) -> dict:
     d["placa"]    = d.get("vu", "")           # {{ placa }}
     d["obs"]      = d.get("observacoes", "")  # {{ obs }}
 
+    # ── Metadados da loja (para templates legados e Documento Padrão) ───────
+    loja_raw = str(d.get("loja", "") or "").strip()
+    veiculo_raw = str(d.get("veiculo", "") or "").strip()
+    d.setdefault("loja", loja_raw)
+    d.setdefault("loja_nome", loja_raw)
+    d.setdefault("loja_cnpj", "")
+    d.setdefault("loja_cidade", "Rio de Janeiro")
+    d.setdefault("app_name", "")
+    d.setdefault("regra_revisao", "")
+    if loja_raw:
+        try:
+            from core.checklist_padrao import resolver_config_loja_documento
+            cfg_loja = resolver_config_loja_documento(loja_raw, veiculo_raw)
+            if not (extras and "loja_nome" in extras):
+                d["loja_nome"] = cfg_loja.get("nome_exibicao_doc") or loja_raw
+            if not (extras and "loja_cnpj" in extras):
+                d["loja_cnpj"] = cfg_loja.get("cnpj") or ""
+            if not (extras and "loja_cidade" in extras):
+                d["loja_cidade"] = cfg_loja.get("cidade_doc") or "Rio de Janeiro"
+            if not (extras and "app_name" in extras):
+                d["app_name"] = cfg_loja.get("app_name") or ""
+            if not (extras and "regra_revisao" in extras):
+                d["regra_revisao"] = cfg_loja.get("regra_revisao_efetiva") or ""
+        except Exception:
+            pass
+
+    # ── Defaults da Entrega Digital (saem vazios na trilha tradicional) ──────
+    for chave_digital in (
+        "entregador", "km_entrega", "data_assinatura", "hora_assinatura",
+        "protocolo_assinatura", "hash_documento",
+        "chk_emplacado", "chk_empl_proprio", "chk_empl_voltar",
+        "chk_app_aceito", "chk_app_dispensado",
+    ):
+        d.setdefault(chave_digital, "")
+
+    if isinstance(extras, dict):
+        for k, v in extras.items():
+            if k is not None:
+                d[str(k)] = v
+
     # ── Devolve dict com chaves em minúsculo ─────────────────────────────────
-    return {k.lower(): (str(v) if v is not None else "") for k, v in d.items()}
+    return {str(k).lower(): (str(v) if v is not None else "") for k, v in d.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -132,23 +186,112 @@ def _substituir_texto(texto: str, ctx: dict) -> str:
     )
 
 
-def _substituir_no_elemento(elemento_base, ctx: dict, doc: Document):
-    """Percorre todos os parágrafos do elemento (body, header, footer) e substitui tags."""
+def _normalizar_imagens(imagens: dict | None) -> dict[str, bytes]:
+    """Normaliza mapa {chave_lower: bytes_png} aceitando bytes ou caminho em disco."""
+    out: dict[str, bytes] = {}
+    if not isinstance(imagens, dict):
+        return out
+    for k, val in imagens.items():
+        if not val:
+            continue
+        chave = str(k).strip().lower()
+        if isinstance(val, (bytes, bytearray)):
+            out[chave] = bytes(val)
+        elif isinstance(val, (str, os.PathLike)) and os.path.isfile(val):
+            try:
+                with open(val, "rb") as f:
+                    out[chave] = f.read()
+            except OSError:
+                pass
+    return out
+
+
+def _calcular_dimensoes_imagem_cm(img_bytes: bytes, max_w_cm: float, max_h_cm: float) -> tuple[float, float]:
+    """Calcula largura e altura proporcionais em cm respeitando a caixa máxima."""
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(img_bytes)) as im:
+            w_px, h_px = im.size
+        if w_px > 0 and h_px > 0:
+            ratio = min(max_w_cm / w_px, max_h_cm / h_px)
+            return max(0.3, w_px * ratio), max(0.3, h_px * ratio)
+    except Exception:
+        pass
+    return max_w_cm, max_h_cm
+
+
+def _inserir_imagem_no_run(run, img_bytes: bytes, chave: str) -> None:
+    max_w, max_h = IMAGE_TAGS_CONFIG.get(chave, (4.5, 1.8))
+    w_cm, h_cm = _calcular_dimensoes_imagem_cm(img_bytes, max_w, max_h)
+    run.add_picture(io.BytesIO(img_bytes), width=Cm(w_cm), height=Cm(h_cm))
+
+
+def _substituir_no_elemento(elemento_base, ctx: dict, parent, imagens: dict[str, bytes] | None = None):
+    """Percorre todos os parágrafos do elemento (body, header, footer, textboxes) e substitui tags."""
     if elemento_base is None:
         return
 
+    imagens_norm = imagens or {}
+    ctx_texto = dict(ctx)
+    for img_key in IMAGE_TAGS_CONFIG:
+        ctx_texto.setdefault(img_key, "")
+
     for p in elemento_base.xpath(".//w:p"):
-        paragrafo = Paragraph(p, doc)
+        paragrafo = Paragraph(p, parent)
         texto_para = paragrafo.text
 
         # Atalho rápido: se não há {{ no parágrafo, pula
         if "{{" not in texto_para:
             continue
 
+        tem_tag_imagem = any(
+            m.group(1).lower() in IMAGE_TAGS_CONFIG
+            for m in _TAG_RE.finditer(texto_para)
+        )
+
+        if tem_tag_imagem:
+            fonte_nome = fonte_tam = negrito = italico = None
+            if paragrafo.runs:
+                r0 = paragrafo.runs[0]
+                fonte_nome = r0.font.name
+                fonte_tam  = r0.font.size
+                negrito    = r0.font.bold
+                italico    = r0.font.italic
+
+            partes = _IMAGE_TAG_SPLIT_RE.split(texto_para)
+            paragrafo.clear()
+
+            for parte in partes:
+                if not parte:
+                    continue
+                m_img = _TAG_RE.fullmatch(parte.strip())
+                if m_img and m_img.group(1).lower() in IMAGE_TAGS_CONFIG:
+                    chave_img = m_img.group(1).lower()
+                    img_bytes = imagens_norm.get(chave_img)
+                    if img_bytes:
+                        run_img = paragrafo.add_run()
+                        try:
+                            _inserir_imagem_no_run(run_img, img_bytes, chave_img)
+                        except Exception as e:
+                            logger.warning(f"Falha ao inserir imagem '{chave_img}': {e}")
+                else:
+                    txt_sub = _substituir_texto(parte, ctx_texto)
+                    if txt_sub:
+                        run_txt = paragrafo.add_run(txt_sub)
+                        if fonte_nome:
+                            run_txt.font.name = fonte_nome
+                        if fonte_tam:
+                            run_txt.font.size = fonte_tam
+                        if negrito is not None:
+                            run_txt.font.bold = negrito
+                        if italico is not None:
+                            run_txt.font.italic = italico
+            continue
+
         # 1ª passagem: run-a-run (preserva formatação)
         for run in paragrafo.runs:
             if "{{" in run.text:
-                run.text = _substituir_texto(run.text, ctx)
+                run.text = _substituir_texto(run.text, ctx_texto)
 
         # 2ª passagem: o Word às vezes fatia uma tag entre runs diferentes.
         # Se ainda restou alguma tag, substitui no nível do parágrafo inteiro.
@@ -162,7 +305,7 @@ def _substituir_no_elemento(elemento_base, ctx: dict, doc: Document):
                 negrito    = r0.font.bold
                 italico    = r0.font.italic
 
-            paragrafo.text = _substituir_texto(texto_atual, ctx)
+            paragrafo.text = _substituir_texto(texto_atual, ctx_texto)
 
             for run in paragrafo.runs:
                 if fonte_nome:        run.font.name   = fonte_nome
@@ -525,27 +668,36 @@ def _preencher_xlsx(caminho_template: str, ctx: dict) -> bytes:
     return buf.getvalue()
 
 
-def preencher_template(caminho_template: str, ctx: dict):
+def preencher_template(caminho_template: str, ctx: dict, imagens: dict | None = None):
     """Abre um template (.docx, .odt, .ods ou .xlsx) e preenche todas as tags.
 
     Retorna `docx.Document` (para .docx) ou `DocumentoPreenchido` (para .odt/.ods/.xlsx),
     ambos com `.save(caminho_ou_stream)`.
     """
+    ctx_limpo = dict(ctx or {})
+    for img_key in IMAGE_TAGS_CONFIG:
+        ctx_limpo.setdefault(img_key, "")
+
     ext = os.path.splitext(caminho_template)[1].lower()
     if ext in (".ods", ".odt"):
-        return DocumentoPreenchido(_preencher_odf(caminho_template, ctx), ext)
+        return DocumentoPreenchido(_preencher_odf(caminho_template, ctx_limpo), ext)
     if ext == ".xlsx":
-        return DocumentoPreenchido(_preencher_xlsx(caminho_template, ctx), ".xlsx")
+        return DocumentoPreenchido(_preencher_xlsx(caminho_template, ctx_limpo), ".xlsx")
 
+    imagens_norm = _normalizar_imagens(imagens)
     doc = Document(caminho_template)
 
-    _substituir_no_elemento(doc.element, ctx, doc)
+    _substituir_no_elemento(doc.element, ctx_limpo, doc, imagens_norm)
 
     for section in doc.sections:
-        if hasattr(section, "header") and section.header:
-            _substituir_no_elemento(section.header._element, ctx, doc)
-        if hasattr(section, "footer") and section.footer:
-            _substituir_no_elemento(section.footer._element, ctx, doc)
+        for hdr_attr in ("header", "first_page_header", "even_page_header"):
+            hdr = getattr(section, hdr_attr, None)
+            if hdr and (hdr_attr == "header" or not hdr.is_linked_to_previous):
+                _substituir_no_elemento(hdr._element, ctx_limpo, hdr, imagens_norm)
+        for ftr_attr in ("footer", "first_page_footer", "even_page_footer"):
+            ftr = getattr(section, ftr_attr, None)
+            if ftr and (ftr_attr == "footer" or not ftr.is_linked_to_previous):
+                _substituir_no_elemento(ftr._element, ctx_limpo, ftr, imagens_norm)
 
     return doc
 

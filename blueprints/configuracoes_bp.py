@@ -1,8 +1,20 @@
 """blueprints/configuracoes_bp.py — Configurações do sistema e gestão de lojas/documentos"""
+import io
 import os
 import shutil
-from flask import Blueprint, request, jsonify, render_template, session, send_file
+from flask import Blueprint, request, jsonify, render_template, session, send_file, make_response
 from blueprints.auth_bp import login_required, perm_required
+from core.checklist_padrao import (
+    PRESETS_REVISAO,
+    _normalizar_regras_modelos,
+    obter_doc_padrao_global,
+    resetar_doc_padrao_global,
+    resolver_config_loja_documento,
+    resolver_logo_loja_path,
+    resolver_pasta_loja_existente,
+    salvar_doc_padrao_global,
+    validar_schema_doc_padrao,
+)
 from core.extensions import limiter
 from core.paths import PASTA_ARQUIVOS as PASTA_ARQ, validar_nome_segmento as _validar_nome, caminho_seguro
 from core.security import (
@@ -60,7 +72,23 @@ def _perms_atuais() -> tuple[dict, set[str]]:
 
 
 def _tem_acesso_leitura_lojas(perms: set[str]) -> bool:
-    return bool({"consultar_lojas", "gerenciar_templates", "configurar_sistema"} & perms)
+    return bool({"consultar_lojas", "gerenciar_templates", "configurar_sistema", "gerenciar_doc_padrao"} & perms)
+
+
+def _usuario_pode_ver_loja_doc(user: dict, perms: set[str], loja_up: str) -> bool:
+    """Autoriza leitura da config/logo de uma loja para admins, consulta ou entrega_digital do escopo."""
+    if {"gerenciar_doc_padrao", "consultar_lojas", "configurar_lojas"} & perms:
+        return True
+    if "entrega_digital" in perms or "gerenciar_templates" in perms:
+        nivel = (user.get("nivel") or "").strip()
+        if nivel in ("admin", "admin-operacional"):
+            return True
+        loja_u = (user.get("loja") or session.get("loja") or "").strip().upper()
+        lojas_u = [l.strip().upper() for l in (user.get("lojas") or []) if l]
+        if lojas_u:
+            return loja_up in lojas_u
+        return bool(loja_u) and loja_u == loja_up
+    return False
 
 
 # ── Configurações gerais ──────────────────────────────────────────────────────
@@ -163,6 +191,47 @@ def lojas_listar():
         loja_user = (user.get("loja") or session.get("loja") or "").strip().upper()
         return jsonify([loja_user] if loja_user else [])
     return jsonify(get_lojas_disponiveis(incluir_historico_entregas=False))
+
+
+def _contar_modelos_loja(loja: str) -> int:
+    """Conta subpastas de modelos de veículo dentro da pasta física da loja."""
+    if not loja or not _validar_nome(loja):
+        return 0
+    pasta = _caminho_seguro(_pasta_loja(loja))
+    if not pasta or not os.path.isdir(pasta):
+        pasta = resolver_pasta_loja_existente(loja)
+    if not pasta or not os.path.isdir(pasta):
+        return 0
+    try:
+        return sum(1 for f in os.scandir(pasta) if f.is_dir())
+    except OSError:
+        return 0
+
+
+@configuracoes_bp.get("/lojas/api/resumo")
+@login_required
+def lojas_resumo():
+    """Retorna contagem de modelos e presença de logo por loja visível para exibição imediata."""
+    user, perms = _perms_atuais()
+    if not _tem_acesso_leitura_lojas(perms):
+        return jsonify({"ok": False, "msg": "Sem permissão"}), 403
+    nivel = user.get("nivel") or session.get("nivel", "")
+    if nivel == "entrega-tecnica":
+        loja_user = (user.get("loja") or session.get("loja") or "").strip().upper()
+        lojas_lista = [loja_user] if loja_user else []
+    else:
+        lojas_lista = get_lojas_disponiveis(incluir_historico_entregas=False)
+
+    resumo = {}
+    for nome in lojas_lista:
+        loja_up = str(nome).strip().upper()
+        if not loja_up:
+            continue
+        resumo[loja_up] = {
+            "modelos_qtd": _contar_modelos_loja(loja_up),
+            "tem_logo": bool(resolver_logo_loja_path(loja_up)),
+        }
+    return jsonify(resumo)
 
 
 @configuracoes_bp.post("/lojas/api/")
@@ -428,10 +497,28 @@ def lojas_get_params():
     for nome, cfg in configs.items():
         if not isinstance(cfg, dict):
             continue
+        loja_up = str(nome).strip().upper()
         copia = dict(cfg)
         copia["smtp_pass_definida"] = bool((copia.get("smtp_pass") or "").strip())
         copia["smtp_pass"] = ""
-        seguro[nome] = copia
+        copia["tem_logo"] = bool(resolver_logo_loja_path(loja_up))
+        copia["modelos_qtd"] = _contar_modelos_loja(loja_up)
+        copia["tem_doc_override"] = bool(
+            isinstance(copia.get("doc_padrao_override"), dict) and copia.get("doc_padrao_override")
+        )
+        copia.pop("doc_padrao_override", None)
+        app_nome = (copia.get("app_name") or "").strip()
+        if "tem_app" in copia:
+            copia["tem_app"] = bool(copia.get("tem_app"))
+        else:
+            copia["tem_app"] = bool(app_nome and app_nome.lower() != "app cliente")
+        copia.setdefault("nome_exibicao_doc", "")
+        copia.setdefault("cidade_doc", "")
+        copia.setdefault("regra_revisao", "")
+        copia.setdefault("telefone_posvenda", "")
+        copia["regras_revisao_modelos"] = _normalizar_regras_modelos(copia.get("regras_revisao_modelos"))
+        copia["exibir_pesquisa_entrega"] = bool(copia.get("exibir_pesquisa_entrega", True))
+        seguro[loja_up] = copia
     return jsonify(seguro)
 
 
@@ -444,14 +531,24 @@ def lojas_salvar_params():
         return jsonify({"ok": False, "msg": "Loja inválida."}), 400
 
     configs_exist = carregar_configs_lojas() or {}
-    existente = configs_exist.get(loja, {}) if isinstance(configs_exist, dict) else {}
+    existente = {}
+    if isinstance(configs_exist, dict):
+        if isinstance(configs_exist.get(loja), dict):
+            existente = dict(configs_exist[loja])
+        else:
+            for k, v in configs_exist.items():
+                if str(k).strip().upper() == loja and isinstance(v, dict):
+                    existente = dict(v)
+                    break
+
     smtp_pass_novo = (d.get("smtp_pass") or "").strip()
     if not smtp_pass_novo and not d.get("limpar_smtp_pass"):
         smtp_pass_final = (existente.get("smtp_pass") or "").strip()
     else:
         smtp_pass_final = smtp_pass_novo
 
-    salvar_config_loja(loja, {
+    merged = dict(existente)
+    merged.update({
         "cnpj": (d.get("cnpj") or "").strip(),
         "dominio": (d.get("dominio") or "").strip().lower(),
         "forms_url": (d.get("forms_url") or "").strip(),
@@ -464,4 +561,247 @@ def lojas_salvar_params():
         "smtp_nome": (d.get("smtp_nome") or "").strip(),
         "app_name": (d.get("app_name") or "").strip(),
     })
+    if "tem_app" in d:
+        merged["tem_app"] = bool(d.get("tem_app"))
+    elif "tem_app" not in merged:
+        app_nome = merged["app_name"]
+        merged["tem_app"] = bool(app_nome and app_nome.lower() != "app cliente")
+    for campo_doc in ("nome_exibicao_doc", "cidade_doc", "regra_revisao", "telefone_posvenda"):
+        if campo_doc in d:
+            merged[campo_doc] = str(d.get(campo_doc) or "").strip()
+    if "exibir_pesquisa_entrega" in d:
+        merged["exibir_pesquisa_entrega"] = bool(d.get("exibir_pesquisa_entrega"))
+    if "regras_revisao_modelos" in d and isinstance(d.get("regras_revisao_modelos"), dict):
+        merged["regras_revisao_modelos"] = _normalizar_regras_modelos(d.get("regras_revisao_modelos"))
+
+    salvar_config_loja(loja, merged)
     return jsonify({"ok": True})
+
+
+@configuracoes_bp.get("/doc-padrao/api/presets")
+@login_required
+def doc_padrao_presets():
+    """Retorna os presets rápidos de regra de 1ª revisão para configurações e tablet."""
+    return jsonify({"ok": True, "presets": PRESETS_REVISAO})
+
+
+@configuracoes_bp.post("/lojas/api/<loja>/revisao-modelo")
+@perm_required("configurar_lojas")
+def lojas_salvar_revisao_modelo(loja):
+    if not _validar_nome(loja):
+        return jsonify({"ok": False, "msg": "Loja inválida."}), 400
+    loja_up = loja.strip().upper()
+    d = request.get_json(silent=True) or {}
+    veiculo = (d.get("veiculo") or "").strip().upper()
+    if not veiculo or not _validar_nome(veiculo):
+        return jsonify({"ok": False, "msg": "Modelo de veículo inválido."}), 400
+    regra = str(d.get("regra") or "").strip()[:1500]
+
+    configs_exist = carregar_configs_lojas() or {}
+    cfg = {}
+    if isinstance(configs_exist, dict):
+        if isinstance(configs_exist.get(loja_up), dict):
+            cfg = dict(configs_exist[loja_up])
+        else:
+            for k, v in configs_exist.items():
+                if str(k).strip().upper() == loja_up and isinstance(v, dict):
+                    cfg = dict(v)
+                    break
+
+    regras_modelos = _normalizar_regras_modelos(cfg.get("regras_revisao_modelos"))
+    if regra:
+        regras_modelos[veiculo] = regra
+    else:
+        regras_modelos.pop(veiculo, None)
+    cfg["regras_revisao_modelos"] = regras_modelos
+    salvar_config_loja(loja_up, cfg)
+
+    user = get_current_user() or {}
+    _registrar_log_acesso(
+        user.get("login", ""),
+        "REVISAO_MODELO_SALVA",
+        f"Loja={loja_up} | Veiculo={veiculo} | {'HerdaLoja' if not regra else 'Propria'}",
+    )
+    return jsonify({
+        "ok": True,
+        "msg": (
+            f"Regra de revisão salva para {veiculo} ({loja_up})."
+            if regra
+            else f"{veiculo} voltou a herdar a regra padrão da loja {loja_up}."
+        ),
+        "regras_revisao_modelos": regras_modelos,
+    })
+
+
+# ── Logo e Documento Padrão por Loja ──────────────────────────────────────────
+
+_MAX_LOGO_BYTES = 2 * 1024 * 1024
+
+
+@configuracoes_bp.post("/lojas/api/<loja>/logo")
+@perm_required("configurar_lojas")
+def lojas_upload_logo(loja):
+    if not _validar_nome(loja):
+        return jsonify({"ok": False, "msg": "Nome de loja inválido."}), 400
+    loja_up = loja.strip().upper()
+
+    arquivo = request.files.get("logo")
+    if not arquivo or not arquivo.filename:
+        return jsonify({"ok": False, "msg": "Selecione uma imagem PNG, JPG ou WEBP."}), 400
+
+    raw = arquivo.read(_MAX_LOGO_BYTES + 1)
+    if not raw:
+        return jsonify({"ok": False, "msg": "Arquivo de imagem vazio."}), 400
+    if len(raw) > _MAX_LOGO_BYTES:
+        return jsonify({"ok": False, "msg": "A logo deve ter no máximo 2 MB."}), 400
+
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(io.BytesIO(raw)) as img:
+            if (img.format or "").upper() not in ("PNG", "JPEG", "WEBP"):
+                return jsonify({"ok": False, "msg": "Formato inválido. Use PNG, JPG ou WEBP."}), 400
+            img = ImageOps.exif_transpose(img).convert("RGBA")
+            img.thumbnail((800, 320), Image.Resampling.LANCZOS)
+            out_buf = io.BytesIO()
+            img.save(out_buf, format="PNG", optimize=True)
+            png_bytes = out_buf.getvalue()
+    except Exception:
+        return jsonify({"ok": False, "msg": "Não foi possível processar a imagem enviada."}), 400
+
+    pasta = resolver_pasta_loja_existente(loja_up) or _caminho_seguro(_pasta_loja(loja_up))
+    if pasta is None:
+        return jsonify({"ok": False, "msg": "Caminho de loja inválido."}), 400
+    os.makedirs(pasta, exist_ok=True)
+    destino = caminho_seguro(pasta, "logo.png")
+    if destino is None:
+        return jsonify({"ok": False, "msg": "Destino de logo inválido."}), 400
+
+    with open(destino, "wb") as f:
+        f.write(png_bytes)
+
+    configs_exist = carregar_configs_lojas() or {}
+    cfg = dict(configs_exist.get(loja_up) or {}) if isinstance(configs_exist, dict) else {}
+    cfg["logo_arquivo"] = "logo.png"
+    salvar_config_loja(loja_up, cfg)
+
+    return jsonify({"ok": True, "msg": f"Logo atualizada para {loja_up}."})
+
+
+@configuracoes_bp.delete("/lojas/api/<loja>/logo")
+@perm_required("configurar_lojas")
+def lojas_remover_logo(loja):
+    if not _validar_nome(loja):
+        return jsonify({"ok": False, "msg": "Nome de loja inválido."}), 400
+    loja_up = loja.strip().upper()
+    logo_path = resolver_logo_loja_path(loja_up)
+    if logo_path and os.path.isfile(logo_path):
+        os.remove(logo_path)
+
+    configs_exist = carregar_configs_lojas() or {}
+    cfg = dict(configs_exist.get(loja_up) or {}) if isinstance(configs_exist, dict) else {}
+    cfg.pop("logo_arquivo", None)
+    salvar_config_loja(loja_up, cfg)
+    return jsonify({"ok": True, "msg": f"Logo removida de {loja_up}."})
+
+
+@configuracoes_bp.get("/lojas/api/<loja>/logo")
+@login_required
+def lojas_ver_logo(loja):
+    if not _validar_nome(loja):
+        return jsonify({"ok": False, "msg": "Nome de loja inválido."}), 400
+    user, perms = _perms_atuais()
+    loja_up = loja.strip().upper()
+    if not _usuario_pode_ver_loja_doc(user, perms, loja_up):
+        return jsonify({"ok": False, "msg": "Sem permissão para esta loja."}), 403
+    logo_path = resolver_logo_loja_path(loja_up)
+    if not logo_path or not os.path.isfile(logo_path):
+        return jsonify({"ok": False, "msg": "Logo não configurada."}), 404
+    resp = make_response(send_file(logo_path, mimetype="image/png"))
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return resp
+
+
+@configuracoes_bp.get("/doc-padrao/api/global")
+@login_required
+def doc_padrao_get_global():
+    _, perms = _perms_atuais()
+    if not (perms & {"gerenciar_doc_padrao", "consultar_lojas", "configurar_lojas", "entrega_digital"}):
+        return jsonify({"ok": False, "msg": "Sem permissão."}), 403
+    return jsonify({"ok": True, "schema": obter_doc_padrao_global()})
+
+
+@configuracoes_bp.post("/doc-padrao/api/global")
+@perm_required("gerenciar_doc_padrao")
+def doc_padrao_salvar_global():
+    payload = request.get_json(silent=True) or {}
+    try:
+        salvo = salvar_doc_padrao_global(payload)
+    except ValueError as e:
+        return jsonify({"ok": False, "msg": str(e)}), 400
+    user = get_current_user() or {}
+    _registrar_log_acesso(user.get("login", ""), "DOC_PADRAO_GLOBAL_SALVO", "Template geral atualizado")
+    return jsonify({"ok": True, "msg": "Template Padrão Geral salvo.", "schema": salvo})
+
+
+@configuracoes_bp.post("/doc-padrao/api/global/reset")
+@perm_required("gerenciar_doc_padrao")
+def doc_padrao_reset_global():
+    padrao = resetar_doc_padrao_global()
+    user = get_current_user() or {}
+    _registrar_log_acesso(user.get("login", ""), "DOC_PADRAO_GLOBAL_RESET", "Template geral restaurado")
+    return jsonify({"ok": True, "msg": "Template Padrão Geral restaurado ao original.", "schema": padrao})
+
+
+@configuracoes_bp.get("/doc-padrao/api/loja/<loja>")
+@login_required
+def doc_padrao_get_loja(loja):
+    if not _validar_nome(loja):
+        return jsonify({"ok": False, "msg": "Loja inválida."}), 400
+    user, perms = _perms_atuais()
+    loja_up = loja.strip().upper()
+    if not _usuario_pode_ver_loja_doc(user, perms, loja_up):
+        return jsonify({"ok": False, "msg": "Sem permissão para esta loja."}), 403
+    res = resolver_config_loja_documento(loja_up)
+    res.pop("logo_path", None)
+    return jsonify({"ok": True, **res})
+
+
+@configuracoes_bp.post("/doc-padrao/api/loja/<loja>")
+@perm_required("gerenciar_doc_padrao")
+def doc_padrao_salvar_loja(loja):
+    if not _validar_nome(loja):
+        return jsonify({"ok": False, "msg": "Loja inválida."}), 400
+    loja_up = loja.strip().upper()
+    payload = request.get_json(silent=True) or {}
+    ok, msg, norm = validar_schema_doc_padrao(payload)
+    if not ok:
+        return jsonify({"ok": False, "msg": msg}), 400
+
+    configs_exist = carregar_configs_lojas() or {}
+    cfg = dict(configs_exist.get(loja_up) or {}) if isinstance(configs_exist, dict) else {}
+    cfg["doc_padrao_override"] = norm
+    salvar_config_loja(loja_up, cfg)
+
+    user = get_current_user() or {}
+    _registrar_log_acesso(user.get("login", ""), "DOC_PADRAO_LOJA_SALVO", f"Loja={loja_up}")
+    res = resolver_config_loja_documento(loja_up)
+    res.pop("logo_path", None)
+    return jsonify({"ok": True, "msg": f"Modelo personalizado salvo para {loja_up}.", "config": res})
+
+
+@configuracoes_bp.delete("/doc-padrao/api/loja/<loja>")
+@perm_required("gerenciar_doc_padrao")
+def doc_padrao_reset_loja(loja):
+    if not _validar_nome(loja):
+        return jsonify({"ok": False, "msg": "Loja inválida."}), 400
+    loja_up = loja.strip().upper()
+    configs_exist = carregar_configs_lojas() or {}
+    cfg = dict(configs_exist.get(loja_up) or {}) if isinstance(configs_exist, dict) else {}
+    cfg.pop("doc_padrao_override", None)
+    salvar_config_loja(loja_up, cfg)
+
+    user = get_current_user() or {}
+    _registrar_log_acesso(user.get("login", ""), "DOC_PADRAO_LOJA_RESET", f"Loja={loja_up}")
+    res = resolver_config_loja_documento(loja_up)
+    res.pop("logo_path", None)
+    return jsonify({"ok": True, "msg": f"{loja_up} restaurada para o Template Geral.", "config": res})

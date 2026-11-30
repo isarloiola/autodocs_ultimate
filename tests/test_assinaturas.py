@@ -1,0 +1,637 @@
+import base64
+import gc
+import hashlib
+import io
+import os
+import sys
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+import zipfile
+
+from docx import Document
+from PIL import Image, ImageDraw
+from pypdf import PdfReader
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+import blueprints.configuracoes_bp as configuracoes_bp
+import blueprints.docs_bp as docs_bp
+from core.app_factory import create_app
+import core.paths as paths
+from services import auth, contacts_db, database, word_generator
+
+
+def _gerar_png_assinatura_bytes(vazio: bool = False, cor: tuple = (15, 23, 42, 255)) -> bytes:
+    img = Image.new("RGBA", (320, 120), (255, 255, 255, 0))
+    if not vazio:
+        draw = ImageDraw.Draw(img)
+        draw.line([(20, 90), (110, 30), (200, 80), (290, 25)], fill=cor, width=4)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _gerar_png_data_url(vazio: bool = False) -> str:
+    return "data:image/png;base64," + base64.b64encode(_gerar_png_assinatura_bytes(vazio=vazio)).decode("ascii")
+
+
+class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp_dir = tempfile.TemporaryDirectory()
+        cls.db_path = os.path.join(cls._tmp_dir.name, "test_ed_entregas.db")
+        cls.cfg_path = os.path.join(cls._tmp_dir.name, "test_ed_config.db")
+        cls.lojas_dir = os.path.join(cls._tmp_dir.name, "lojas")
+        cls.assinaturas_dir = os.path.join(cls._tmp_dir.name, "assinaturas")
+        os.makedirs(cls.lojas_dir, exist_ok=True)
+        os.makedirs(cls.assinaturas_dir, exist_ok=True)
+
+        cls._orig_paths = {
+            "paths.DB_NAME": paths.DB_NAME,
+            "paths.CONFIG_DB": paths.CONFIG_DB,
+            "paths.PASTA_ARQUIVOS": paths.PASTA_ARQUIVOS,
+            "paths.ASSINATURAS_DIR": paths.ASSINATURAS_DIR,
+            "database.DB_NAME": database.DB_NAME,
+            "database.CONFIG_DB": database.CONFIG_DB,
+            "database.PASTA_ARQUIVOS": database.PASTA_ARQUIVOS,
+            "auth.DB_NAME": auth.DB_NAME,
+            "auth.CONFIG_DB": auth.CONFIG_DB,
+            "contacts_db.DB_NAME": contacts_db.DB_NAME,
+            "configuracoes_bp.PASTA_ARQ": configuracoes_bp.PASTA_ARQ,
+            "docs_bp.PASTA_ARQ": docs_bp.PASTA_ARQ,
+        }
+
+        paths.DB_NAME = cls.db_path
+        paths.CONFIG_DB = cls.cfg_path
+        paths.PASTA_ARQUIVOS = cls.lojas_dir
+        paths.ASSINATURAS_DIR = cls.assinaturas_dir
+        database.DB_NAME = cls.db_path
+        database.CONFIG_DB = cls.cfg_path
+        database.PASTA_ARQUIVOS = cls.lojas_dir
+        auth.DB_NAME = cls.db_path
+        auth.CONFIG_DB = cls.cfg_path
+        contacts_db.DB_NAME = cls.db_path
+        configuracoes_bp.PASTA_ARQ = cls.lojas_dir
+        docs_bp.PASTA_ARQ = cls.lojas_dir
+
+        database.setup_inicial()
+
+        cls.app = create_app("development")
+        cls.app.config["WTF_CSRF_ENABLED"] = False
+        cls.app.config["TESTING"] = True
+
+        # Cria usuários para todos os perfis relevantes e libera senha_padrao
+        auth.criar_usuario("Admin Principal", "adm_ed", "SenhaForte123", "admin", loja="*")
+        auth.criar_usuario("Admin Operacional", "adm_op_ed", "SenhaForte123", "admin-operacional", loja="*")
+        auth.criar_usuario("Entregador Alfa", "ent_alfa", "SenhaForte123", "entrega-tecnica", loja="LOJA ALFA")
+        auth.criar_usuario("Entregador Beta", "ent_beta", "SenhaForte123", "entrega-tecnica", loja="LOJA BETA")
+        auth.criar_usuario("Vendedor Alfa", "vend_alfa", "SenhaForte123", "vendedor", loja="LOJA ALFA")
+
+        import sqlite3
+        with sqlite3.connect(cls.db_path) as conn:
+            conn.execute("UPDATE usuarios SET senha_padrao = 0")
+
+        cls._clients = {}
+        for login_u in ("adm_ed", "adm_op_ed", "ent_alfa", "ent_beta", "vend_alfa"):
+            c = cls.app.test_client()
+            resp = c.post("/auth/login", json={"login": login_u, "senha": "SenhaForte123"})
+            assert resp.status_code == 200, resp.get_data(as_text=True)
+            cls._clients[login_u] = c
+
+        # Cria duas lojas isoladas no temp dir
+        os.makedirs(os.path.join(cls.lojas_dir, "LOJA ALFA", "COMPASS"), exist_ok=True)
+        os.makedirs(os.path.join(cls.lojas_dir, "LOJA BETA", "BRONCO"), exist_ok=True)
+        database.salvar_config_loja("LOJA ALFA", {
+            "cnpj": "11.111.111/0001-11",
+            "dominio": "alfa.com.br",
+            "app_name": "My Alfa App",
+            "tem_app": True,
+            "smtp_host": "smtp.alfa.com.br",
+            "smtp_port": "587",
+            "smtp_user": "entregas@alfa.com.br",
+            "smtp_pass": "segredo",
+            "smtp_from": "entregas@alfa.com.br",
+            "smtp_nome": "Loja Alfa",
+            "exibir_pesquisa_entrega": True,
+        })
+        database.salvar_config_loja("LOJA BETA", {
+            "cnpj": "22.222.222/0001-22",
+            "dominio": "beta.com.br",
+            "app_name": "",
+            "tem_app": False,
+            "exibir_pesquisa_entrega": False,
+        })
+
+        # Cria uma entrega em LOJA ALFA e outra em LOJA BETA
+        database.salvar_entrega({
+            "hora": "14:00",
+            "data_entrega": "30/11/2026",
+            "veiculo": "COMPASS",
+            "cor": "PRETO",
+            "chassi": "9BWZZZ377VT004251",
+            "tipo_proposta": "VD",
+            "proposta": "9001",
+            "vendedor": "Vendedor Alfa",
+            "vu": "ABC1D23",
+            "emplacamento": 1,
+            "acessorios": "INSULFILM",
+            "nome": "CARLOS SILVA",
+            "cpfcnpj": "123.456.789-00",
+            "telefone": "(21) 99999-1111",
+            "email": "carlos.silva@example.com",
+            "loja": "LOJA ALFA",
+        }, "novo")
+        entregas_alfa = database.buscar_entregas(status="agendado", termo_busca="9BWZZZ377VT004251")
+        cls.entrega_alfa_id = entregas_alfa[0][0]
+
+        database.salvar_entrega({
+            "hora": "15:00",
+            "data_entrega": "30/11/2026",
+            "veiculo": "BRONCO",
+            "cor": "AZUL",
+            "chassi": "3FMCR9C6XPRA11111",
+            "tipo_proposta": "SR",
+            "proposta": "9002",
+            "vendedor": "Vendedor Beta",
+            "vu": "",
+            "emplacamento": 0,
+            "nome": "MARIA SOUZA",
+            "cpfcnpj": "987.654.321-00",
+            "telefone": "(21) 98888-2222",
+            "email": "maria.souza@example.com",
+            "loja": "LOJA BETA",
+        }, "novo")
+        entregas_beta = database.buscar_entregas(status="agendado", termo_busca="3FMCR9C6XPRA11111")
+        cls.entrega_beta_id = entregas_beta[0][0]
+
+    @classmethod
+    def tearDownClass(cls):
+        paths.DB_NAME = cls._orig_paths["paths.DB_NAME"]
+        paths.CONFIG_DB = cls._orig_paths["paths.CONFIG_DB"]
+        paths.PASTA_ARQUIVOS = cls._orig_paths["paths.PASTA_ARQUIVOS"]
+        paths.ASSINATURAS_DIR = cls._orig_paths["paths.ASSINATURAS_DIR"]
+        database.DB_NAME = cls._orig_paths["database.DB_NAME"]
+        database.CONFIG_DB = cls._orig_paths["database.CONFIG_DB"]
+        database.PASTA_ARQUIVOS = cls._orig_paths["database.PASTA_ARQUIVOS"]
+        auth.DB_NAME = cls._orig_paths["auth.DB_NAME"]
+        auth.CONFIG_DB = cls._orig_paths["auth.CONFIG_DB"]
+        contacts_db.DB_NAME = cls._orig_paths["contacts_db.DB_NAME"]
+        configuracoes_bp.PASTA_ARQ = cls._orig_paths["configuracoes_bp.PASTA_ARQ"]
+        docs_bp.PASTA_ARQ = cls._orig_paths["docs_bp.PASTA_ARQ"]
+        gc.collect()
+        try:
+            cls._tmp_dir.cleanup()
+        except Exception:
+            pass
+
+    def _login(self, login_str: str, senha: str = "SenhaForte123"):
+        return self._clients[login_str]
+
+    def test_word_generator_image_and_text_tags_and_backward_compat(self):
+        tmpl_path = os.path.join(self._tmp_dir.name, "tmpl_tags_img.docx")
+        doc = Document()
+        doc.sections[0].header.paragraphs[0].text = "Loja: {{ loja_nome }} {{ logo_loja }}"
+        doc.add_paragraph("Cliente: {{ nome }} | Entregador: {{ entregador }} | KM: {{ km_entrega }}")
+        tbl = doc.add_table(rows=1, cols=2)
+        tbl.rows[0].cells[0].paragraphs[0].text = "Cli: {{ assinatura_cliente }}"
+        tbl.rows[0].cells[1].paragraphs[0].text = "Ent: {{ assinatura_entregador }} | Proto: {{ protocolo_assinatura }}"
+        doc.save(tmpl_path)
+
+        dados = database.buscar_registro_completo(self.entrega_alfa_id)
+        # 1) Modo tradicional (sem imagens / sem assinatura): tags novas devem sair vazias
+        ctx_sem = word_generator.preparar_dados_word(dados)
+        doc_sem = word_generator.preencher_template(tmpl_path, ctx_sem)
+        out_sem = io.BytesIO()
+        doc_sem.save(out_sem)
+        with zipfile.ZipFile(io.BytesIO(out_sem.getvalue())) as z:
+            xml_doc = z.read("word/document.xml").decode("utf-8")
+            xml_hdr = z.read("word/header1.xml").decode("utf-8")
+            self.assertNotIn("assinatura_cliente", xml_doc)
+            self.assertNotIn("logo_loja", xml_hdr)
+            self.assertEqual([n for n in z.namelist() if n.startswith("word/media/")], [])
+
+        # 2) Modo com imagens + extras
+        ctx_com = word_generator.preparar_dados_word(dados, extras={
+            "entregador": "Entregador Alfa",
+            "km_entrega": "12",
+            "protocolo_assinatura": "ED-TEST-001",
+            "chk_emplacado": "X",
+        })
+        png_logo = _gerar_png_assinatura_bytes(vazio=False, cor=(15, 23, 42, 255))
+        png_cli = _gerar_png_assinatura_bytes(vazio=False, cor=(180, 20, 20, 255))
+        png_ent = _gerar_png_assinatura_bytes(vazio=False, cor=(20, 120, 40, 255))
+        doc_com = word_generator.preencher_template(
+            tmpl_path,
+            ctx_com,
+            imagens={"logo_loja": png_logo, "assinatura_cliente": png_cli, "assinatura_entregador": png_ent},
+        )
+        out_com = io.BytesIO()
+        doc_com.save(out_com)
+        with zipfile.ZipFile(io.BytesIO(out_com.getvalue())) as z:
+            media = [n for n in z.namelist() if n.startswith("word/media/")]
+            self.assertEqual(len(media), 3)
+            xml_doc = z.read("word/document.xml").decode("utf-8")
+            xml_hdr = z.read("word/header1.xml").decode("utf-8")
+            self.assertIn("<w:drawing>", xml_doc)
+            self.assertIn("<w:drawing>", xml_hdr)
+            self.assertIn("Entregador Alfa", xml_doc)
+            self.assertIn("ED-TEST-001", xml_doc)
+            self.assertIn("CARLOS SILVA", xml_doc)
+
+    def test_store_logo_upload_get_delete_and_permissions(self):
+        adm = self._login("adm_ed")
+        adm_op = self._login("adm_op_ed")
+        ent_alfa = self._login("ent_alfa")
+        ent_beta = self._login("ent_beta")
+        vend = self._login("vend_alfa")
+
+        png_bytes = _gerar_png_assinatura_bytes(vazio=False)
+
+        # Perfis sem configurar_lojas não podem subir nem remover logo
+        for c in (adm_op, ent_alfa, vend):
+            r_up = c.post(
+                "/configuracoes/lojas/api/LOJA%20ALFA/logo",
+                data={"logo": (io.BytesIO(png_bytes), "logo.png")},
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(r_up.status_code, 403)
+            r_del = c.delete("/configuracoes/lojas/api/LOJA%20ALFA/logo")
+            self.assertEqual(r_del.status_code, 403)
+
+        # Arquivo inválido rejeitado
+        r_bad = adm.post(
+            "/configuracoes/lojas/api/LOJA%20ALFA/logo",
+            data={"logo": (io.BytesIO(b"nao-eh-imagem"), "logo.png")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_bad.status_code, 400)
+
+        # Admin sobe logo válida
+        r_ok = adm.post(
+            "/configuracoes/lojas/api/LOJA%20ALFA/logo",
+            data={"logo": (io.BytesIO(png_bytes), "logo.png")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_ok.status_code, 200)
+
+        # Salvar params da loja preserva logo_arquivo e tem_logo
+        r_save = adm.post("/configuracoes/lojas/api/params", json={
+            "loja": "LOJA ALFA",
+            "cnpj": "11.111.111/0001-11",
+            "dominio": "alfa.com.br",
+            "app_name": "My Alfa App",
+            "tem_app": True,
+            "cidade_doc": "Niterói",
+            "regra_revisao": "Revisão a cada 10.000 km ou 12 meses.",
+        })
+        self.assertEqual(r_save.status_code, 200)
+
+        r_params = adm.get("/configuracoes/lojas/api/params").get_json()
+        self.assertTrue(r_params["LOJA ALFA"]["tem_logo"])
+        self.assertEqual(r_params["LOJA ALFA"]["modelos_qtd"], 1)
+        self.assertEqual(r_params["LOJA ALFA"]["cidade_doc"], "Niterói")
+
+        # Resumo imediato de modelos e logo por loja (com escopo por perfil)
+        r_res_adm = adm.get("/configuracoes/lojas/api/resumo")
+        self.assertEqual(r_res_adm.status_code, 200)
+        res_adm = r_res_adm.get_json()
+        self.assertEqual(res_adm["LOJA ALFA"]["modelos_qtd"], 1)
+        self.assertTrue(res_adm["LOJA ALFA"]["tem_logo"])
+        self.assertEqual(res_adm["LOJA BETA"]["modelos_qtd"], 1)
+
+        r_res_op = adm_op.get("/configuracoes/lojas/api/resumo")
+        self.assertEqual(r_res_op.status_code, 200)
+        self.assertIn("LOJA ALFA", r_res_op.get_json())
+
+        r_res_ent = ent_alfa.get("/configuracoes/lojas/api/resumo")
+        self.assertEqual(r_res_ent.status_code, 200)
+        self.assertEqual(list(r_res_ent.get_json().keys()), ["LOJA ALFA"])
+
+        self.assertEqual(vend.get("/configuracoes/lojas/api/resumo").status_code, 403)
+
+        # Leitura da logo respeita escopo
+        with ent_alfa.get("/configuracoes/lojas/api/LOJA%20ALFA/logo") as r_logo_ok:
+            self.assertEqual(r_logo_ok.status_code, 200)
+        self.assertEqual(ent_beta.get("/configuracoes/lojas/api/LOJA%20ALFA/logo").status_code, 403)
+
+        # Remoção pelo admin
+        r_rem = adm.delete("/configuracoes/lojas/api/LOJA%20ALFA/logo")
+        self.assertEqual(r_rem.status_code, 200)
+        self.assertEqual(ent_alfa.get("/configuracoes/lojas/api/LOJA%20ALFA/logo").status_code, 404)
+
+    def test_doc_padrao_global_and_store_override_and_tem_app(self):
+        adm = self._login("adm_ed")
+        adm_op = self._login("adm_op_ed")
+
+        # Admin Operacional não edita template global nem override de loja
+        self.assertEqual(adm_op.post("/configuracoes/doc-padrao/api/global", json={}).status_code, 403)
+        self.assertEqual(adm_op.post("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA", json={}).status_code, 403)
+
+        # Lê schema global
+        g_res = adm.get("/configuracoes/doc-padrao/api/global")
+        self.assertEqual(g_res.status_code, 200)
+        schema = g_res.get_json()["schema"]
+        schema["titulo_documento"] = "TERMO GLOBAL ATUALIZADO"
+        self.assertEqual(adm.post("/configuracoes/doc-padrao/api/global", json=schema).status_code, 200)
+
+        # LOJA BETA (tem_app=False) herda título global e oculta item requer_app
+        beta_cfg = adm.get("/configuracoes/doc-padrao/api/loja/LOJA%20BETA").get_json()
+        self.assertFalse(beta_cfg["usa_override"])
+        self.assertFalse(beta_cfg["tem_app_efetivo"])
+        self.assertEqual(beta_cfg["titulo_documento"], "TERMO GLOBAL ATUALIZADO")
+        ids_beta = {
+            it["id"] for grp in beta_cfg["checklist_grupos"] for it in grp["itens"]
+        }
+        self.assertNotIn("app_conectado", ids_beta)
+
+        # LOJA ALFA (tem_app=True) exibe item app_conectado com app_name substituído
+        alfa_cfg = adm.get("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA").get_json()
+        self.assertTrue(alfa_cfg["tem_app_efetivo"])
+        itens_alfa = [it for grp in alfa_cfg["checklist_grupos"] for it in grp["itens"]]
+        app_it = next((i for i in itens_alfa if i["id"] == "app_conectado"), None)
+        self.assertIsNotNone(app_it)
+        self.assertIn("My Alfa App", app_it["label"])
+
+        # Override específico para LOJA ALFA isola alterações do global
+        schema_alfa = dict(alfa_cfg["raw_efetivo"])
+        schema_alfa["titulo_documento"] = "TERMO EXCLUSIVO ALFA"
+        r_ov = adm.post("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA", json=schema_alfa)
+        self.assertEqual(r_ov.status_code, 200)
+        self.assertTrue(r_ov.get_json()["config"]["usa_override"])
+
+        # Salvar params da loja mantém doc_padrao_override
+        adm.post("/configuracoes/lojas/api/params", json={
+            "loja": "LOJA ALFA", "cnpj": "11.111.111/0001-11", "app_name": "My Alfa App", "tem_app": True
+        })
+        alfa_cfg2 = adm.get("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA").get_json()
+        self.assertTrue(alfa_cfg2["usa_override"])
+        self.assertEqual(alfa_cfg2["titulo_documento"], "TERMO EXCLUSIVO ALFA")
+
+        # Reset da loja volta a herdar o global
+        r_rst_loja = adm.delete("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA")
+        self.assertEqual(r_rst_loja.status_code, 200)
+        self.assertFalse(r_rst_loja.get_json()["config"]["usa_override"])
+        self.assertEqual(r_rst_loja.get_json()["config"]["titulo_documento"], "TERMO GLOBAL ATUALIZADO")
+
+        # Reset global
+        self.assertEqual(adm.post("/configuracoes/doc-padrao/api/global/reset").status_code, 200)
+
+    def test_entrega_digital_tablet_skip_mandatory_sig_posterior_and_anti_idor(self):
+        adm = self._login("adm_ed")
+        ent_alfa = self._login("ent_alfa")
+        ent_beta = self._login("ent_beta")
+        vend_alfa = self._login("vend_alfa")
+
+        # Sobe logo para LOJA ALFA para validar inclusão no documento padrão
+        adm.post(
+            "/configuracoes/lojas/api/LOJA%20ALFA/logo",
+            data={"logo": (io.BytesIO(_gerar_png_assinatura_bytes(False)), "logo.png")},
+            content_type="multipart/form-data",
+        )
+
+        # Anti-IDOR: vendedor e entregador de outra loja recebem 403
+        self.assertEqual(vend_alfa.get(f"/entrega-digital/{self.entrega_alfa_id}").status_code, 403)
+        self.assertEqual(ent_beta.get(f"/entrega-digital/api/{self.entrega_alfa_id}").status_code, 403)
+
+        # Rejeita finalizar sem aceite ou com assinatura vazia
+        r_sem_aceite = ent_alfa.post(f"/entrega-digital/api/{self.entrega_alfa_id}/finalizar", json={
+            "aceite_cliente": False,
+            "assinatura_cliente": _gerar_png_data_url(vazio=False),
+        })
+        self.assertEqual(r_sem_aceite.status_code, 400)
+
+        r_sig_vazia = ent_alfa.post(f"/entrega-digital/api/{self.entrega_alfa_id}/finalizar", json={
+            "aceite_cliente": True,
+            "assinatura_cliente": _gerar_png_data_url(vazio=True),
+        })
+        self.assertEqual(r_sig_vazia.status_code, 400)
+
+        # Salvar e gerenciar assinatura do entregador
+        r_ms_save = ent_alfa.post("/entrega-digital/api/minha-assinatura", json={
+            "assinatura": _gerar_png_data_url(vazio=False),
+        })
+        self.assertEqual(r_ms_save.status_code, 200)
+        self.assertTrue(ent_alfa.get("/entrega-digital/api/minha-assinatura").get_json()["tem_assinatura"])
+
+        # Preview de páginas PNG via LibreOffice + pypdfium2
+        r_prev = ent_alfa.post(f"/entrega-digital/api/{self.entrega_alfa_id}/preview", json={
+            "km_entrega": "15",
+            "emplacamento_opcao": "emplacado",
+            "app_status": "ativado",
+            "pular_checklist": True,
+            "pular_pesquisa": True,
+        })
+        self.assertEqual(r_prev.status_code, 200, r_prev.get_data(as_text=True))
+        prev_data = r_prev.get_json()
+        self.assertGreaterEqual(prev_data["total_paginas"], 1)
+        self.assertTrue(prev_data["paginas"][0].startswith("data:image/png;base64,"))
+
+        # Finaliza pulando checklist e pesquisa, mas COM assinatura obrigatória do cliente
+        r_fin = ent_alfa.post(f"/entrega-digital/api/{self.entrega_alfa_id}/finalizar", json={
+            "km_entrega": "15",
+            "emplacamento_opcao": "emplacado",
+            "app_status": "ativado",
+            "autoriza_imagem": True,
+            "pular_checklist": True,
+            "pular_pesquisa": True,
+            "aceite_cliente": True,
+            "assinatura_cliente": _gerar_png_data_url(vazio=False),
+            "usar_assinatura_salva": True,
+        })
+        self.assertEqual(r_fin.status_code, 200, r_fin.get_data(as_text=True))
+        fin_data = r_fin.get_json()
+        self.assertTrue(fin_data["ok"])
+        self.assertEqual(fin_data["estado"]["status"], "assinado_parcial")
+        self.assertEqual(fin_data["estado"]["checklist_status"], "pulado")
+        self.assertEqual(fin_data["estado"]["pesquisa_status"], "pulada")
+
+        termo_doc_id = fin_data["doc_id"]
+
+        # Download do Termo Assinado original
+        r_dl1 = ent_alfa.get(f"/entrega-digital/download/{termo_doc_id}")
+        self.assertEqual(r_dl1.status_code, 200)
+        self.assertEqual(r_dl1.mimetype, "application/pdf")
+        termo_bytes_antes = r_dl1.data
+        self.assertTrue(termo_bytes_antes.startswith(b"%PDF-"))
+        self.assertEqual(hashlib.sha256(termo_bytes_antes).hexdigest(), fin_data["sha256"])
+
+        # Anti-IDOR no download
+        self.assertEqual(ent_beta.get(f"/entrega-digital/download/{termo_doc_id}").status_code, 403)
+        self.assertEqual(vend_alfa.get(f"/entrega-digital/download/{termo_doc_id}").status_code, 403)
+
+        # Resumo em /entregas/api/ reflete estado assinado + pendências
+        lista_alfa = ent_alfa.get("/entregas/api/?status=agendado").get_json()
+        row_alfa = next(r for r in lista_alfa if r["id"] == self.entrega_alfa_id)
+        self.assertTrue(row_alfa["entrega_digital"]["tem_assinado"])
+        self.assertTrue(row_alfa["entrega_digital"]["checklist_pendente"])
+        self.assertTrue(row_alfa["entrega_digital"]["pesquisa_pendente"])
+
+        # Preenchimento posterior de Checklist e Pesquisa
+        r_comp = ent_alfa.post(f"/entrega-digital/api/{self.entrega_alfa_id}/complemento", json={
+            "km_entrega": "15",
+            "rodas_tipo": "liga_leve",
+            "ressalvas": "Sem avarias constatadas.",
+            "checklist": {
+                "nota_fiscal": "SIM",
+                "manuais_garantia": "SIM",
+                "chaves": "SIM",
+                "estepe_ferramentas": "SIM",
+            },
+            "pesquisa": {
+                "notas": {"satisfacao_concessionaria": 10, "satisfacao_entregador": 10},
+                "perguntas": {"teste_drive": "SIM", "explicacao_manuais": "SIM"},
+                "comentario": "Atendimento excelente.",
+            },
+            "usar_assinatura_salva": True,
+        })
+        self.assertEqual(r_comp.status_code, 200, r_comp.get_data(as_text=True))
+        comp_data = r_comp.get_json()
+        self.assertEqual(comp_data["estado"]["status"], "completo")
+        self.assertEqual(comp_data["estado"]["checklist_status"], "preenchido_posterior")
+        self.assertEqual(comp_data["estado"]["pesquisa_status"], "preenchida_posterior")
+
+        # Termo Assinado original permanece 100% intacto byte-a-byte
+        termo_bytes_depois = ent_alfa.get(f"/entrega-digital/download/{termo_doc_id}").data
+        self.assertEqual(termo_bytes_antes, termo_bytes_depois)
+
+        # Dossiê Completo contém páginas do Termo + Complemento
+        dossie_bytes = ent_alfa.get(f"/entrega-digital/download/{comp_data['dossie_doc_id']}").data
+        self.assertGreater(
+            len(PdfReader(io.BytesIO(dossie_bytes)).pages),
+            len(PdfReader(io.BytesIO(termo_bytes_antes)).pages),
+        )
+
+        # Configura SMTP da loja antes do teste de envio por e-mail
+        adm.post("/configuracoes/lojas/api/params", json={
+            "loja": "LOJA ALFA",
+            "cnpj": "11.111.111/0001-11",
+            "app_name": "My Alfa App",
+            "tem_app": True,
+            "smtp_host": "smtp.alfa.com.br",
+            "smtp_port": "587",
+            "smtp_user": "entregas@alfa.com.br",
+            "smtp_pass": "segredo",
+            "smtp_from": "entregas@alfa.com.br",
+            "smtp_nome": "Loja Alfa",
+        })
+
+        # Envio por e-mail com anexo PDF (mock SMTP)
+        mock_smtp_cls = MagicMock()
+        mock_srv = mock_smtp_cls.return_value.__enter__.return_value
+        with patch("services.email_sender.smtplib.SMTP", mock_smtp_cls):
+            r_mail = ent_alfa.post(f"/entrega-digital/api/{self.entrega_alfa_id}/enviar-email", json={
+                "email": "carlos.silva@example.com",
+            })
+        self.assertEqual(r_mail.status_code, 200, r_mail.get_data(as_text=True))
+        self.assertTrue(mock_srv.sendmail.called)
+        raw_mime = mock_srv.sendmail.call_args[0][2]
+        self.assertIn("application/pdf", raw_mime)
+        self.assertIn("attachment", raw_mime)
+
+        # Remove assinatura salva do perfil
+        self.assertEqual(ent_alfa.delete("/entrega-digital/api/minha-assinatura").status_code, 200)
+        self.assertFalse(ent_alfa.get("/entrega-digital/api/minha-assinatura").get_json()["tem_assinatura"])
+
+    def test_configuracoes_jinja_flags_and_revisao_3_niveis(self):
+        adm = self._login("adm_ed")
+        adm_op = self._login("adm_op_ed")
+        ent_alfa = self._login("ent_alfa")
+
+        # 1) Escopo Jinja2 em /configuracoes/ para admin e admin-operacional
+        html_adm = adm.get("/configuracoes/").get_data(as_text=True)
+        self.assertIn("const podeConfigurarLojas = true;", html_adm)
+        self.assertIn("const podeConsultarParams = true;", html_adm)
+        self.assertIn("const podeSistemaBackups = true;", html_adm)
+        self.assertIn("const podeGerenciarDocPadrao = true;", html_adm)
+        self.assertIn("iniciarEdicaoDocPadrao()", html_adm)
+        self.assertIn("cancelarEdicaoDocPadrao()", html_adm)
+        self.assertIn("Editar Template Geral", html_adm)
+        self.assertIn("Cancelar Edição", html_adm)
+
+        html_op = adm_op.get("/configuracoes/").get_data(as_text=True)
+        self.assertIn("const podeConfigurarLojas = false;", html_op)
+        self.assertIn("const podeConsultarParams = true;", html_op)
+        self.assertIn("const podeGerenciarDocPadrao = false;", html_op)
+        self.assertNotIn("Editar Template Geral", html_op)
+        self.assertNotIn("Cancelar Edição", html_op)
+
+        # 2) Presets e Herança em 3 níveis: global -> loja -> modelo
+        from core.checklist_padrao import resolver_config_loja_documento
+        r_pre = adm.get("/configuracoes/doc-padrao/api/presets")
+        self.assertEqual(r_pre.status_code, 200)
+        self.assertGreaterEqual(len(r_pre.get_json()["presets"]), 5)
+
+        # Define regra da loja LOJA ALFA (16k) e exceção para COMPASS (10k)
+        adm.post("/configuracoes/lojas/api/params", json={
+            "loja": "LOJA ALFA",
+            "cnpj": "11.111.111/0001-11",
+            "app_name": "My Alfa App",
+            "tem_app": True,
+            "regra_revisao": "Regra padrão da loja: 16.000 km ou 12 meses.",
+        })
+        r_mod = adm.post("/configuracoes/lojas/api/LOJA%20ALFA/revisao-modelo", json={
+            "veiculo": "COMPASS",
+            "regra": "Regra específica COMPASS: 10.000 km ou 12 meses.",
+        })
+        self.assertEqual(r_mod.status_code, 200)
+
+        # Admin-operacional recebe 403 ao tentar alterar regra de modelo
+        self.assertEqual(
+            adm_op.post("/configuracoes/lojas/api/LOJA%20ALFA/revisao-modelo", json={"veiculo": "COMPASS", "regra": "x"}).status_code,
+            403,
+        )
+
+        # Verifica resolução por modelo vs loja vs global
+        res_compass = resolver_config_loja_documento("LOJA ALFA", "Compass Longitude")
+        self.assertEqual(res_compass["regra_revisao_origem"], "modelo")
+        self.assertIn("10.000 km", res_compass["regra_revisao_efetiva"])
+
+        res_outro = resolver_config_loja_documento("LOJA ALFA", "RENEGADE")
+        self.assertEqual(res_outro["regra_revisao_origem"], "loja")
+        self.assertIn("16.000 km", res_outro["regra_revisao_efetiva"])
+
+        res_beta = resolver_config_loja_documento("LOJA BETA", "BRONCO")
+        self.assertEqual(res_beta["regra_revisao_origem"], "global")
+
+        # Tag {{ regra_revisao }} no word_generator.py
+        dados_alfa = database.buscar_registro_completo(self.entrega_alfa_id)
+        ctx = word_generator.preparar_dados_word(dados_alfa)
+        self.assertIn("10.000 km", ctx["regra_revisao"])
+
+        # API do tablet devolve regra do modelo resolvida
+        est_resp = ent_alfa.get(f"/entrega-digital/api/{self.entrega_alfa_id}").get_json()
+        self.assertEqual(est_resp["config_loja"]["regra_revisao_origem"], "modelo")
+        self.assertIn("10.000 km", est_resp["config_loja"]["regra_revisao_efetiva"])
+
+        # Entregador ajusta regra no tablet ao finalizar -> persiste no estado e snapshot
+        r_fin_rev = ent_alfa.post(f"/entrega-digital/api/{self.entrega_alfa_id}/finalizar", json={
+            "km_entrega": "22",
+            "emplacamento_opcao": "emplacado",
+            "regra_revisao_texto": "Regra ajustada no tablet: 20.000 km ou 12 meses (Diesel).",
+            "pular_checklist": True,
+            "pular_pesquisa": True,
+            "aceite_cliente": True,
+            "assinatura_cliente": _gerar_png_data_url(vazio=False),
+        })
+        self.assertEqual(r_fin_rev.status_code, 200, r_fin_rev.get_data(as_text=True))
+        self.assertEqual(
+            r_fin_rev.get_json()["estado"]["regra_revisao_texto"],
+            "Regra ajustada no tablet: 20.000 km ou 12 meses (Diesel).",
+        )
+
+        # Limpar regra do modelo volta a herdar a regra da loja
+        r_clr = adm.post("/configuracoes/lojas/api/LOJA%20ALFA/revisao-modelo", json={
+            "veiculo": "COMPASS",
+            "regra": "",
+        })
+        self.assertEqual(r_clr.status_code, 200)
+        res_compass_pos = resolver_config_loja_documento("LOJA ALFA", "COMPASS")
+        self.assertEqual(res_compass_pos["regra_revisao_origem"], "loja")
+        self.assertIn("16.000 km", res_compass_pos["regra_revisao_efetiva"])
+
+
+if __name__ == "__main__":
+    unittest.main()

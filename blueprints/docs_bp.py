@@ -6,6 +6,12 @@ import os, io, tempfile, zipfile
 
 from flask import Blueprint, request, jsonify, send_file, session
 from blueprints.auth_bp import login_required, perm_required
+from core.libreoffice import (
+    converter_arquivo_para_pdf as _converter_arquivo_para_pdf,
+    documento_para_pdf as _documento_para_pdf,
+    libreoffice_slot as _libreoffice_slot,
+    soffice_exe as _soffice_exe,
+)
 from core.security import (
     autorizar_acesso_entrega,
     autorizar_loja_templates,
@@ -212,106 +218,6 @@ def gerar_todos(id_entrega):
         mimetype="application/zip"
     )
 
-
-
-_SOFFICE_PATHS = [
-    r"C:\Program Files\LibreOffice\program\soffice.exe",
-    r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
-    "soffice",   # Linux / PATH
-]
-
-
-def _soffice_exe() -> str | None:
-    import shutil
-    for p in _SOFFICE_PATHS:
-        if shutil.which(p) or os.path.exists(p):
-            return p
-    return None
-
-
-@contextmanager
-def _libreoffice_slot(max_slots: int = 2):
-    """Limita processos simultâneos do LibreOffice entre workers Gunicorn via flock POSIX."""
-    if os.name != "posix":
-        yield
-        return
-    import fcntl
-
-    tmp_dir = tempfile.gettempdir()
-    fds = [
-        open(os.path.join(tmp_dir, f"autodocs_lo_slot_{i}.lock"), "w")
-        for i in range(max_slots)
-    ]
-    adquirido = None
-    try:
-        for fd in fds:
-            try:
-                fcntl.flock(fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                adquirido = fd
-                break
-            except BlockingIOError:
-                continue
-        if adquirido is None:
-            # Todos os slots ocupados: aguarda de forma determinística pelo slot conforme PID
-            idx = os.getpid() % max_slots
-            adquirido = fds[idx]
-            fcntl.flock(adquirido.fileno(), fcntl.LOCK_EX)
-        yield
-    finally:
-        if adquirido is not None:
-            try:
-                fcntl.flock(adquirido.fileno(), fcntl.LOCK_UN)
-            except OSError:
-                pass
-        for fd in fds:
-            try:
-                fd.close()
-            except OSError:
-                pass
-
-
-def _converter_arquivo_para_pdf(exe: str, arquivo_path: str, out_dir: str, profile_dir: str) -> str:
-    """Converte arquivo (.docx, .odt, .ods, .xlsx) para PDF via LibreOffice com perfil isolado."""
-    from pathlib import Path
-    import subprocess
-    profile_uri = Path(profile_dir).resolve().as_uri()
-    with _libreoffice_slot():
-        subprocess.run(
-            [
-                exe, "--headless", "--norestore",
-                f"-env:UserInstallation={profile_uri}",
-                "--convert-to", "pdf",
-                "--outdir", out_dir,
-                arquivo_path,
-            ],
-            capture_output=True, timeout=60, check=True,
-        )
-    base_stem = os.path.splitext(os.path.basename(arquivo_path))[0]
-    return os.path.join(out_dir, base_stem + ".pdf")
-
-
-def _documento_para_pdf(doc, nome_base: str, extensao: str = ".docx") -> io.BytesIO:
-    """Salva documento/planilha preenchida em temp, converte para PDF via LibreOffice, retorna BytesIO."""
-    import tempfile
-    exe = _soffice_exe()
-    if not exe:
-        raise RuntimeError(
-            "LibreOffice não encontrado. Instale em https://www.libreoffice.org/download/ "
-            "e reinicie o servidor."
-        )
-    ext = (extensao or ".docx").lower()
-    if not ext.startswith("."):
-        ext = "." + ext
-    # nome_base may contain chars invalid for filenames — sanitize lightly
-    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in nome_base) or "doc"
-    with tempfile.TemporaryDirectory() as tmp:
-        profile_dir = os.path.join(tmp, "lo_profile")
-        os.makedirs(profile_dir, exist_ok=True)
-        tmpl_path = os.path.join(tmp, safe + ext)
-        doc.save(tmpl_path)
-        pdf_path = _converter_arquivo_para_pdf(exe, tmpl_path, tmp, profile_dir)
-        with open(pdf_path, "rb") as f:
-            return io.BytesIO(f.read())
 
 
 def _docx_para_pdf(doc, nome_base: str) -> io.BytesIO:

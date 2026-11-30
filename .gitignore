@@ -1,9 +1,12 @@
 # ── Bancos de dados (contêm dados reais de clientes e senhas) ────────────────
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 backups/
 dados teste/
+data/assinaturas/
 
 
 # ── Logs operacionais ────────────────────────────────────────────────────────

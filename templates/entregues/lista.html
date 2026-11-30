@@ -90,10 +90,30 @@
             <td>
               <span class="badge badge-entregue">Entregue</span>
               <span x-show="r.forms_enviado" class="badge" style="background:rgba(16,185,129,0.15);color:#34d399;margin-left:4px;">📋 Forms OK</span>
+              {% if 'entrega_digital' in session_perms %}
+              <div class="flex flex-wrap gap-1 mt-1" x-show="r.entrega_digital && r.entrega_digital.tem_assinado">
+                <span class="badge" style="background:rgba(16,185,129,0.16);color:#34d399;font-size:10px;"
+                      x-text="'✅ Assinado v' + (r.entrega_digital.versao_atual || 1)"></span>
+                <a x-show="r.entrega_digital.checklist_pendente"
+                   :href="'/entrega-digital/' + r.id + '?modo=checklist'"
+                   class="badge" style="background:rgba(245,158,11,0.18);color:#fcd34d;font-size:10px;text-decoration:none;"
+                   title="Preencher Checklist posteriormente">📋 Checklist pend.</a>
+                <a x-show="r.entrega_digital.pesquisa_pendente"
+                   :href="'/entrega-digital/' + r.id + '?modo=pesquisa'"
+                   class="badge" style="background:rgba(245,158,11,0.18);color:#fcd34d;font-size:10px;text-decoration:none;"
+                   title="Preencher Pesquisa posteriormente">⭐ Pesquisa pend.</a>
+              </div>
+              {% endif %}
             </td>
             <td>
               <div class="flex gap-1 justify-center">
                 <button @click="verDetalhes(r.id)" class="btn btn-blue btn-xs" title="Ver detalhes">🔍 Detalhes</button>
+                {% if 'entrega_digital' in session_perms %}
+                <button @click="abrirEntregaDigital(r)"
+                        class="btn btn-xs"
+                        :style="(r.entrega_digital && r.entrega_digital.tem_assinado) ? 'background:#065f46;color:#a7f3d0;' : 'background:#374151;color:#fde68a;'"
+                        title="Entrega Digital (Download PDFs / Checklist & Pesquisa Posterior)">✍️</button>
+                {% endif %}
                 {% if 'enviar_forms' in session_perms %}
                 <button @click="abrirModalForms([r.id], r)" class="btn btn-gold btn-xs"
                         :title="r.forms_enviado ? 'Reenviar Formulário (já enviado)' : 'Enviar Formulário (Google Forms)'">📋</button>
@@ -289,6 +309,88 @@
     </div>
   </template>
 
+  {% if 'entrega_digital' in session_perms %}
+  <!-- Modal: Entrega Digital & Documentos Assinados -->
+  <div x-show="digitalModal.aberto" x-cloak class="modal-overlay" @click.self="digitalModal.aberto = false">
+    <div class="modal-box" style="max-width:640px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--border);">
+        <span class="modal-title" style="margin-bottom:0; border-bottom:none; padding-bottom:0;">
+          ✍️ Entrega Digital #<span x-text="digitalModal.id"></span> — <span x-text="digitalModal.cliente"></span>
+        </span>
+        <button type="button" @click="digitalModal.aberto = false" class="btn btn-neutral btn-xs">✕</button>
+      </div>
+
+      <template x-if="digitalModal.carregando">
+        <p class="text-muted text-sm text-center" style="padding:24px 0;">
+          <span class="spinner" style="margin-right:8px;"></span>Carregando documentos digitais...
+        </p>
+      </template>
+
+      <template x-if="!digitalModal.carregando">
+        <div class="space-y-4">
+          <div class="flex flex-wrap gap-2">
+            <a :href="'/entrega-digital/' + digitalModal.id" class="btn btn-gold btn-sm">
+              <span x-text="digitalModal.documentos.length > 0 ? '✍️ Abrir Tablet / Nova Versão Assinada' : '📱 Abrir Tablet (Assinar)'"></span>
+            </a>
+            <a :href="'/entrega-digital/' + digitalModal.id + '?modo=checklist'" class="btn btn-neutral btn-sm">
+              📋 Preencher / Editar Checklist
+            </a>
+            <template x-if="digitalModal.configLoja && digitalModal.configLoja.exibir_pesquisa_entrega">
+              <a :href="'/entrega-digital/' + digitalModal.id + '?modo=pesquisa'" class="btn btn-neutral btn-sm">
+                ⭐ Preencher Pesquisa
+              </a>
+            </template>
+          </div>
+
+          <div class="p-3 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+            <div class="section-title mb-2" style="font-size:12px;">📂 Documentos Salvos no Servidor (Download a Qualquer Momento)</div>
+            <template x-if="digitalModal.documentos.length === 0">
+              <p class="text-muted text-xs" style="margin:0;">Nenhum documento assinado salvo ainda para esta entrega.</p>
+            </template>
+            <div class="space-y-2">
+              <template x-for="doc in digitalModal.documentos" :key="doc.id">
+                <div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded"
+                     style="background:var(--bg-secondary); border:1px solid var(--border);">
+                  <div>
+                    <div class="text-xs font-bold" x-text="nomeTipoDocDigital(doc.tipo) + ' (v' + doc.versao + ')'"></div>
+                    <div class="text-muted" style="font-size:11px;">
+                      <span class="font-mono" x-text="doc.protocolo"></span> •
+                      <span x-text="doc.assinado_em"></span> •
+                      <span :style="doc.status === 'ativo' ? 'color:#34d399;' : 'color:#94a3b8;'"
+                            x-text="doc.status === 'ativo' ? 'Vigente' : 'Histórico'"></span>
+                    </div>
+                  </div>
+                  <div class="flex gap-1">
+                    <a :href="doc.download_url" class="btn btn-gold btn-xs" title="Baixar PDF">⬇️ PDF</a>
+                    <a :href="doc.view_url" target="_blank" class="btn btn-blue btn-xs" title="Visualizar / Imprimir">👁️</a>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <template x-if="digitalModal.documentos.length > 0">
+            <div class="p-3 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+              <div class="section-title mb-2" style="font-size:12px;">📧 Enviar PDF Atual por E-mail</div>
+              <div class="flex gap-2">
+                <input type="email" x-model="digitalModal.email" placeholder="cliente@email.com" style="flex:1;">
+                <button type="button" @click="enviarEmailDigital()" :disabled="digitalModal.enviandoEmail" class="btn btn-blue btn-sm">
+                  <span x-show="digitalModal.enviandoEmail" class="spinner"></span>
+                  <span>Enviar</span>
+                </button>
+              </div>
+            </div>
+          </template>
+        </div>
+      </template>
+
+      <div class="modal-footer">
+        <button type="button" @click="digitalModal.aberto = false" class="btn btn-neutral">Fechar</button>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
 </div>
 {% endblock %}
 
@@ -306,6 +408,17 @@ function entreguesPage() {
     carregando:   false,
     selecionados: [],
     detalhe:      { aberto: false, dados: {} },
+    digitalModal: {
+      aberto: false,
+      carregando: false,
+      id: null,
+      cliente: '',
+      estado: null,
+      configLoja: null,
+      documentos: [],
+      email: '',
+      enviandoEmail: false,
+    },
     modalForms:   {
       aberto: false,
       enviando: false,
@@ -431,6 +544,63 @@ function entreguesPage() {
         return;
       }
       window.location.href = '/entregas/api/exportar?ids=' + this.selecionados.join(',');
+    },
+
+    async abrirEntregaDigital(r) {
+      this.digitalModal = {
+        aberto: true,
+        carregando: true,
+        id: r.id,
+        cliente: r.cliente || r.nome || '',
+        estado: null,
+        configLoja: null,
+        documentos: [],
+        email: '',
+        enviandoEmail: false,
+      };
+      try {
+        const res = await fetch('/entrega-digital/api/' + r.id);
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          toast(data.msg || 'Erro ao carregar Entrega Digital.', 'error');
+          this.digitalModal.aberto = false;
+          return;
+        }
+        this.digitalModal.estado = data.estado;
+        this.digitalModal.configLoja = data.config_loja;
+        this.digitalModal.documentos = data.documentos || [];
+        this.digitalModal.email = (data.entrega && data.entrega.email) || '';
+      } catch (e) {
+        toast('Erro de rede ao carregar Entrega Digital.', 'error');
+        this.digitalModal.aberto = false;
+      } finally {
+        this.digitalModal.carregando = false;
+      }
+    },
+
+    nomeTipoDocDigital(tipo) {
+      if (tipo === 'dossie_completo') return '📚 Dossiê Completo (Termo + Complemento)';
+      if (tipo === 'complemento_posterior') return '📋 Complemento Posterior';
+      return '✍️ Termo Assinado';
+    },
+
+    async enviarEmailDigital(docId = null) {
+      const email = (this.digitalModal.email || '').trim();
+      if (!email) { toast('Informe o e-mail do cliente.', 'error'); return; }
+      this.digitalModal.enviandoEmail = true;
+      try {
+        const res = await fetch('/entrega-digital/api/' + this.digitalModal.id + '/enviar-email', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({ email, doc_id: docId }),
+        });
+        const data = await res.json();
+        toast(data.msg || (data.ok ? 'E-mail enviado!' : 'Erro ao enviar e-mail.'), data.ok ? 'success' : 'error');
+      } catch (e) {
+        toast('Erro de rede ao enviar e-mail.', 'error');
+      } finally {
+        this.digitalModal.enviandoEmail = false;
+      }
     },
   };
 }

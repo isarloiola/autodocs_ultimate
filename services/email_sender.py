@@ -8,8 +8,9 @@ import json
 import smtplib
 import logging
 import ssl
-from email.mime.multipart import MIMEMultipart
-from email.mime.text       import MIMEText
+from email.mime.application import MIMEApplication
+from email.mime.multipart   import MIMEMultipart
+from email.mime.text        import MIMEText
 from core.text_utils import aplicar_placeholders as _aplicar_placeholders
 
 logger = logging.getLogger("autodocs.email")
@@ -130,6 +131,7 @@ def enviar_email(
     dados_entrega:      dict = None,
     html:               bool = False,
     loja:               str = None,
+    anexos:             list[tuple[str, bytes, str]] | None = None,
 ) -> tuple[bool, str]:
     """
     Envia um e-mail via SMTP configurado.
@@ -143,6 +145,7 @@ def enviar_email(
     dados_entrega      : dict para substituir placeholders
     html               : se True, envia como text/html
     loja               : nome da loja para carregar SMTP específico
+    anexos             : lista opcional de (nome_arquivo, bytes_conteudo, mimetype)
 
     Retorna
     -------
@@ -174,13 +177,26 @@ def enviar_email(
             remetente = cfg["usuario"]
         from_addr = f"{nome_exib} <{remetente}>"
 
-        msg = MIMEMultipart("alternative")
+        msg = MIMEMultipart("mixed" if anexos else "alternative")
         msg["Subject"] = assunto
         msg["From"]    = from_addr
         msg["To"]      = destinatario_email
 
         tipo_mime = "html" if html else "plain"
         msg.attach(MIMEText(corpo, tipo_mime, "utf-8"))
+
+        if anexos:
+            for item in anexos:
+                if not item or len(item) < 2:
+                    continue
+                nome_arq = str(item[0] or "documento.pdf")
+                conteudo = item[1]
+                mime_str = str(item[2] if len(item) > 2 else "application/pdf")
+                subtype = mime_str.split("/", 1)[1] if "/" in mime_str else "pdf"
+                if isinstance(conteudo, (bytes, bytearray)) and conteudo:
+                    parte = MIMEApplication(bytes(conteudo), _subtype=subtype)
+                    parte.add_header("Content-Disposition", "attachment", filename=nome_arq)
+                    msg.attach(parte)
 
         contexto = ssl.create_default_context()
 

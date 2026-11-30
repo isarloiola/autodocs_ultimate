@@ -12,14 +12,21 @@ BASE_DIR = (
     else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
 
-DATA_DIR       = os.path.join(BASE_DIR, "data")
-LOGS_DIR       = os.path.join(BASE_DIR, "logs")
-DB_NAME        = os.path.join(DATA_DIR, "entregas.db")
-CONFIG_DB      = os.path.join(DATA_DIR, "config.db")
-PASTA_ARQUIVOS = os.path.join(BASE_DIR, "lojas")
-LOG_FILE       = os.path.join(LOGS_DIR, "autodocs.log")
-BACKUPS_DIR    = os.path.join(BASE_DIR, "backups")
-SESSION_DIR    = os.path.join(BASE_DIR, "flask_session")
+DATA_DIR        = os.path.join(BASE_DIR, "data")
+LOGS_DIR        = os.path.join(BASE_DIR, "logs")
+DB_NAME         = os.path.join(DATA_DIR, "entregas.db")
+CONFIG_DB       = os.path.join(DATA_DIR, "config.db")
+PASTA_ARQUIVOS  = os.path.join(BASE_DIR, "lojas")
+ASSINATURAS_DIR = os.path.join(DATA_DIR, "assinaturas")
+LOG_FILE        = os.path.join(LOGS_DIR, "autodocs.log")
+BACKUPS_DIR     = os.path.join(BASE_DIR, "backups")
+SESSION_DIR     = os.path.join(BASE_DIR, "flask_session")
+
+
+def resolver_pasta_assinaturas() -> str:
+    """Retorna e garante a existência da pasta permanente de PDFs assinados."""
+    os.makedirs(ASSINATURAS_DIR, exist_ok=True)
+    return ASSINATURAS_DIR
 
 
 def resolver_pasta_arquivos() -> str:

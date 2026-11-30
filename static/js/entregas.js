@@ -61,6 +61,21 @@ function entregas() {
       carregando: false,
     },
 
+    // ── Estado do modal Entrega Digital (trilha paralela) ───────
+    digitalModal: {
+      aberto: false,
+      carregando: false,
+      id: null,
+      cliente: '',
+      veiculo: '',
+      loja: '',
+      estado: null,
+      configLoja: null,
+      documentos: [],
+      email: '',
+      enviandoEmail: false,
+    },
+
     // ── Estado do modal de confirmação (multi-contato) ───────────
     conf: {
       aberto: false,
@@ -978,6 +993,66 @@ function entregas() {
         toast('Erro de rede ao migrar entregas.', 'error');
       } finally {
         this.migrarModal.salvando = false;
+      }
+    },
+
+    // ── Entrega Digital (Trilha Paralela) ────────────────────────
+    async abrirEntregaDigital(r) {
+      this.digitalModal = {
+        aberto: true,
+        carregando: true,
+        id: r.id,
+        cliente: r.cliente || r.nome || '',
+        veiculo: r.veiculo || '',
+        loja: r.loja || '',
+        estado: null,
+        configLoja: null,
+        documentos: [],
+        email: '',
+        enviandoEmail: false,
+      };
+      try {
+        const res = await fetch('/entrega-digital/api/' + r.id);
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          toast(data.msg || 'Erro ao carregar Entrega Digital.', 'error');
+          this.digitalModal.aberto = false;
+          return;
+        }
+        this.digitalModal.estado = data.estado;
+        this.digitalModal.configLoja = data.config_loja;
+        this.digitalModal.documentos = data.documentos || [];
+        this.digitalModal.email = (data.entrega && data.entrega.email) || '';
+      } catch (e) {
+        toast('Erro de rede ao carregar Entrega Digital.', 'error');
+        this.digitalModal.aberto = false;
+      } finally {
+        this.digitalModal.carregando = false;
+      }
+    },
+
+    nomeTipoDocDigital(tipo) {
+      if (tipo === 'dossie_completo') return '📚 Dossiê Completo (Termo + Complemento)';
+      if (tipo === 'complemento_posterior') return '📋 Complemento Posterior';
+      return '✍️ Termo Assinado';
+    },
+
+    async enviarEmailDigital(docId = null) {
+      const email = (this.digitalModal.email || '').trim();
+      if (!email) { toast('Informe o e-mail do cliente.', 'error'); return; }
+      this.digitalModal.enviandoEmail = true;
+      try {
+        const res = await fetch('/entrega-digital/api/' + this.digitalModal.id + '/enviar-email', {
+          method: 'POST',
+          headers: jsonHeaders(),
+          body: JSON.stringify({ email, doc_id: docId }),
+        });
+        const data = await res.json();
+        toast(data.msg || (data.ok ? 'E-mail enviado!' : 'Erro ao enviar e-mail.'), data.ok ? 'success' : 'error');
+      } catch (e) {
+        toast('Erro de rede ao enviar e-mail.', 'error');
+      } finally {
+        this.digitalModal.enviandoEmail = false;
       }
     },
 

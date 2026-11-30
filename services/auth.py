@@ -109,6 +109,7 @@ PERMISSOES: dict[str, set[str]] = {
         "gerar_word",
         "gerar_relatorio",
         "confirmar_entrega",
+        "entrega_digital",
     },
     "admin-operacional": {
         "ver_entregas_escopo",
@@ -134,6 +135,7 @@ PERMISSOES: dict[str, set[str]] = {
         "gerar_relatorio",
         "confirmar_entrega",
         "consultar_lojas",
+        "entrega_digital",
     },
     "admin": {
         "ver_entregas_escopo",
@@ -167,6 +169,8 @@ PERMISSOES: dict[str, set[str]] = {
         "excluir_loja",
         "gerenciar_admins",
         "restaurar_backup",
+        "entrega_digital",
+        "gerenciar_doc_padrao",
     },
 }
 

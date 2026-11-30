@@ -12,6 +12,7 @@ from services.database import (
     salvar_entrega, atualizar_entrega_existente,
     excluir_entrega, mudar_status_entrega,
     get_config, buscar_campos_extras_entregas, buscar_contato_vendedor,
+    buscar_resumo_entregas_digitais,
 )
 from services.word_generator import eh_template_suportado
 import os as _os, logging
@@ -286,11 +287,17 @@ def api_listar():
     )
 
     extra_map = {}
+    digital_map = {}
     if rows:
+        ids_rows = [r[0] for r in rows]
         try:
-            extra_map = buscar_campos_extras_entregas([r[0] for r in rows])
+            extra_map = buscar_campos_extras_entregas(ids_rows)
         except Exception as e:
             logger.warning(f"Erro ao buscar campos extras: {e}")
+        try:
+            digital_map = buscar_resumo_entregas_digitais(ids_rows)
+        except Exception as e:
+            logger.warning(f"Erro ao buscar resumo entrega digital: {e}")
 
     ret = []
     for r in rows:
@@ -299,6 +306,19 @@ def api_listar():
             "fordpass": 0, "revisao": 0, "pendencias": "", "sales": 0,
             "pend_financeiro": 0, "pend_oficina": 0, "acessorios": "", "acessorios_ok": 0,
             "forms_enviado": 0,
+        })
+        dig = digital_map.get(eid, {
+            "status": "",
+            "checklist_status": "pendente",
+            "pesquisa_status": "pendente",
+            "versao_atual": 0,
+            "total_docs": 0,
+            "tem_assinado": False,
+            "ultimo_doc_id": None,
+            "ultimo_doc_tipo": None,
+            "termo_assinado_id": None,
+            "checklist_pendente": False,
+            "pesquisa_pendente": False,
         })
         ret.append({
             "id":      r[0],
@@ -319,6 +339,7 @@ def api_listar():
             "acessorios": extra.get("acessorios", ""),
             "acessorios_ok": extra.get("acessorios_ok", 0),
             "forms_enviado": extra.get("forms_enviado", 0),
+            "entrega_digital": dig,
         })
     return jsonify(ret)
 
