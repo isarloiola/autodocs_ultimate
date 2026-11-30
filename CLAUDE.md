@@ -44,14 +44,16 @@ curl -fsS http://127.0.0.1:8082/readyz && echo ""
   - `security.py`: Zero Trust (`carregar_usuario_zero_trust()` re-validado no banco a cada requisição, Bearer tokens `itsdangerous` invalidados por versão da senha, `autorizar_acesso_entrega()`, `autorizar_loja_templates()`, `resolver_escopo_usuario()`).
   - `libreoffice.py`: conversão headless para PDF via `soffice` isolado (`-env:UserInstallation`) com `flock`.
   - `checklist_padrao.py`: schema do Documento Padrão Geral + personalização por loja (`doc_padrao_global` / `doc_padrao_override`), resolução em 3 níveis de revisão (Modelo → Loja → Global), presets de 1ª revisão e logos de loja.
-- **`services/`** — regras de negócio e persistência:
-  - `database.py` (banco principal + `config.db`, lojas, quarentena, backups WAL-safe, vendedores temporários e resumos de entrega digital).
-  - `auth.py` (hierarquia RBAC: `vendedor` → `acessorio` → `consultor` → `entrega-tecnica` → `admin-operacional` → `admin`).
+- **`services/`** — regras de negócio e persistência modularizada:
+  - `repositories/`: `migrations.py` (`schema_migrations`), `config_repo.py`, `entregas_repo.py`, `entrega_digital_repo.py`, `lojas_fs_repo.py` (lojas, quarentena, backups WAL-safe), `chat_repo.py`, `vendedores_repo.py` e `_ctx.py` (`services/database.py` atua como fachada compatível).
+  - `auth/`: `rbac.py` (hierarquia `vendedor` → `acessorio` → `consultor` → `entrega-tecnica` → `admin-operacional` → `admin`), `users_repo.py`, `vinculos_repo.py`, `solicitacoes_repo.py`, `audit.py` e `_ctx.py`.
+  - `chat_engine.py`: máquina de estados conversacional stateless do chatbot.
+  - `integracoes/`: namespace reservado para integrações externas (ex.: futura `services/integracoes/nbs/`).
   - `word_generator.py` (`.docx`, `.odt`, `.ods`, `.xlsx` + tags de texto e imagens `{{ logo_loja }}`, `{{ assinatura_cliente }}`, `{{ assinatura_entregador }}`).
   - `documento_padrao.py` e `assinatura_service.py` (trilha paralela de Entrega Digital: Termo PDF imutável com SHA-256, Complemento posterior e Dossiê completo sem alterar o original).
   - `pdf_extractor.py`, `nfe_xml_extractor.py`, `html_report.py`, `contacts_db.py`, `email_sender.py`, `forms_sender.py`, `whatsapp_sender.py`.
-- **`blueprints/`** — camada HTTP/API:
-  - `api_v1_bp.py` (`/api/v1/*`, OpenAPI), `assinaturas_bp.py` (`/entrega-digital/*`), `auth_bp.py`, `chat_bp.py`, `configuracoes_bp.py`, `confirmacoes_bp.py`, `contatos_bp.py`, `dashboard_bp.py`, `docs_bp.py`, `entregas_bp.py`, `solicitacoes_bp.py`, `usuarios_bp.py`.
+- **`blueprints/`** — camada HTTP/API fina:
+  - `api_v1_bp.py` (`/api/v1/*`, OpenAPI), `assinaturas_bp.py` (`/entrega-digital/*`), `auth_bp.py`, `chat_bp.py` (delega para `chat_engine.py`), `configuracoes/` (`sistema_routes.py`, `lojas_routes.py`, `doc_padrao_routes.py`, `helpers.py` com fachada em `configuracoes_bp.py`), `confirmacoes_bp.py`, `contatos_bp.py`, `dashboard_bp.py`, `docs_bp.py`, `entregas_bp.py`, `solicitacoes_bp.py`, `usuarios_bp.py`.
 - **`tests/`** — `test_autodocs.py` (core, segurança, multi-loja, LibreOffice, NF-e, quarentena) e `test_assinaturas.py` (Entrega Digital, Documento Padrão, logos, regras 3 níveis e sessões).
 
 ---

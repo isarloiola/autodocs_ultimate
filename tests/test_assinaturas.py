@@ -655,6 +655,51 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
             self.assertTrue(os.path.exists(recente))
             self.assertTrue(os.path.exists(oculto))
 
+    def test_fase2_schema_migrations_e_fachadas_modulares(self):
+        from blueprints import chat_bp, configuracoes_bp as cfg_bp_mod
+        from blueprints.configuracoes import doc_padrao_routes, lojas_routes, sistema_routes
+        from services import chat_engine, integracoes
+        from services.auth import rbac, solicitacoes_repo, users_repo, vinculos_repo
+        from services.repositories import (
+            chat_repo,
+            config_repo,
+            entrega_digital_repo,
+            entregas_repo,
+            lojas_fs_repo,
+            migrations,
+            vendedores_repo,
+        )
+
+        # Idempotência de setup_inicial() e presença das 4 migrations baseline
+        database.setup_inicial()
+        migs = database.listar_migrations_aplicadas()
+        versoes = [m["version"] for m in migs]
+        self.assertEqual(versoes, [
+            "001_core_entregas_e_indices",
+            "002_chat_e_solicitacoes",
+            "003_entrega_digital_e_assinaturas",
+            "004_exclusoes_loja_config",
+        ])
+
+        # Fachadas preservam referências públicas esperadas
+        self.assertIs(database.listar_migrations_aplicadas, migrations.listar_migrations_aplicadas)
+        self.assertIs(database.get_config, config_repo.get_config)
+        self.assertIs(database.salvar_entrega, entregas_repo.salvar_entrega)
+        self.assertIs(database.get_lojas_disponiveis, lojas_fs_repo.get_lojas_disponiveis)
+        self.assertIs(database.carregar_chat_sessoes, chat_repo.carregar_chat_sessoes)
+        self.assertIs(database.obter_entrega_digital, entrega_digital_repo.obter_entrega_digital)
+        self.assertIs(database.mesclar_vendedor, vendedores_repo.mesclar_vendedor)
+        self.assertIs(auth.Sessao, rbac.Sessao)
+        self.assertIs(auth.criar_usuario, users_repo.criar_usuario)
+        self.assertIs(auth.listar_gerentes, vinculos_repo.listar_gerentes)
+        self.assertIs(auth.criar_solicitacao_cadastro, solicitacoes_repo.criar_solicitacao_cadastro)
+        self.assertIs(chat_bp._inicializar, chat_engine._inicializar)
+        self.assertIsNotNone(cfg_bp_mod.configuracoes_bp)
+        self.assertTrue(hasattr(sistema_routes, "pagina"))
+        self.assertTrue(hasattr(lojas_routes, "lojas_resumo"))
+        self.assertTrue(hasattr(doc_padrao_routes, "doc_padrao_get_global"))
+        self.assertIsNotNone(integracoes)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,18 +20,21 @@ Documento vivo da arquitetura do **AutoDocs** (`apps/autodocs-ultimate`). Reflet
                     │
                     ▼
         blueprints/ (Camada HTTP & Validação de Permissão)
-          ├── Web UI + endpoints AJAX internos
+          ├── Web UI + configuracoes/ (sistema, lojas, doc_padrao)
+          ├── chat_bp.py -> services/chat_engine.py (Stateless)
           ├── /api/v1/* (api_v1_bp.py — Bearer Token stateless)
           └── /entrega-digital/* (assinaturas_bp.py — Tablet Offline-First)
                     │
                     ▼
         services/ (Regras de Negócio, Documentos & Repositórios)
-          ├── Auth & RBAC (auth.py)
-          ├── Persistência SQLite + Lojas FS (database.py, contacts_db.py)
+          ├── auth/ (rbac, users_repo, vinculos_repo, solicitacoes_repo, audit)
+          ├── repositories/ (migrations, config, entregas, entrega_digital,
+          │                  lojas_fs, chat, vendedores; fachada em database.py)
+          ├── chat_engine.py + contacts_db.py
           ├── Documentos Office & Entrega Digital
           │     (word_generator.py, documento_padrao.py, assinatura_service.py,
           │      pdf_extractor.py, nfe_xml_extractor.py, html_report.py)
-          └── Integrações (email_sender.py, forms_sender.py, whatsapp_sender.py)
+          └── email_sender.py, forms_sender.py, whatsapp_sender.py + integracoes/
                     │
                     ▼
         core/ (Infraestrutura Pura) & Armazenamento Local
@@ -87,6 +90,7 @@ Regras adicionais aplicadas em [`core/security.py`](../core/security.py):
 - **`assinaturas_documentos`**: trilha imutável append-only dos PDFs gerados (`termo_assinado`, `complemento`, `dossie_completo`) com protocolo e `sha256`.
 - **`assinaturas_usuarios`**: assinatura reutilizável do entregador técnico.
 - **`log_alteracoes`**, **`log_acesso`**: trilhas de auditoria operacional e autenticação.
+- **`schema_migrations`**: registro idempotente das versões de schema aplicadas (`001` a `004`).
 
 ### 4.2 Banco de Configurações (`data/config.db`) e Sistema de Arquivos
 - Tabela `configuracoes(chave, valor)`:
@@ -124,7 +128,7 @@ Regras adicionais aplicadas em [`core/security.py`](../core/security.py):
 
 - **Fase 0 (Concluída):** Backup WAL-safe pré-reorg, commit baseline da Entrega Digital, atualização de `requirements.txt`, eliminação de vazamentos `os.scandir` e limpeza automática de `flask_session/`.
 - **Fase 1 (Concluída):** Documentação viva (`CLAUDE.md`, `docs/ARCHITECTURE.md`, `docs/AI_CONVENTIONS.md`), `pyproject.toml` (Ruff) e gate `./scripts/check.sh`.
-- **Fase 2 (Planejada):** Modularização do backend (`services/database.py` → `services/repositories/`, `services/auth.py` → `services/auth/`, extração de `chat_engine.py` e `configuracoes/` mantendo retrocompatibilidade, além de `schema_migrations`).
+- **Fase 2 (Concluída):** Modularização do backend (`services/database.py` → `services/repositories/` com `schema_migrations`, `services/auth.py` → `services/auth/`, extração de `services/chat_engine.py`, pacote `blueprints/configuracoes/` e namespace `services/integracoes/`).
 - **Fase 3 (Planejada):** Modularização do frontend (`templates/configuracoes.html` em partials + `static/js/pages/*`), wrapper `static/js/core/api.js` e substituição de CDNs externas por assets locais em `static/vendor/`.
 - **Fase 4 (Planejada):** Fila leve assíncrona para e-mail/Forms, suporte simplificado a Redis multi-worker, revisão de índices compostos e observabilidade estendida em `/readyz`.
 - **Fase 5 (Planejada):** Decomposição de `tests/test_autodocs.py` por domínio + testes de contrato RBAC e verificação automática anti-CDN.
