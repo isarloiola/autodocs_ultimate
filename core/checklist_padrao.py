@@ -455,9 +455,10 @@ def resolver_pasta_loja_existente(loja: str) -> str | None:
         return cand
     alvo = loja.strip().upper()
     try:
-        for entry in os.scandir(base):
-            if entry.is_dir() and entry.name.strip().upper() == alvo:
-                return caminho_seguro(base, entry.name)
+        with os.scandir(base) as it:
+            for entry in it:
+                if entry.is_dir() and entry.name.strip().upper() == alvo:
+                    return caminho_seguro(base, entry.name)
     except OSError:
         pass
     return None

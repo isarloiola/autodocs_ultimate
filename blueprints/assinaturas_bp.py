@@ -46,10 +46,11 @@ def _listar_templates_loja_veiculo(loja: str, veiculo: str) -> list[str]:
     alvo = veiculo.strip().upper()
     pasta_v = None
     try:
-        for entry in os.scandir(pasta_loja):
-            if entry.is_dir() and entry.name.strip().upper() == alvo:
-                pasta_v = caminho_seguro(pasta_loja, entry.name)
-                break
+        with os.scandir(pasta_loja) as it:
+            for entry in it:
+                if entry.is_dir() and entry.name.strip().upper() == alvo:
+                    pasta_v = caminho_seguro(pasta_loja, entry.name)
+                    break
     except OSError:
         return []
     if not pasta_v or not os.path.isdir(pasta_v):

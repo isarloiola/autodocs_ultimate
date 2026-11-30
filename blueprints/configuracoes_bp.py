@@ -54,10 +54,11 @@ def _tem_docx_diretos(pasta: str) -> bool:
     """True se a pasta contém templates diretamente (pasta de veículo legado, não loja)."""
     if not os.path.isdir(pasta):
         return False
-    return any(
-        f.is_file() and eh_template_suportado(f.name)
-        for f in os.scandir(pasta)
-    )
+    with os.scandir(pasta) as it:
+        return any(
+            f.is_file() and eh_template_suportado(f.name)
+            for f in it
+        )
 
 
 def _caminho_seguro(*partes: str) -> str | None:
@@ -203,7 +204,8 @@ def _contar_modelos_loja(loja: str) -> int:
     if not pasta or not os.path.isdir(pasta):
         return 0
     try:
-        return sum(1 for f in os.scandir(pasta) if f.is_dir())
+        with os.scandir(pasta) as it:
+            return sum(1 for f in it if f.is_dir())
     except OSError:
         return 0
 
@@ -376,7 +378,8 @@ def veiculos_listar(loja):
     pasta = _caminho_seguro(_pasta_loja(loja))
     if pasta is None or not os.path.exists(pasta):
         return jsonify([])
-    veiculos = sorted([f.name for f in os.scandir(pasta) if f.is_dir()])
+    with os.scandir(pasta) as it:
+        veiculos = sorted([f.name for f in it if f.is_dir()])
     return jsonify(veiculos)
 
 
@@ -427,10 +430,11 @@ def templates_listar(loja, veiculo):
     pasta = _caminho_seguro(_pasta_loja(loja), veiculo)
     if pasta is None or not os.path.exists(pasta):
         return jsonify([])
-    files = sorted([
-        f.name for f in os.scandir(pasta)
-        if f.is_file() and eh_template_suportado(f.name)
-    ])
+    with os.scandir(pasta) as it:
+        files = sorted([
+            f.name for f in it
+            if f.is_file() and eh_template_suportado(f.name)
+        ])
     return jsonify(files)
 
 

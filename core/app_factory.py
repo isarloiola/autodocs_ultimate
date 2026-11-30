@@ -1,8 +1,9 @@
 """
-flask_app.py — Factory principal do AutoDocs Web & API-First (Linux / Gunicorn / Waitress).
+core/app_factory.py — Factory principal do AutoDocs Web & API-First (Linux / Gunicorn / Waitress).
 """
 import logging
 import os
+import time
 import uuid
 from flask import Flask, g, jsonify, redirect, request, session, url_for
 from flask_session import Session
@@ -16,6 +17,31 @@ from core.paths import BASE_DIR, SESSION_DIR
 from core.security import carregar_usuario_zero_trust, is_api_request
 
 logger = logging.getLogger("autodocs.flask")
+
+
+def _limpar_sessoes_expiradas(sess_dir: str, max_age_seconds: int) -> int:
+    """Remove arquivos de sessão expirados em `sess_dir` para evitar acúmulo indefinido em disco."""
+    if not sess_dir or not os.path.isdir(sess_dir):
+        return 0
+    limite = time.time() - (max(int(max_age_seconds), 60) + 300)
+    removidos = 0
+    try:
+        with os.scandir(sess_dir) as it:
+            for entry in it:
+                if entry.name.startswith("."):
+                    continue
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    if entry.stat(follow_symlinks=False).st_mtime < limite:
+                        os.remove(entry.path)
+                        removidos += 1
+                except OSError:
+                    # Outro worker pode remover simultaneamente ou arquivo pode estar em uso
+                    continue
+    except OSError:
+        return removidos
+    return removidos
 
 
 def create_app(env: str | None = None) -> Flask:
@@ -44,10 +70,14 @@ def create_app(env: str | None = None) -> Flask:
         from cachelib.file import FileSystemCache
         sess_dir = app.config.get("SESSION_DIR", SESSION_DIR)
         os.makedirs(sess_dir, exist_ok=True)
+        timeout = int(app.config.get("PERMANENT_SESSION_LIFETIME", 28800))
+        removidos = _limpar_sessoes_expiradas(sess_dir, timeout)
+        if removidos:
+            logger.info("Limpeza de sessões expiradas: %d arquivo(s) removido(s).", removidos)
         app.config["SESSION_CACHELIB"] = FileSystemCache(
             sess_dir,
-            threshold=500,
-            default_timeout=int(app.config.get("PERMANENT_SESSION_LIFETIME", 28800)),
+            threshold=200,
+            default_timeout=timeout,
         )
     elif app.config.get("SESSION_TYPE") == "filesystem":
         os.makedirs(app.config["SESSION_FILE_DIR"], exist_ok=True)

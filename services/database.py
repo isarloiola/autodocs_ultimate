@@ -808,15 +808,17 @@ def get_lojas_disponiveis(incluir_historico_entregas: bool = True) -> list[str]:
     # 1. Pastas na raiz de lojas/
     if os.path.isdir(PASTA_ARQUIVOS):
         try:
-            for entry in os.scandir(PASTA_ARQUIVOS):
-                if entry.is_dir():
-                    from services.word_generator import eh_template_suportado
-                    tem_docx = any(
-                        f.is_file() and eh_template_suportado(f.name)
-                        for f in os.scandir(entry.path)
-                    )
-                    if not tem_docx:
-                        lojas_set.add(entry.name.strip().upper())
+            with os.scandir(PASTA_ARQUIVOS) as it_arq:
+                for entry in it_arq:
+                    if entry.is_dir():
+                        from services.word_generator import eh_template_suportado
+                        with os.scandir(entry.path) as it_sub:
+                            tem_docx = any(
+                                f.is_file() and eh_template_suportado(f.name)
+                                for f in it_sub
+                            )
+                        if not tem_docx:
+                            lojas_set.add(entry.name.strip().upper())
         except Exception:
             pass
 
@@ -855,17 +857,18 @@ def carregar_configs_lojas() -> dict:
         data = {}
 
     if os.path.isdir(PASTA_ARQUIVOS):
-        for entry in os.scandir(PASTA_ARQUIVOS):
-            if entry.is_dir():
-                cfg_file = os.path.join(entry.path, "config.json")
-                if os.path.isfile(cfg_file):
-                    try:
-                        with open(cfg_file, "r", encoding="utf-8") as f:
-                            loja_disk = _json.load(f)
-                        if isinstance(loja_disk, dict) and entry.name.upper() not in data:
-                            data[entry.name.upper()] = loja_disk
-                    except Exception:
-                        pass
+        with os.scandir(PASTA_ARQUIVOS) as it:
+            for entry in it:
+                if entry.is_dir():
+                    cfg_file = os.path.join(entry.path, "config.json")
+                    if os.path.isfile(cfg_file):
+                        try:
+                            with open(cfg_file, "r", encoding="utf-8") as f:
+                                loja_disk = _json.load(f)
+                            if isinstance(loja_disk, dict) and entry.name.upper() not in data:
+                                data[entry.name.upper()] = loja_disk
+                        except Exception:
+                            pass
     return data
 
 
@@ -921,11 +924,12 @@ def _resolver_pasta_loja_existente(loja_up: str) -> str | None:
         return direta
     if os.path.isdir(PASTA_ARQUIVOS):
         try:
-            for entry in os.scandir(PASTA_ARQUIVOS):
-                if entry.is_dir() and entry.name.strip().upper() == loja_up:
-                    segura = caminho_seguro(PASTA_ARQUIVOS, entry.name)
-                    if segura and os.path.isdir(segura):
-                        return segura
+            with os.scandir(PASTA_ARQUIVOS) as it:
+                for entry in it:
+                    if entry.is_dir() and entry.name.strip().upper() == loja_up:
+                        segura = caminho_seguro(PASTA_ARQUIVOS, entry.name)
+                        if segura and os.path.isdir(segura):
+                            return segura
         except Exception:
             pass
     return None
@@ -949,7 +953,8 @@ def diagnosticar_impacto_loja(loja: str) -> dict:
     if tem_pasta and pasta_loja:
         tem_config_json = os.path.isfile(os.path.join(pasta_loja, "config.json"))
         try:
-            modelos = sorted([f.name for f in os.scandir(pasta_loja) if f.is_dir()])
+            with os.scandir(pasta_loja) as it_mod:
+                modelos = sorted([f.name for f in it_mod if f.is_dir()])
             for _, _, files in os.walk(pasta_loja):
                 arquivos_total += len(files)
                 for fn in files:
@@ -1827,9 +1832,10 @@ def get_modelos_disponiveis(loja: str = None) -> list[str]:
         pasta_loja = os.path.join(PASTA_ARQUIVOS, loja.strip().upper())
         try:
             if os.path.exists(pasta_loja) and os.path.isdir(pasta_loja):
-                pastas = sorted(
-                    f.name for f in os.scandir(pasta_loja) if f.is_dir() and f.name.strip()
-                )
+                with os.scandir(pasta_loja) as it:
+                    pastas = sorted(
+                        f.name for f in it if f.is_dir() and f.name.strip()
+                    )
                 if pastas:
                     return pastas
         except Exception as e:
@@ -1839,18 +1845,21 @@ def get_modelos_disponiveis(loja: str = None) -> list[str]:
     try:
         if os.path.exists(PASTA_ARQUIVOS):
             modelos_detectados = set()
-            for f in os.scandir(PASTA_ARQUIVOS):
-                if f.is_dir() and f.name.strip():
-                    # Se for uma subpasta direta com templates (.docx/.odt/.ods/.xlsx), ela mesma é um veículo (legado)
-                    from services.word_generator import eh_template_suportado
-                    tem_docx = any(sf.is_file() and eh_template_suportado(sf.name) for sf in os.scandir(f.path))
-                    if tem_docx:
-                        modelos_detectados.add(f.name)
-                    else:
-                        # Se não, é uma loja, então varremos os veículos dentro dela
-                        for sf in os.scandir(f.path):
-                            if sf.is_dir() and sf.name.strip():
-                                modelos_detectados.add(sf.name)
+            with os.scandir(PASTA_ARQUIVOS) as it_arq:
+                for f in it_arq:
+                    if f.is_dir() and f.name.strip():
+                        # Se for uma subpasta direta com templates (.docx/.odt/.ods/.xlsx), ela mesma é um veículo (legado)
+                        from services.word_generator import eh_template_suportado
+                        with os.scandir(f.path) as it_sub:
+                            tem_docx = any(sf.is_file() and eh_template_suportado(sf.name) for sf in it_sub)
+                        if tem_docx:
+                            modelos_detectados.add(f.name)
+                        else:
+                            # Se não, é uma loja, então varremos os veículos dentro dela
+                            with os.scandir(f.path) as it_mod:
+                                for sf in it_mod:
+                                    if sf.is_dir() and sf.name.strip():
+                                        modelos_detectados.add(sf.name)
             if modelos_detectados:
                 return sorted(list(modelos_detectados))
     except Exception as e:

@@ -47,9 +47,10 @@ def _resolver_dir_ci(base_dir: str, nome: str) -> str | None:
         return cand
     alvo = nome.strip().upper()
     try:
-        for entry in os.scandir(base_dir):
-            if entry.is_dir() and entry.name.strip().upper() == alvo:
-                return entry.path
+        with os.scandir(base_dir) as it:
+            for entry in it:
+                if entry.is_dir() and entry.name.strip().upper() == alvo:
+                    return entry.path
     except OSError:
         pass
     return None
@@ -96,13 +97,14 @@ def _listar_templates(veiculo: str, loja: str = "") -> list[str]:
 
     if os.path.isdir(PASTA_ARQ):
         loja_up = (loja or "").strip().upper()
-        for entry in os.scandir(PASTA_ARQ):
-            if entry.is_dir() and entry.name.strip().upper() != loja_up:
-                pasta_v = _resolver_dir_ci(entry.path, veiculo)
-                if pasta_v:
-                    res = _arquivos_docx(pasta_v)
-                    if res:
-                        return res
+        with os.scandir(PASTA_ARQ) as it:
+            for entry in it:
+                if entry.is_dir() and entry.name.strip().upper() != loja_up:
+                    pasta_v = _resolver_dir_ci(entry.path, veiculo)
+                    if pasta_v:
+                        res = _arquivos_docx(pasta_v)
+                        if res:
+                            return res
 
     pasta_legado = _resolver_dir_ci(PASTA_ARQ, veiculo)
     return _arquivos_docx(pasta_legado) if pasta_legado else []
@@ -117,11 +119,12 @@ def _encontrar_template(veiculo: str, loja: str, nome: str) -> str | None:
     ]
     if os.path.isdir(PASTA_ARQ):
         loja_up = (loja or "").strip().upper()
-        for entry in os.scandir(PASTA_ARQ):
-            if entry.is_dir() and entry.name.strip().upper() != loja_up:
-                pasta_v = _resolver_dir_ci(entry.path, veiculo)
-                if pasta_v:
-                    candidatos.append(pasta_v)
+        with os.scandir(PASTA_ARQ) as it:
+            for entry in it:
+                if entry.is_dir() and entry.name.strip().upper() != loja_up:
+                    pasta_v = _resolver_dir_ci(entry.path, veiculo)
+                    if pasta_v:
+                        candidatos.append(pasta_v)
     pasta_legado = _resolver_dir_ci(PASTA_ARQ, veiculo)
     if pasta_legado:
         candidatos.append(pasta_legado)

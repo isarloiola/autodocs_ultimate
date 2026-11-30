@@ -1,0 +1,28 @@
+[project]
+name = "autodocs-ultimate"
+version = "1.0.0"
+requires-python = ">=3.12"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+exclude = [
+    ".venv",
+    ".git",
+    "__pycache__",
+    "backups",
+    "data",
+    "flask_session",
+    "logs",
+    "lojas",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+ignore = [
+    "E501",  # Limite de linha afrouxado durante transição modular (Fase 2)
+    "B904",  # raise from err em código legado
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["E402"]

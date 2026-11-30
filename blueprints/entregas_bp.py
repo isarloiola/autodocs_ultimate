@@ -80,24 +80,28 @@ def api_veiculos():
         pasta = _os.path.join(PASTA_ARQ, loja)
         if not _os.path.exists(pasta):
             return jsonify([])
-        return jsonify(sorted([f.name for f in _os.scandir(pasta) if f.is_dir()]))
+        with _os.scandir(pasta) as it:
+            return jsonify(sorted([f.name for f in it if f.is_dir()]))
 
     # Sem loja (admin/consultor): agrega veículos de todas as subpastas de loja
     nomes: set[str] = set()
     if _os.path.exists(PASTA_ARQ):
-        for entrada in _os.scandir(PASTA_ARQ):
-            if not entrada.is_dir():
-                continue
-            tem_docx = any(
-                f.is_file() and eh_template_suportado(f.name)
-                for f in _os.scandir(entrada.path)
-            )
-            if tem_docx:
-                nomes.add(entrada.name)          # pasta de veículo legado
-            else:
-                for v in _os.scandir(entrada.path):
-                    if v.is_dir():
-                        nomes.add(v.name)        # pasta de veículo dentro de loja
+        with _os.scandir(PASTA_ARQ) as it_arq:
+            for entrada in it_arq:
+                if not entrada.is_dir():
+                    continue
+                with _os.scandir(entrada.path) as it_ent:
+                    tem_docx = any(
+                        f.is_file() and eh_template_suportado(f.name)
+                        for f in it_ent
+                    )
+                if tem_docx:
+                    nomes.add(entrada.name)          # pasta de veículo legado
+                else:
+                    with _os.scandir(entrada.path) as it_v:
+                        for v in it_v:
+                            if v.is_dir():
+                                nomes.add(v.name)        # pasta de veículo dentro de loja
     return jsonify(sorted(nomes))
 
 
@@ -223,7 +227,8 @@ def lista():
     pasta = _os.path.join(PASTA_ARQ, loja) if (loja and "," not in loja and loja != "*") else PASTA_ARQ
     veiculos = []
     if _os.path.exists(pasta):
-        veiculos = sorted([f.name.upper() for f in _os.scandir(pasta) if f.is_dir()])
+        with _os.scandir(pasta) as it:
+            veiculos = sorted([f.name.upper() for f in it if f.is_dir()])
     horarios = [f"{h:02d}:{m:02d}" for h in range(8, 19) for m in (0, 30)]
     estados  = ["RJ","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS",
                 "MG","PA","PB","PR","PE","PI","AC","RN","RS","RO","RR","SC",

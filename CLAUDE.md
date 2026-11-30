@@ -1,35 +1,63 @@
 # CLAUDE.md
 
-Guia de referência da arquitetura do **AutoDocs** (Web-Only, API-First, Zero Trust, Linux Production).
+Guia de referência rápida do **AutoDocs** (Web App & API-First, Zero Trust, Linux Production).
 
-## Execução
+> Antes de fazer mudanças estruturais ou criar novos arquivos, consulte também:
+> - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — mapa de módulos, RBAC, tabelas SQLite e fluxos principais.
+> - [docs/AI_CONVENTIONS.md](docs/AI_CONVENTIONS.md) — regras de código, limites por arquivo, armadilhas conhecidas e checklist de I.A.
+
+---
+
+## Comandos Essenciais
 
 ```bash
-# Produção Linux (Gunicorn multi-worker)
-gunicorn -c gunicorn.conf.py wsgi:app
+# Gate completo (sintaxe + verificações estáticas + testes com -W error::ResourceWarning)
+./scripts/check.sh
+
+# Suíte de testes diretamente
+.venv/bin/python3 -m unittest discover -s tests -v
 
 # Desenvolvimento local
-FLASK_ENV=development python flask_app.py
+FLASK_ENV=development .venv/bin/python3 wsgi.py
 
-# Instalar dependências
-pip install -r requirements.txt
+# Produção Linux (Gunicorn gthread multi-worker)
+.venv/bin/gunicorn -c gunicorn.conf.py --bind 0.0.0.0:8082 wsgi:app
 
-# Executar suíte de testes automatizados
-python -m unittest discover -s tests -v
+# Reload sem derrubar conexões (ATENÇÃO: enviar HUP ao processo Python master, NÃO ao /bin/sh -c)
+ps -eo pid,ppid,cmd | grep "gunicorn.*8082" | grep -v grep
+kill -HUP <MASTER_PID_PYTHON>
+
+# Healthchecks após reload
+curl -fsS http://127.0.0.1:8082/healthz && echo ""
+curl -fsS http://127.0.0.1:8082/readyz && echo ""
 ```
+
+---
 
 ## Visão Geral da Arquitetura
 
-**AutoDocs** é uma aplicação **100% Web & API-First**, projetada para implantação escalável em servidores **Linux** (Gunicorn + Nginx/Caddy + Redis opcional), seguindo princípios **Zero Trust**:
+- **Entrypoints:** `wsgi.py`, `gunicorn.conf.py`, `core/app_factory.py` (`create_app()`, `ProxyFix`, headers de segurança/CSP, `X-Request-ID`, handlers JSON globais, limpeza de sessões expiradas e healthchecks `/healthz` e `/readyz`).
+- **`core/`** — infraestrutura pura e configuração base:
+  - `paths.py`: caminhos absolutos (`BASE_DIR`, `DB_NAME`, `CONFIG_DB`, `PASTA_ARQUIVOS`, `ASSINATURAS_DIR`, `BACKUPS_DIR`, `SESSION_DIR`), `caminho_seguro()`, `validar_nome_segmento()`, `sanitizar_nome_arquivo()`.
+  - `db.py`: SQLite com WAL, `synchronous=NORMAL`, `busy_timeout=10000`, `temp_store=MEMORY` e `foreign_keys=ON`.
+  - `config.py`, `extensions.py`, `logging.py`, `text_utils.py`.
+  - `security.py`: Zero Trust (`carregar_usuario_zero_trust()` re-validado no banco a cada requisição, Bearer tokens `itsdangerous` invalidados por versão da senha, `autorizar_acesso_entrega()`, `autorizar_loja_templates()`, `resolver_escopo_usuario()`).
+  - `libreoffice.py`: conversão headless para PDF via `soffice` isolado (`-env:UserInstallation`) com `flock`.
+  - `checklist_padrao.py`: schema do Documento Padrão Geral + personalização por loja (`doc_padrao_global` / `doc_padrao_override`), resolução em 3 níveis de revisão (Modelo → Loja → Global), presets de 1ª revisão e logos de loja.
+- **`services/`** — regras de negócio e persistência:
+  - `database.py` (banco principal + `config.db`, lojas, quarentena, backups WAL-safe, vendedores temporários e resumos de entrega digital).
+  - `auth.py` (hierarquia RBAC: `vendedor` → `acessorio` → `consultor` → `entrega-tecnica` → `admin-operacional` → `admin`).
+  - `word_generator.py` (`.docx`, `.odt`, `.ods`, `.xlsx` + tags de texto e imagens `{{ logo_loja }}`, `{{ assinatura_cliente }}`, `{{ assinatura_entregador }}`).
+  - `documento_padrao.py` e `assinatura_service.py` (trilha paralela de Entrega Digital: Termo PDF imutável com SHA-256, Complemento posterior e Dossiê completo sem alterar o original).
+  - `pdf_extractor.py`, `nfe_xml_extractor.py`, `html_report.py`, `contacts_db.py`, `email_sender.py`, `forms_sender.py`, `whatsapp_sender.py`.
+- **`blueprints/`** — camada HTTP/API:
+  - `api_v1_bp.py` (`/api/v1/*`, OpenAPI), `assinaturas_bp.py` (`/entrega-digital/*`), `auth_bp.py`, `chat_bp.py`, `configuracoes_bp.py`, `confirmacoes_bp.py`, `contatos_bp.py`, `dashboard_bp.py`, `docs_bp.py`, `entregas_bp.py`, `solicitacoes_bp.py`, `usuarios_bp.py`.
+- **`tests/`** — `test_autodocs.py` (core, segurança, multi-loja, LibreOffice, NF-e, quarentena) e `test_assinaturas.py` (Entrega Digital, Documento Padrão, logos, regras 3 níveis e sessões).
 
-- **`wsgi.py` / `gunicorn.conf.py` / `app.py`**: entrypoints para Gunicorn (produção Linux) e Waitress/Flask (desenvolvimento).
-- **`flask_app.py`**: Factory Flask com `ProxyFix` (proxy reverso), `X-Request-ID`, headers de segurança, `Cache-Control: no-store` em APIs, error handlers JSON globais e healthchecks `/healthz` e `/readyz`.
-- **`core/`**:
-  - `core/paths.py`: caminhos absolutos (`BASE_DIR`, `DB_NAME`, `CONFIG_DB`, `PASTA_ARQUIVOS`, `LOG_FILE`, `BACKUPS_DIR`, `SESSION_DIR`), `sanitizar_nome_arquivo()`, `caminho_seguro()`, `validar_nome_segmento()`.
-  - `core/db.py`: SQLite com WAL, `synchronous=NORMAL`, `busy_timeout=10000`, `temp_store=MEMORY` e `foreign_keys=ON`.
-  - `core/security.py`: Zero Trust (`carregar_usuario_zero_trust()` com re-validação no banco a cada requisição, Bearer tokens stateless via `itsdangerous` com revogação por versão de senha, e `autorizar_acesso_entrega()` anti-IDOR).
-  - `core/text_utils.py` e `core/extensions.py`: utilitários e instâncias compartilhadas `csrf` e `limiter`.
-- **`blueprints/`**:
-  - `api_v1_bp.py`: API-First `/api/v1/*` (`healthz`, `readyz`, `auth/login`, `auth/refresh`, `auth/me`, `entregas`, `openapi.json`).
-  - Blueprints web/UI existentes (`auth_bp`, `entregas_bp`, `contatos_bp`, `confirmacoes_bp`, `usuarios_bp`, `dashboard_bp`, `docs_bp`, `configuracoes_bp`, `chat_bp`, `solicitacoes_bp`), com sessões de chat persistidas no banco (`chat_sessions`) para operação stateless multi-worker.
-- **`tests/test_autodocs.py`**: suíte automatizada cobrindo segurança Zero Trust, Anti-IDOR, API-First, persistência do chat, banco, relatórios e geração de documentos.
+---
+
+## Regras Inegociáveis de Segurança e Produção
+
+1. **Nunca versionar dados de produção**: `*.db`, `*.db-wal`, `*.db-shm`, `.env`, `lojas/*` (exceto `.gitkeep`), `data/`, `backups/`, `logs/`, `flask_session/`.
+2. **Backup sempre WAL-safe**: usar `sqlite3.Connection.backup` (`_backup_sqlite_wal_safe()`), nunca copiar `.db` direto enquanto houver escrita.
+3. **Toda alteração exige gate verde**: rodar `./scripts/check.sh` antes de recarregar Gunicorn ou commitar.

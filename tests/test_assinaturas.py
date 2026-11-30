@@ -90,8 +90,8 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
         auth.criar_usuario("Entregador Beta", "ent_beta", "SenhaForte123", "entrega-tecnica", loja="LOJA BETA")
         auth.criar_usuario("Vendedor Alfa", "vend_alfa", "SenhaForte123", "vendedor", loja="LOJA ALFA")
 
-        import sqlite3
-        with sqlite3.connect(cls.db_path) as conn:
+        from core.db import get_db_conn
+        with get_db_conn(cls.db_path) as conn:
             conn.execute("UPDATE usuarios SET senha_padrao = 0")
 
         cls._clients = {}
@@ -631,6 +631,29 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
         res_compass_pos = resolver_config_loja_documento("LOJA ALFA", "COMPASS")
         self.assertEqual(res_compass_pos["regra_revisao_origem"], "loja")
         self.assertIn("16.000 km", res_compass_pos["regra_revisao_efetiva"])
+
+    def test_limpar_sessoes_expiradas(self):
+        import time
+        from core.app_factory import _limpar_sessoes_expiradas
+
+        with tempfile.TemporaryDirectory() as tmp_sess:
+            antigo = os.path.join(tmp_sess, "sessao_antiga")
+            recente = os.path.join(tmp_sess, "sessao_recente")
+            oculto = os.path.join(tmp_sess, ".manter")
+            for p in (antigo, recente, oculto):
+                with open(p, "wb") as f:
+                    f.write(b"x")
+
+            agora = time.time()
+            os.utime(antigo, (agora - 40000, agora - 40000))
+            os.utime(oculto, (agora - 40000, agora - 40000))
+            os.utime(recente, (agora - 60, agora - 60))
+
+            removidos = _limpar_sessoes_expiradas(tmp_sess, 28800)
+            self.assertEqual(removidos, 1)
+            self.assertFalse(os.path.exists(antigo))
+            self.assertTrue(os.path.exists(recente))
+            self.assertTrue(os.path.exists(oculto))
 
 
 if __name__ == "__main__":
