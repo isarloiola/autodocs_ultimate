@@ -44,6 +44,12 @@
         {% endif %}
         {% if 'criar_entrega' in session_perms %}
         <button @click="abrirModal('novo')" class="btn btn-primary">＋ Nova Entrega</button>
+        {% elif session_nivel == 'vendedor' %}
+          {% if vendedor_pode_agendar %}
+          <button type="button" @click="abrirModal('novo')" class="btn btn-primary" title="Agendar nova entrega na sua loja">＋ Nova Entrega</button>
+          {% else %}
+          <button type="button" @click="avisoAgendamentoBloqueado()" class="btn btn-neutral opacity-60" aria-disabled="true" title="Agendamento direto bloqueado para sua loja">🔒 ＋ Nova Entrega</button>
+          {% endif %}
         {% endif %}
       </div>
     </div>
@@ -258,6 +264,8 @@
                 <button type="button" @click="verDetalhes(r.id)" class="btn btn-neutral btn-xs" title="Ver detalhes">🔍</button>
                 {% if 'editar_entrega' in session_perms %}
                 <button @click="abrirModal('editar', r.id)" class="btn btn-neutral btn-xs" title="Editar">✏️</button>
+                {% elif session_nivel == 'vendedor' and vendedor_pode_agendar %}
+                <button x-show="vendedorPodeEditarLinha(r)" x-cloak @click="abrirModal('editar', r.id)" class="btn btn-neutral btn-xs" title="Editar agendamento">✏️</button>
                 {% endif %}
                 {% if 'criar_entrega' in session_perms %}
                 <button @click="duplicar(r.id)" class="btn btn-neutral btn-xs" title="Duplicar Entrega">⧉</button>
@@ -452,6 +460,8 @@
 
           {% if 'editar_entrega' in session_perms %}
           <button @click="abrirModal('editar', r.id)" class="bg-[#1E4B22] hover:bg-[#133015] text-[#6fcf97] px-3 py-2 rounded text-xs font-semibold transition">✏️ Editar</button>
+          {% elif session_nivel == 'vendedor' and vendedor_pode_agendar %}
+          <button x-show="vendedorPodeEditarLinha(r)" x-cloak @click="abrirModal('editar', r.id)" class="bg-[#1E4B22] hover:bg-[#133015] text-[#6fcf97] px-3 py-2 rounded text-xs font-semibold transition">✏️ Editar</button>
           {% endif %}
 
           {% if 'gerar_word' in session_perms %}
@@ -480,7 +490,7 @@
 
 
   <!-- ══ MODAL: Nova / Editar Entrega ════════════════════════ -->
-  {% if 'criar_entrega' in session_perms or 'editar_entrega' in session_perms %}
+  {% if 'criar_entrega' in session_perms or 'editar_entrega' in session_perms or (session_nivel == 'vendedor' and vendedor_pode_agendar) %}
   <div x-show="modal.aberto" x-cloak class="modal-overlay">
     <div class="modal-box">
       <div class="modal-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -542,6 +552,20 @@
         <!-- Seção 1: Logística -->
         <div class="section-title">📅 Logística</div>
         <div class="form-grid mb-4">
+          {% if session_nivel == 'vendedor' and vendedor_pode_agendar %}
+          <div class="form-row">
+            <label>Loja *</label>
+            {% if lojas_vendedor_agendar|length > 1 %}
+            <select x-model="modal.form.loja" @change="onLojaModalChange()" :disabled="modal.modo === 'editar'" required>
+              <template x-for="l in lojasVendedorAgendar" :key="l">
+                <option :value="l" x-text="l"></option>
+              </template>
+            </select>
+            {% else %}
+            <input type="text" x-model="modal.form.loja" readonly class="opacity-75 cursor-not-allowed">
+            {% endif %}
+          </div>
+          {% endif %}
           <div class="form-row">
             <label>Hora *</label>
             <select x-model="modal.form.hora" required>
@@ -594,12 +618,8 @@
           <div class="form-row">
             <label>Vendedor *</label>
             {% if session_nivel == 'vendedor' %}
-            <select x-model="modal.form.vendedor" required>
-              <option value="">Selecione o vendedor...</option>
-              <template x-for="v in vendedoresDisponiveis" :key="v">
-                <option :value="v" x-text="v"></option>
-              </template>
-            </select>
+            <input type="text" x-model="modal.form.vendedor" readonly required
+                   class="opacity-75 cursor-not-allowed" style="text-transform: uppercase;">
             {% else %}
             <input type="text"
                    x-model="modal.form.vendedor"
@@ -1178,5 +1198,13 @@
 {% endblock %}
 
 {% block scripts %}
+<script>
+  window.__AUTODOCS_ENTREGAS_CTX = {
+    nivel: {{ session_nivel|default('')|tojson }},
+    nome: {{ session.get('nome', '')|tojson }},
+    vendedorPodeAgendar: {{ vendedor_pode_agendar|default(false)|tojson }},
+    lojasVendedorAgendar: {{ lojas_vendedor_agendar|default([])|tojson }},
+  };
+</script>
 <script src="{{ url_for('static', filename='js/entregas.js') }}"></script>
 {% endblock %}

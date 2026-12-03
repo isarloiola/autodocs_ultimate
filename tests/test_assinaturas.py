@@ -19,7 +19,9 @@ if ROOT_DIR not in sys.path:
 
 import blueprints.configuracoes_bp as configuracoes_bp
 import blueprints.docs_bp as docs_bp
+import blueprints.entregas_bp as entregas_bp
 from core.app_factory import create_app
+from core.checklist_padrao import resolver_config_loja_documento
 import core.paths as paths
 from services import auth, contacts_db, database, word_generator
 
@@ -62,6 +64,7 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
             "contacts_db.DB_NAME": contacts_db.DB_NAME,
             "configuracoes_bp.PASTA_ARQ": configuracoes_bp.PASTA_ARQ,
             "docs_bp.PASTA_ARQ": docs_bp.PASTA_ARQ,
+            "entregas_bp.PASTA_ARQ": entregas_bp.PASTA_ARQ,
         }
 
         paths.DB_NAME = cls.db_path
@@ -76,6 +79,7 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
         contacts_db.DB_NAME = cls.db_path
         configuracoes_bp.PASTA_ARQ = cls.lojas_dir
         docs_bp.PASTA_ARQ = cls.lojas_dir
+        entregas_bp.PASTA_ARQ = cls.lojas_dir
 
         database.setup_inicial()
 
@@ -186,6 +190,7 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
         contacts_db.DB_NAME = cls._orig_paths["contacts_db.DB_NAME"]
         configuracoes_bp.PASTA_ARQ = cls._orig_paths["configuracoes_bp.PASTA_ARQ"]
         docs_bp.PASTA_ARQ = cls._orig_paths["docs_bp.PASTA_ARQ"]
+        entregas_bp.PASTA_ARQ = cls._orig_paths["entregas_bp.PASTA_ARQ"]
         gc.collect()
         try:
             cls._tmp_dir.cleanup()
@@ -255,8 +260,8 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
 
         png_bytes = _gerar_png_assinatura_bytes(vazio=False)
 
-        # Perfis sem configurar_lojas não podem subir nem remover logo
-        for c in (adm_op, ent_alfa, vend):
+        # Perfis sem permissão na LOJA ALFA não podem subir nem remover logo
+        for c in (adm_op, ent_beta, vend):
             r_up = c.post(
                 "/configuracoes/lojas/api/LOJA%20ALFA/logo",
                 data={"logo": (io.BytesIO(png_bytes), "logo.png")},
@@ -265,6 +270,19 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
             self.assertEqual(r_up.status_code, 403)
             r_del = c.delete("/configuracoes/lojas/api/LOJA%20ALFA/logo")
             self.assertEqual(r_del.status_code, 403)
+
+        # Entregador da própria loja PODE subir, visualizar e remover a logo da sua loja
+        r_ent_up = ent_alfa.post(
+            "/configuracoes/lojas/api/LOJA%20ALFA/logo",
+            data={"logo": (io.BytesIO(png_bytes), "logo_ent.png")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(r_ent_up.status_code, 200, r_ent_up.get_data(as_text=True))
+        with ent_alfa.get("/configuracoes/lojas/api/LOJA%20ALFA/logo") as r_ent_get:
+            self.assertEqual(r_ent_get.status_code, 200)
+        r_ent_del = ent_alfa.delete("/configuracoes/lojas/api/LOJA%20ALFA/logo")
+        self.assertEqual(r_ent_del.status_code, 200)
+        self.assertEqual(ent_alfa.get("/configuracoes/lojas/api/LOJA%20ALFA/logo").status_code, 404)
 
         # Arquivo inválido rejeitado
         r_bad = adm.post(
@@ -825,6 +843,212 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
         r_rst = ent_alfa.delete("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA")
         self.assertEqual(r_rst.status_code, 200, r_rst.get_data(as_text=True))
         self.assertFalse(r_rst.get_json()["config"]["usa_override"])
+
+        # Entregador também pode editar a regra de revisão por modelo (própria loja apenas)
+        ent_beta = self._login("ent_beta")
+        self.assertIn("aplicarPresetModelo", html_ent)
+        self.assertIn("🖼️ Enviar Logo", html_ent)
+
+        r_rev_ok = ent_alfa.post(
+            "/configuracoes/lojas/api/LOJA%20ALFA/revisao-modelo",
+            json={"veiculo": "COMPASS", "regra": "Revisão COMPASS em 12.000 km."},
+        )
+        self.assertEqual(r_rev_ok.status_code, 200, r_rev_ok.get_data(as_text=True))
+        self.assertEqual(
+            ent_alfa.get("/configuracoes/lojas/api/resumo").get_json()["LOJA ALFA"]["regras_revisao_modelos"].get("COMPASS"),
+            "Revisão COMPASS em 12.000 km.",
+        )
+        cfg_comp = resolver_config_loja_documento("LOJA ALFA", veiculo="COMPASS")
+        self.assertEqual(
+            cfg_comp["regra_revisao_efetiva"],
+            "Revisão COMPASS em 12.000 km.",
+        )
+        self.assertEqual(cfg_comp["regra_revisao_origem"], "modelo")
+
+        # Outra loja, admin operacional e vendedor continuam bloqueados (403)
+        for c in (ent_beta, adm_op, vend_alfa):
+            r_forb = c.post(
+                "/configuracoes/lojas/api/LOJA%20ALFA/revisao-modelo",
+                json={"veiculo": "COMPASS", "regra": "Tentativa não autorizada"},
+            )
+            self.assertEqual(r_forb.status_code, 403)
+
+        # Entregador limpa regra do modelo e volta a herdar a da loja
+        r_rev_clr = ent_alfa.post(
+            "/configuracoes/lojas/api/LOJA%20ALFA/revisao-modelo",
+            json={"veiculo": "COMPASS", "regra": ""},
+        )
+        self.assertEqual(r_rev_clr.status_code, 200)
+        self.assertEqual(r_rev_clr.get_json()["regras_revisao_modelos"], {})
+
+    def test_vendedor_agendar_e_editar_configuravel_por_loja(self):
+        adm = self._login("adm_ed")
+        adm_op = self._login("adm_op_ed")
+        ent_alfa = self._login("ent_alfa")
+        vend_alfa = self._login("vend_alfa")
+        vend_beta = self._login("vend_beta")
+
+        # Entrega existente de LOJA ALFA criada pelo admin para validar PUT quando bloqueado
+        ok_pre, msg_pre = database.salvar_entrega({
+            "hora": "09:00",
+            "data_entrega": "08/12/2026",
+            "veiculo": "COMPASS",
+            "cor": "BRANCA",
+            "chassi": "9BWZZZ377VTAGD001",
+            "tipo_proposta": "VD",
+            "proposta": "7001",
+            "vendedor": "Vendedor Alfa",
+            "nome": "CLIENTE PRE AGENDAMENTO",
+            "cpfcnpj": "123.456.789-01",
+            "telefone": "(21) 98888-1000",
+            "email": "pre@example.com",
+            "loja": "LOJA ALFA",
+        }, "novo")
+        self.assertTrue(ok_pre, msg_pre)
+        eid_pre = database.buscar_entregas(status="agendado", termo_busca="9BWZZZ377VTAGD001")[0][0]
+
+        xml_nfe = """<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+<NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe versao="4.00" Id="NFe1">
+<ide><nNF>123</nNF></ide>
+<emit><CNPJ>11111111000111</CNPJ><xNome>LOJA ALFA LTDA</xNome></emit>
+<dest><CPF>12345678901</CPF><xNome>CLIENTE XML AGENDAMENTO</xNome>
+<enderDest><xLgr>RUA A</xLgr><nro>10</nro><xMun>NITEROI</xMun><UF>RJ</UF><CEP>24000000</CEP></enderDest></dest>
+<det nItem="1"><prod><xProd>COMPASS</xProd><veicProd><chassi>9BWZZZ377VTXML001</chassi><xCor>PRETA</xCor></veicProd></prod></det>
+</infNFe></NFe></nfeProc>"""
+
+        # 1. Padrão desabilitado: UI mostra botão bloqueado e endpoints diretos retornam 403
+        with vend_alfa.get("/entregas/") as r_off:
+            self.assertEqual(r_off.status_code, 200)
+            html_off = r_off.get_data(as_text=True)
+        self.assertIn("🔒 ＋ Nova Entrega", html_off)
+        self.assertIn("avisoAgendamentoBloqueado()", html_off)
+        self.assertIn("vendedorPodeAgendar: false", html_off)
+
+        self.assertEqual(vend_alfa.post("/entregas/api/", json={
+            "hora": "10:00", "data_entrega": "09/12/2026", "veiculo": "COMPASS",
+            "chassi": "9BWZZZ377VTAGD999", "nome": "BLOQUEADO", "loja": "LOJA ALFA",
+        }).status_code, 403)
+        self.assertEqual(vend_alfa.post("/entregas/api/extrair-pdf", json={"xml_texto": xml_nfe, "loja": "LOJA ALFA"}).status_code, 403)
+        self.assertEqual(vend_alfa.put(f"/entregas/api/{eid_pre}", json={
+            "hora": "10:00", "data_entrega": "08/12/2026", "veiculo": "COMPASS",
+            "cor": "PRATA", "chassi": "9BWZZZ377VTAGD001", "nome": "CLIENTE PRE AGENDAMENTO", "loja": "LOJA ALFA",
+        }).status_code, 403)
+
+        # 2. Somente Admin Principal pode ativar/desativar vendedor_pode_agendar
+        self.assertEqual(ent_alfa.post("/configuracoes/lojas/api/params", json={"loja": "LOJA ALFA", "vendedor_pode_agendar": True}).status_code, 403)
+        self.assertEqual(adm_op.post("/configuracoes/lojas/api/params", json={"loja": "LOJA ALFA", "vendedor_pode_agendar": True}).status_code, 403)
+
+        # 3. Admin habilita apenas LOJA ALFA (LOJA BETA continua desabilitada)
+        try:
+            r_en = adm.post("/configuracoes/lojas/api/params", json={
+                "loja": "LOJA ALFA",
+                "vendedor_pode_agendar": True,
+            })
+            self.assertEqual(r_en.status_code, 200)
+            self.assertTrue(database.loja_permite_agendamento_vendedor("LOJA ALFA"))
+            self.assertFalse(database.loja_permite_agendamento_vendedor("LOJA BETA"))
+
+            with vend_alfa.get("/entregas/") as r_on:
+                self.assertEqual(r_on.status_code, 200)
+                html_on = r_on.get_data(as_text=True)
+            self.assertIn("abrirModal('novo')", html_on)
+            self.assertIn("vendedorPodeAgendar: true", html_on)
+            self.assertNotIn("🔒 ＋ Nova Entrega", html_on)
+
+            # Catálogo de veículos escopado por loja
+            r_veic_ok = vend_alfa.get("/entregas/api/veiculos?loja=LOJA%20ALFA")
+            self.assertEqual(r_veic_ok.status_code, 200)
+            self.assertIn("COMPASS", [v.upper() for v in r_veic_ok.get_json()])
+            self.assertEqual(vend_alfa.get("/entregas/api/veiculos?loja=LOJA%20BETA").status_code, 403)
+
+            # Extração NF-e permitida apenas para loja habilitada
+            r_xml_ok = vend_alfa.post("/entregas/api/extrair-pdf", json={"xml_texto": xml_nfe, "loja": "LOJA ALFA"})
+            self.assertEqual(r_xml_ok.status_code, 200, r_xml_ok.get_data(as_text=True))
+            self.assertEqual(r_xml_ok.get_json()["campos"]["chassi"], "9BWZZZ377VTXML001")
+            self.assertEqual(vend_alfa.post("/entregas/api/extrair-pdf", json={"xml_texto": xml_nfe, "loja": "LOJA BETA"}).status_code, 403)
+
+            # Criação trava vendedor ao usuário autenticado e status_alvo='agendado'
+            r_cr = vend_alfa.post("/entregas/api/", json={
+                "hora": "11:00",
+                "data_entrega": "10/12/2026",
+                "veiculo": "COMPASS",
+                "cor": "AZUL",
+                "chassi": "9BWZZZ377VTAGD901",
+                "tipo_proposta": "VD",
+                "proposta": "7002",
+                "vendedor": "OUTRO VENDEDOR",
+                "status_alvo": "entregue",
+                "nome": "CLIENTE DO VENDEDOR",
+                "cpfcnpj": "321.654.987-00",
+                "telefone": "(21) 97777-2222",
+                "email": "clivend@example.com",
+                "loja": "LOJA ALFA",
+            })
+            self.assertEqual(r_cr.status_code, 200, r_cr.get_data(as_text=True))
+            eid_new = database.buscar_entregas(status="agendado", termo_busca="9BWZZZ377VTAGD901")[0][0]
+            reg_new = database.buscar_registro_completo(eid_new)
+            self.assertEqual(reg_new["vendedor"], "VENDEDOR ALFA")
+            self.assertEqual(reg_new["status"], "agendado")
+            self.assertEqual(reg_new["loja"], "LOJA ALFA")
+
+            # Criação para loja sem habilitação retorna 403
+            self.assertEqual(vend_alfa.post("/entregas/api/", json={
+                "hora": "11:30", "data_entrega": "10/12/2026", "veiculo": "BRONCO",
+                "chassi": "9BWZZZ377VTAGD902", "nome": "OUTRA LOJA", "loja": "LOJA BETA",
+            }).status_code, 403)
+
+            # Edição bloqueia troca para loja não autorizada (403) e preserva vendedor/status em edição válida
+            self.assertEqual(vend_alfa.put(f"/entregas/api/{eid_new}", json={
+                "hora": "11:00", "data_entrega": "10/12/2026", "veiculo": "COMPASS",
+                "cor": "VERMELHA", "chassi": "9BWZZZ377VTAGD901", "nome": "CLIENTE DO VENDEDOR", "loja": "LOJA BETA",
+            }).status_code, 403)
+
+            r_ed = vend_alfa.put(f"/entregas/api/{eid_new}", json={
+                "hora": "14:00",
+                "data_entrega": "10/12/2026",
+                "veiculo": "COMPASS",
+                "cor": "VERMELHA",
+                "chassi": "9BWZZZ377VTAGD901",
+                "vendedor": "HACKER",
+                "status_alvo": "entregue",
+                "nome": "CLIENTE DO VENDEDOR",
+                "observacoes": "HORARIO CONFIRMADO",
+                "loja": "LOJA ALFA",
+            })
+            self.assertEqual(r_ed.status_code, 200, r_ed.get_data(as_text=True))
+            reg_ed = database.buscar_registro_completo(eid_new)
+            self.assertEqual(reg_ed["vendedor"], "VENDEDOR ALFA")
+            self.assertEqual(reg_ed["status"], "agendado")
+            self.assertEqual(reg_ed["cor"], "VERMELHA")
+            self.assertEqual(reg_ed["observacoes"], "HORARIO CONFIRMADO")
+
+            # Anti-IDOR: não edita entrega de outro vendedor
+            self.assertEqual(vend_alfa.put(f"/entregas/api/{self.entrega_beta_id}", json={
+                "hora": "10:00", "data_entrega": "06/12/2026", "veiculo": "BRONCO",
+                "chassi": "3FMCR9C6XPRA11111", "nome": "MARIA SOUZA",
+            }).status_code, 403)
+
+            # LOJA BETA continua bloqueada para vend_beta
+            with vend_beta.get("/entregas/") as r_beta:
+                self.assertEqual(r_beta.status_code, 200)
+                self.assertIn("🔒 ＋ Nova Entrega", r_beta.get_data(as_text=True))
+            self.assertEqual(vend_beta.post("/entregas/api/", json={
+                "hora": "15:00", "data_entrega": "10/12/2026", "veiculo": "BRONCO",
+                "chassi": "9BWZZZ377VTAGD903", "nome": "BETA BLOQ", "loja": "LOJA BETA",
+            }).status_code, 403)
+
+            # Vendedor continua impedido de marcar entregue; após entregue pelo entregador, edição é bloqueada
+            self.assertEqual(vend_alfa.post(f"/entregas/api/{eid_new}/entregar").status_code, 403)
+            self.assertEqual(ent_alfa.post(f"/entregas/api/{eid_new}/entregar").status_code, 200)
+            self.assertEqual(vend_alfa.put(f"/entregas/api/{eid_new}", json={
+                "hora": "15:00", "data_entrega": "10/12/2026", "veiculo": "COMPASS",
+                "cor": "PRETA", "chassi": "9BWZZZ377VTAGD901", "nome": "CLIENTE DO VENDEDOR", "loja": "LOJA ALFA",
+            }).status_code, 403)
+        finally:
+            adm.post("/configuracoes/lojas/api/params", json={
+                "loja": "LOJA ALFA",
+                "vendedor_pode_agendar": False,
+            })
 
     def test_vendedor_entrega_digital_pdf_sem_marcar_entregue(self):
         vend_alfa = self._login("vend_alfa")

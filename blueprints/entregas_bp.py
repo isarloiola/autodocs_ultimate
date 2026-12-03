@@ -4,7 +4,7 @@ blueprints/entregas_bp.py — CRUD completo de entregas
 from flask import Blueprint, request, jsonify, render_template, session
 from blueprints.auth_bp import login_required, perm_required
 from core.db import get_db_conn
-from core.paths import PASTA_ARQUIVOS as PASTA_ARQ
+from core.paths import PASTA_ARQUIVOS as PASTA_ARQ, caminho_seguro, validar_nome_segmento
 from core.security import autorizar_acesso_entrega, get_current_user, resolver_escopo_usuario
 from core.text_utils import converter_data_iso_para_br
 from services.database import (
@@ -13,6 +13,7 @@ from services.database import (
     excluir_entrega, mudar_status_entrega,
     get_config, buscar_campos_extras_entregas, buscar_contato_vendedor,
     buscar_resumo_entregas_digitais,
+    lojas_vendedor_pode_agendar,
 )
 from services.word_generator import eh_template_suportado
 import os as _os, logging
@@ -71,38 +72,121 @@ def _sincronizar_contato(dados: dict):
         logger.warning(f"Erro ao sincronizar contato do cliente: {e}")
 
 
-@entregas_bp.get("/api/veiculos")
-@login_required
-def api_veiculos():
-    """Lê subpastas de veículos do disco — reflete edições feitas no Explorer."""
-    loja = session.get("loja", "")
-    if loja:
-        pasta = _os.path.join(PASTA_ARQ, loja)
-        if not _os.path.exists(pasta):
-            return jsonify([])
-        with _os.scandir(pasta) as it:
-            return jsonify(sorted([f.name for f in it if f.is_dir()]))
+def _lojas_escopo_veiculos(user: dict | None) -> list[str] | None:
+    """Retorna lojas autorizadas para listagem de modelos de veículos (None = todas)."""
+    u = user or {}
+    nivel = u.get("nivel", "")
+    if nivel in ("admin", "admin-operacional"):
+        return None
+    if nivel == "entrega-tecnica":
+        loja_u = (u.get("loja") or "").strip().upper()
+        return [loja_u] if loja_u else []
+    if nivel in ("consultor", "acessorio", "vendedor"):
+        lojas_u = u.get("lojas")
+        if lojas_u is None:
+            return None if nivel in ("consultor", "acessorio") else []
+        return [str(l).strip().upper() for l in lojas_u if str(l or "").strip()]
+    return []
 
-    # Sem loja (admin/consultor): agrega veículos de todas as subpastas de loja
+
+def _listar_veiculos_disco(lojas_alvo: list[str] | None, upper: bool = False) -> list[str]:
+    """Lê subpastas de veículos do disco para as lojas especificadas (ou todas se None)."""
     nomes: set[str] = set()
+    if lojas_alvo is not None:
+        for loja_nome in lojas_alvo:
+            if not validar_nome_segmento(loja_nome):
+                continue
+            pasta = caminho_seguro(PASTA_ARQ, loja_nome)
+            if pasta and _os.path.isdir(pasta):
+                with _os.scandir(pasta) as it:
+                    for f in it:
+                        if f.is_dir():
+                            nomes.add(f.name.upper() if upper else f.name)
+        return sorted(nomes)
+
     if _os.path.exists(PASTA_ARQ):
         with _os.scandir(PASTA_ARQ) as it_arq:
             for entrada in it_arq:
                 if not entrada.is_dir():
                     continue
                 with _os.scandir(entrada.path) as it_ent:
-                    tem_docx = any(
+                    tem_tpl = any(
                         f.is_file() and eh_template_suportado(f.name)
                         for f in it_ent
                     )
-                if tem_docx:
-                    nomes.add(entrada.name)          # pasta de veículo legado
+                if tem_tpl:
+                    nomes.add(entrada.name.upper() if upper else entrada.name)
                 else:
                     with _os.scandir(entrada.path) as it_v:
                         for v in it_v:
                             if v.is_dir():
-                                nomes.add(v.name)        # pasta de veículo dentro de loja
-    return jsonify(sorted(nomes))
+                                nomes.add(v.name.upper() if upper else v.name)
+    return sorted(nomes)
+
+
+def _autorizar_agendamento_ou_edicao(
+    user: dict | None,
+    modo: str = "criar",
+    reg: dict | None = None,
+    loja_alvo: str | None = None,
+) -> tuple[bool, str]:
+    """Autoriza criação/edição direta de entregas (inclui vendedor quando habilitado na loja)."""
+    u = user or {}
+    perms = u.get("perms") or []
+    nivel = u.get("nivel", "")
+    loja_up = (loja_alvo or "").strip().upper()
+
+    if modo == "criar":
+        if "criar_entrega" in perms:
+            return True, ""
+        if nivel == "vendedor":
+            lojas_hab = lojas_vendedor_pode_agendar(u)
+            if not lojas_hab:
+                return False, "Agendamento direto por vendedores não está habilitado para sua loja."
+            if loja_up and loja_up not in lojas_hab:
+                return False, "Agendamento direto por vendedores não está habilitado para a loja selecionada."
+            return True, ""
+        return False, "Sem permissão: criar_entrega"
+
+    if modo == "editar":
+        if not reg:
+            return False, "Não encontrado"
+        if not autorizar_acesso_entrega(reg, u):
+            return False, "Acesso negado a esta entrega"
+        if "editar_entrega" in perms:
+            return True, ""
+        if nivel == "vendedor":
+            loja_ent = (reg.get("loja") or "").strip().upper()
+            lojas_hab = lojas_vendedor_pode_agendar(u)
+            if not loja_ent or loja_ent not in lojas_hab:
+                return False, "Edição direta por vendedores não está habilitada para a loja desta entrega."
+            if loja_up and loja_up != loja_ent and loja_up not in lojas_hab:
+                return False, "Agendamento direto por vendedores não está habilitado para a loja selecionada."
+            status_ent = (reg.get("status") or "").strip().lower()
+            if status_ent == "entregue" or status_ent != "agendado":
+                return False, "Entregas já concluídas (ou fora de agendamento) não podem ser alteradas pelo vendedor."
+            return True, ""
+        return False, "Sem permissão: editar_entrega"
+
+    return False, "Modo inválido"
+
+
+@entregas_bp.get("/api/veiculos")
+@login_required
+def api_veiculos():
+    """Lê subpastas de veículos do disco — reflete edições feitas no Explorer."""
+    user = get_current_user() or {}
+    loja_param = (request.args.get("loja") or "").strip().upper()
+    escopo = _lojas_escopo_veiculos(user)
+
+    if loja_param:
+        if not validar_nome_segmento(loja_param):
+            return jsonify([]), 400
+        if escopo is not None and loja_param not in escopo:
+            return jsonify([]), 403
+        return jsonify(_listar_veiculos_disco([loja_param], upper=False))
+
+    return jsonify(_listar_veiculos_disco(escopo, upper=False))
 
 
 @entregas_bp.get("/api/vendedores-disponiveis")
@@ -223,12 +307,15 @@ def _lojas_visiveis_ui() -> list[str]:
 @entregas_bp.get("/")
 @login_required
 def lista():
-    loja = session.get("loja", "")
-    pasta = _os.path.join(PASTA_ARQ, loja) if (loja and "," not in loja and loja != "*") else PASTA_ARQ
-    veiculos = []
-    if _os.path.exists(pasta):
-        with _os.scandir(pasta) as it:
-            veiculos = sorted([f.name.upper() for f in it if f.is_dir()])
+    user = get_current_user() or {}
+    nivel = user.get("nivel", "")
+    lojas_vendedor_hab = lojas_vendedor_pode_agendar(user) if nivel == "vendedor" else []
+    escopo_veiculos = (
+        lojas_vendedor_hab
+        if (nivel == "vendedor" and lojas_vendedor_hab)
+        else _lojas_escopo_veiculos(user)
+    )
+    veiculos = _listar_veiculos_disco(escopo_veiculos, upper=True)
     horarios = [f"{h:02d}:{m:02d}" for h in range(8, 19) for m in (0, 30)]
     estados  = ["RJ","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS",
                 "MG","PA","PB","PR","PE","PI","AC","RN","RS","RO","RR","SC",
@@ -240,7 +327,9 @@ def lista():
                            horarios=horarios,
                            estados=estados,
                            lojas=lojas,
-                           tipos_proposta=obter_tipos_proposta_existentes())
+                           tipos_proposta=obter_tipos_proposta_existentes(),
+                           vendedor_pode_agendar=len(lojas_vendedor_hab) > 0,
+                           lojas_vendedor_agendar=lojas_vendedor_hab)
 
 
 @entregas_bp.get("/entregues")
@@ -372,18 +461,29 @@ def api_get(id):
 
 
 @entregas_bp.post("/api/")
-@perm_required("criar_entrega")
+@login_required
 def api_criar():
-    dados = request.get_json()
+    dados = request.get_json() or {}
     user = get_current_user() or {}
     nivel = user.get("nivel", "vendedor")
     nome_u = user.get("nome", "")
     loja_u = user.get("loja", "")
-    # Vendedor só pode criar com seu próprio nome
+    loja_req = (dados.get("loja") or "").strip().upper()
+
+    ok_perm, msg_perm = _autorizar_agendamento_ou_edicao(user, modo="criar", loja_alvo=loja_req or None)
+    if not ok_perm:
+        return jsonify({"ok": False, "msg": msg_perm}), 403
+
+    # Vendedor só pode criar com seu próprio nome, em loja autorizada/habilitada e como agendado
     if nivel == "vendedor":
         dados["vendedor"] = nome_u.upper()
-    # Stampa a loja do criador na entrega
-    dados.setdefault("loja", loja_u)
+        lojas_hab = lojas_vendedor_pode_agendar(user)
+        dados["loja"] = loja_req if loja_req in lojas_hab else lojas_hab[0]
+        dados["status_alvo"] = "agendado"
+    else:
+        # Stampa a loja do criador na entrega
+        dados.setdefault("loja", loja_u)
+
     # Stampa o gerente responsável para isolar visibilidade
     if nivel == "entrega-tecnica":
         dados["gerente"] = nome_u
@@ -393,8 +493,8 @@ def api_criar():
         dados["gerente"] = gerentes[0] if gerentes else ""
     _upper_campos(dados)
 
-    ok, msg = salvar_entrega(dados, modo="novo",
-                             status_alvo=dados.get("status_alvo", "agendado"))
+    status_alvo = "agendado" if nivel == "vendedor" else dados.get("status_alvo", "agendado")
+    ok, msg = salvar_entrega(dados, modo="novo", status_alvo=status_alvo)
     if not ok and msg.startswith("DUPLICADO:"):
         id_dup = int(msg.split(":")[1])
         return jsonify({"ok": False, "msg": "DUPLICADO", "id_existente": id_dup}), 409
@@ -405,7 +505,7 @@ def api_criar():
 
 @entregas_bp.post("/api/extrair-pdf")
 @entregas_bp.post("/api/extrair-documento")
-@perm_required("criar_entrega")
+@login_required
 def api_extrair_pdf():
     """Extrai dados de NF-e (arquivo PDF/XML ou XML colado) ou Proposta Comercial."""
     body = request.get_json(silent=True) or {}
@@ -418,13 +518,21 @@ def api_extrair_pdf():
     ).strip()
 
     user = get_current_user() or {}
-    loja = (
-        body.get("loja")
-        or request.form.get("loja")
-        or user.get("loja")
-        or session.get("loja")
-        or ""
-    ).strip() or None
+    loja_req = (body.get("loja") or request.form.get("loja") or "").strip()
+    ok_perm, msg_perm = _autorizar_agendamento_ou_edicao(user, modo="criar", loja_alvo=loja_req or None)
+    if not ok_perm:
+        return jsonify({"ok": False, "erro": msg_perm, "msg": msg_perm}), 403
+
+    if user.get("nivel") == "vendedor":
+        lojas_hab = lojas_vendedor_pode_agendar(user)
+        loja = (loja_req.upper() if loja_req else lojas_hab[0]) or None
+    else:
+        loja = (
+            loja_req
+            or user.get("loja")
+            or session.get("loja")
+            or ""
+        ).strip() or None
 
     origem = "pdf"
     if xml_raw:
@@ -481,27 +589,44 @@ def api_extrair_pdf():
 
 
 @entregas_bp.post("/api/<int:id>/sobrescrever")
-@perm_required("editar_entrega")
+@login_required
 def api_sobrescrever(id):
     reg = buscar_registro_completo(id)
     if not reg:
         return jsonify({"ok": False, "msg": "Não encontrado"}), 404
-    if not autorizar_acesso_entrega(reg, get_current_user()):
-        return jsonify({"ok": False, "msg": "Acesso negado a esta entrega"}), 403
-    dados = request.get_json()
+    user = get_current_user() or {}
+    ok_perm, msg_perm = _autorizar_agendamento_ou_edicao(user, modo="editar", reg=reg)
+    if not ok_perm:
+        return jsonify({"ok": False, "msg": msg_perm}), 403
+    dados = request.get_json() or {}
+    if user.get("nivel") == "vendedor":
+        dados["vendedor"] = (user.get("nome") or "").upper()
+        dados["loja"] = (reg.get("loja") or "").strip().upper()
+        dados.pop("status_alvo", None)
+        dados.pop("status", None)
+    _upper_campos(dados)
     ok, msg = atualizar_entrega_existente(dados, id)
     return jsonify({"ok": ok, "msg": msg})
 
 
 @entregas_bp.put("/api/<int:id>")
-@perm_required("editar_entrega")
+@login_required
 def api_editar(id):
     reg = buscar_registro_completo(id)
     if not reg:
         return jsonify({"ok": False, "msg": "Não encontrado"}), 404
-    if not autorizar_acesso_entrega(reg, get_current_user()):
-        return jsonify({"ok": False, "msg": "Acesso negado a esta entrega"}), 403
-    dados = request.get_json()
+    user = get_current_user() or {}
+    dados = request.get_json() or {}
+    loja_req = (dados.get("loja") or "").strip().upper() or None
+    ok_perm, msg_perm = _autorizar_agendamento_ou_edicao(user, modo="editar", reg=reg, loja_alvo=loja_req)
+    if not ok_perm:
+        return jsonify({"ok": False, "msg": msg_perm}), 403
+    if user.get("nivel") == "vendedor":
+        dados["vendedor"] = (user.get("nome") or "").upper()
+        lojas_hab = lojas_vendedor_pode_agendar(user)
+        dados["loja"] = loja_req if (loja_req and loja_req in lojas_hab) else (reg.get("loja") or "").strip().upper()
+        dados.pop("status_alvo", None)
+        dados.pop("status", None)
     _upper_campos(dados)
     ok, msg = salvar_entrega(dados, modo="editar", id_registro=id)
     if ok:

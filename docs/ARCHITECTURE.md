@@ -63,10 +63,10 @@ Ordem crescente definida em `HIERARQUIA`:
 
 | Perfil | Escopo de Lojas | Principais Capacidades | Restrições Chave |
 | :--- | :--- | :--- | :--- |
-| **`vendedor`** | Próprias entregas | Ver próprias entregas, confirmar presença, gerar docs/relatórios, agendar via Chat, **Entrega Digital** (PDF assinado salvo no servidor) | Não acessa entregas de terceiros (Anti-IDOR); não marca veículo como entregue |
+| **`vendedor`** | Próprias entregas | Ver próprias entregas, confirmar presença, gerar docs/relatórios, agendar via Chat, **Entrega Digital** (PDF assinado salvo no servidor) e agendar/editar diretamente suas próprias entregas `'agendado'` quando `vendedor_pode_agendar` estiver habilitado na sua loja | Não acessa entregas de terceiros (Anti-IDOR); não edita entregas já concluídas (`entregue`); não marca veículo como entregue |
 | **`acessorio`** | Lojas autorizadas (`*` ou lista) | Ver entregas no escopo e atualizar status de acessórios | Não cria/edita entrega completa |
 | **`consultor`** | Lojas autorizadas (`*` ou lista) | Leitura multi-loja, histórico, dashboard, exportação e relatórios | Somente leitura (sem mutações) |
-| **`entrega-tecnica`** | Própria loja | CRUD de entregas da loja, confirmar entrega, marcar veículo como entregue, Google Forms, templates e **Documento Padrão da própria loja**, contatos, backup, **Entrega Digital** | Isolado à própria loja; sem admins/config global |
+| **`entrega-tecnica`** | Própria loja | CRUD de entregas da loja, confirmar entrega, marcar veículo como entregue, Google Forms, templates, **logo, regra de 1ª revisão por modelo e Documento Padrão da própria loja**, contatos, backup, **Entrega Digital** | Isolado à própria loja; sem admins/config global |
 | **`admin-operacional`** | Todas (`*`) | Gestão operacional multi-loja, aprovação de contas/vínculos de não-admins, consulta de lojas/Documento Padrão, Entrega Digital | **Anti-escalonamento**: não edita configs de lojas/SMTP/sistema, não exclui lojas, não gerencia admins |
 | **`admin`** | Todas (`*`) | Acesso total (`configurar_lojas`, `excluir_loja`, `restaurar_backup`, `configurar_sistema`, `gerenciar_doc_padrao`, `gerenciar_admins`) | Única role que altera Documento Padrão, configs estruturais e exclui lojas |
 
@@ -95,7 +95,7 @@ Regras adicionais aplicadas em [`core/security.py`](../core/security.py):
 
 ### 4.2 Banco de Configurações (`data/config.db`) e Sistema de Arquivos
 - Tabela `configuracoes(chave, valor)`:
-  - `lojas_config`: parâmetros por filial (`cnpj`, `dominio`, `app_name`, `tem_app`, `regra_revisao`, `regras_revisao_modelos`, `doc_padrao_override`, `exibir_pesquisa_entrega`, `logo_arquivo`, SMTP customizado, Google Forms).
+  - `lojas_config`: parâmetros por filial (`cnpj`, `dominio`, `app_name`, `tem_app`, `regra_revisao`, `regras_revisao_modelos`, `doc_padrao_override`, `exibir_pesquisa_entrega`, `vendedor_pode_agendar`, `logo_arquivo`, SMTP customizado, Google Forms).
   - `doc_padrao_global`: schema editável do Documento Padrão Geral (cabeçalho, grupos/itens de checklist, notas/perguntas de pesquisa, cláusulas legais).
   - Chaves legadas/globais (`ultimo_backup`, `cnpjs_loja`, `dominios_email_loja`, `nomes_loja`, SMTP fallback).
 - Pastas locais:

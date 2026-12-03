@@ -238,9 +238,10 @@ function configPage() {
             nome_exibicao_doc: cfg.nome_exibicao_doc || '',
             cidade_doc: cfg.cidade_doc || '',
             regra_revisao: cfg.regra_revisao || '',
-            regras_revisao_modelos: cfg.regras_revisao_modelos || {},
+            regras_revisao_modelos: cfg.regras_revisao_modelos || resLoja.regras_revisao_modelos || {},
             telefone_posvenda: cfg.telefone_posvenda || '',
             exibir_pesquisa_entrega: cfg.exibir_pesquisa_entrega !== false,
+            vendedor_pode_agendar: Boolean(cfg.vendedor_pode_agendar ?? resLoja.vendedor_pode_agendar ?? false),
             tem_logo: Boolean(cfg.tem_logo || resLoja.tem_logo),
             tem_doc_override: Boolean(cfg.tem_doc_override || resLoja.tem_doc_override),
             logoVersao: Date.now(),
@@ -277,7 +278,8 @@ function configPage() {
             cidade_doc: loja.cidade_doc,
             regra_revisao: loja.regra_revisao,
             telefone_posvenda: loja.telefone_posvenda,
-            exibir_pesquisa_entrega: Boolean(loja.exibir_pesquisa_entrega)
+            exibir_pesquisa_entrega: Boolean(loja.exibir_pesquisa_entrega),
+            vendedor_pode_agendar: Boolean(loja.vendedor_pode_agendar),
           })
         });
         const data = await res.json();
@@ -604,7 +606,7 @@ function configPage() {
           smtp_pass_definida: false, smtp_from: '', smtp_nome: '',
           app_name: 'App Cliente', tem_app: false,
           nome_exibicao_doc: '', cidade_doc: '', regra_revisao: '', regras_revisao_modelos: {}, telefone_posvenda: '',
-          exibir_pesquisa_entrega: true, tem_logo: false, tem_doc_override: false,
+          exibir_pesquisa_entrega: true, vendedor_pode_agendar: false, tem_logo: false, tem_doc_override: false,
           logoVersao: Date.now(), editavel: false,
         });
         this.lojas.sort((a, b) => a.nome.localeCompare(b.nome));

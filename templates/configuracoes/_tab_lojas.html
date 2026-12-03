@@ -43,6 +43,7 @@
           <div style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap;">
             <span x-show="loja.tem_logo" class="badge" style="background:rgba(212,175,55,0.16); color:var(--jeep-gold);">🖼️ Logo OK</span>
             <span x-show="loja.tem_doc_override" class="badge" style="background:rgba(59,130,246,0.16); color:#93c5fd;">📄 Modelo Próprio</span>
+            <span x-show="loja.vendedor_pode_agendar" class="badge" style="background:rgba(16,185,129,0.18); color:#6ee7b7;">📅 Vendedor Agenda</span>
             <span x-show="loja.forms_url" class="badge badge-entregue">Forms OK</span>
             <span x-show="loja.smtp_host && loja.smtp_user" class="badge badge-agendado">SMTP OK</span>
           </div>
@@ -50,6 +51,7 @@
           <div style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
             <span x-show="loja.tem_logo" class="badge" style="background:rgba(212,175,55,0.16); color:var(--jeep-gold);">🖼️ Logo OK</span>
             <span x-show="loja.tem_doc_override" class="badge" style="background:rgba(59,130,246,0.16); color:#93c5fd;">📄 Modelo Próprio</span>
+            <span x-show="loja.vendedor_pode_agendar" class="badge" style="background:rgba(16,185,129,0.18); color:#6ee7b7;">📅 Vendedor Agenda</span>
             <button type="button"
                     @click="aba='doc_padrao'; abrirAbaDocPadrao(loja.nome)"
                     class="btn btn-blue btn-xs">
@@ -157,6 +159,14 @@
                          :disabled="!podeConfigurarLojas || !loja.editavel"
                          @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
                   <span>Exibir etapa de Pesquisa de Satisfação na Entrega Digital (Tablet)</span>
+                </label>
+              </div>
+              <div class="form-row col-span-2">
+                <label class="flex items-center gap-2 cursor-pointer" style="text-transform:none;">
+                  <input type="checkbox" x-model="loja.vendedor_pode_agendar"
+                         :disabled="!podeConfigurarLojas || !loja.editavel"
+                         @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+                  <span>Permitir que vendedores desta loja agendem e editem entregas diretamente (botão ＋ Nova Entrega)</span>
                 </label>
               </div>
 
@@ -290,6 +300,46 @@
             {% endif %}
           </div>
           <hr class="divider mb-4" style="border-color: var(--border);">
+          {% elif pode_editar_doc_padrao_loja %}
+          <!-- Logo e Documento Padrão editáveis pelo Entregador Técnico da Loja -->
+          <div class="mb-4 p-3 rounded-lg border border-slate-700 bg-slate-950/60">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <div style="width:120px; height:48px; border-radius:6px; border:1px dashed var(--border); background:#0f172a; display:flex; align-items:center; justify-content:center; overflow:hidden;">
+                  <template x-if="loja.tem_logo">
+                    <img :src="'/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/logo?v=' + (loja.logoVersao || 0)"
+                         :alt="'Logo ' + loja.nome"
+                         style="max-width:100%; max-height:100%; object-fit:contain;">
+                  </template>
+                  <template x-if="!loja.tem_logo">
+                    <span class="text-muted" style="font-size:11px;">Sem logo</span>
+                  </template>
+                </div>
+                <div>
+                  <div class="text-xs font-bold text-gold">🖼️ Logo da Loja (Documento Padrão &amp; Tag logo_loja)</div>
+                  <div class="text-muted" style="font-size:11px;">PNG, JPG ou WEBP até 2 MB.</div>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <input type="file" accept="image/png,image/jpeg,image/webp" style="display:none"
+                       :id="'logo-upl-' + loja.nome"
+                       @change="uploadLogoLoja(loja, $event)">
+                <button type="button"
+                        @click="document.getElementById('logo-upl-' + loja.nome).click()"
+                        class="btn btn-neutral btn-xs">🖼️ Enviar Logo</button>
+                <button type="button"
+                        x-show="loja.tem_logo"
+                        @click="removerLogoLoja(loja)"
+                        class="btn btn-danger btn-xs">🗑️ Remover Logo</button>
+                <button type="button"
+                        @click="aba='doc_padrao'; abrirAbaDocPadrao(loja.nome)"
+                        class="btn btn-blue btn-xs">
+                  <span x-text="loja.tem_doc_override ? '📄 Editar Checklist e Termos' : '📄 Personalizar Checklist/Termos'"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <hr class="divider mb-4" style="border-color: var(--border);">
           {% endif %}
 
           {% if pode_gerenciar_templates %}
@@ -344,14 +394,14 @@
 
               <!-- Templates e Regra de Revisão do modelo -->
               <div x-show="veiculo.aberto" style="padding:0 12px 12px 48px;">
-                {% if pode_configurar_lojas or modo_consulta %}
+                {% if pode_configurar_lojas or modo_consulta or pode_editar_doc_padrao_loja %}
                 <div class="mb-3 p-2.5 rounded border border-slate-700 bg-slate-950/60">
                   <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                     <span class="text-xs font-bold text-gold">🔧 Regra de 1ª Revisão deste Modelo (Exceção)</span>
                     <span class="text-xs text-muted"
                           x-text="(loja.regras_revisao_modelos && loja.regras_revisao_modelos[veiculo.nome.toUpperCase()]) ? 'Regra específica ativa' : 'Herdando regra da loja/global'"></span>
                   </div>
-                  <div class="flex flex-wrap items-center gap-2 mb-2" x-show="podeConfigurarLojas">
+                  <div class="flex flex-wrap items-center gap-2 mb-2" x-show="podeConfigurarLojas || podeEditarDocPadraoLoja">
                     <select class="text-xs" style="max-width:280px;"
                             @change="aplicarPresetModelo(veiculo, $event.target.value); $event.target.value='';">
                       <option value="">⚡ Escolher preset de revisão...</option>
@@ -362,10 +412,10 @@
                   </div>
                   <textarea x-model="veiculo.regraRevisaoDraft"
                             rows="2"
-                            :readonly="!podeConfigurarLojas"
-                            :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas}"
+                            :readonly="!(podeConfigurarLojas || podeEditarDocPadraoLoja)"
+                            :class="{'opacity-75 cursor-not-allowed bg-slate-950': !(podeConfigurarLojas || podeEditarDocPadraoLoja)}"
                             placeholder="Vazio = herda a regra padrão da loja..."></textarea>
-                  {% if pode_configurar_lojas %}
+                  {% if pode_configurar_lojas or pode_editar_doc_padrao_loja %}
                   <div class="flex flex-wrap gap-2 mt-2">
                     <button type="button" @click="salvarRevisaoModelo(loja, veiculo, false)"
                             :disabled="veiculo.salvandoRevisao" class="btn btn-primary btn-xs">

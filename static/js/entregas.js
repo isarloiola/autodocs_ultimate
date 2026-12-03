@@ -3,7 +3,16 @@
 const RASCUNHO_ENTREGA_KEY = 'autodocs_rascunho_nova_entrega_v1';
 
 function entregas() {
+  const ctx = window.__AUTODOCS_ENTREGAS_CTX || {};
   return {
+    // ── Contexto de perfil e agendamento por vendedor ─────────────
+    sessionNivel: ctx.nivel || '',
+    sessionNome: String(ctx.nome || '').trim().toUpperCase(),
+    vendedorPodeAgendar: Boolean(ctx.vendedorPodeAgendar),
+    lojasVendedorAgendar: Array.isArray(ctx.lojasVendedorAgendar)
+      ? ctx.lojasVendedorAgendar.map(l => String(l).trim().toUpperCase()).filter(Boolean)
+      : [],
+
     // ── Estado dos filtros e tabela ──────────────────────────────
     filtros: { q: '', status: 'agendado', data: '', loja: '' },
     rows: [],
@@ -133,9 +142,23 @@ function entregas() {
       if (!formObj || typeof formObj !== 'object') return false;
       return Object.entries(formObj).some(([k, v]) => {
         if (k === 'emplacamento' && (v === 0 || v === '0')) return false;
+        if (this.sessionNivel === 'vendedor') {
+          if (k === 'vendedor' && String(v || '').trim().toUpperCase() === this.sessionNome) return false;
+          if (k === 'loja' && this.lojasVendedorAgendar.length === 1 && String(v || '').trim().toUpperCase() === this.lojasVendedorAgendar[0]) return false;
+        }
         if (v === null || v === undefined) return false;
         return String(v).trim() !== '';
       });
+    },
+
+    avisoAgendamentoBloqueado() {
+      toast('Agendamento direto por vendedores não está habilitado para sua loja. Utilize o Chat ou solicite ao Administrador Principal.', 'info', 4500);
+    },
+
+    vendedorPodeEditarLinha(r) {
+      if (!r || !this.vendedorPodeAgendar) return false;
+      if (String(r.status || '').trim().toLowerCase() !== 'agendado') return false;
+      return this.lojasVendedorAgendar.includes(String(r.loja || '').trim().toUpperCase());
     },
 
     modalTemAlteracoes() {
@@ -165,6 +188,14 @@ function entregas() {
     limparRascunhoNovo() {
       this._limparRascunhoStorage();
       this.modal.form = {};
+      if (this.sessionNivel === 'vendedor') {
+        if (this.lojasVendedorAgendar.length) {
+          this.modal.form.loja = this.lojasVendedorAgendar[0];
+        }
+        if (this.sessionNome) {
+          this.modal.form.vendedor = this.sessionNome;
+        }
+      }
       this.modal.rascunhoRestaurado = false;
       this.contBusca = '';
       this.contResultados = [];
@@ -203,11 +234,20 @@ function entregas() {
 
     // ── Abrir modal novo/editar ───────────────────────────────────
     async abrirModal(modo, id = null) {
+      if (modo === 'novo' && this.sessionNivel === 'vendedor' && (!this.vendedorPodeAgendar || !this.lojasVendedorAgendar.length)) {
+        this.avisoAgendamentoBloqueado();
+        return;
+      }
+      const formInicial = {};
+      if (modo === 'novo' && this.sessionNivel === 'vendedor') {
+        if (this.lojasVendedorAgendar.length) formInicial.loja = this.lojasVendedorAgendar[0];
+        if (this.sessionNome) formInicial.vendedor = this.sessionNome;
+      }
       this.modal = {
         aberto: true,
         modo,
         id,
-        form: {},
+        form: formInicial,
         salvando: false,
         duplicado: false,
         idDuplicado: null,
@@ -222,7 +262,12 @@ function entregas() {
       this.pdfErro = false;
       this.xmlColarAberto = false;
       this.xmlTexto = '';
-      await Promise.all([this._carregarVeiculos(), this._carregarVendedores()]);
+
+      const promessas = [this._carregarVeiculos(formInicial.loja || this.filtros.loja || '')];
+      if (this.sessionNivel !== 'vendedor') {
+        promessas.push(this._carregarVendedores());
+      }
+      await Promise.all(promessas);
       // Aguarda Alpine renderizar as opções do x-for antes de definir o valor
       await new Promise(r => setTimeout(r, 50));
       if (modo === 'editar' && id) {
@@ -233,8 +278,17 @@ function entregas() {
           if (salvo) {
             const parsed = JSON.parse(salvo);
             if (this._temDadosPreenchidos(parsed)) {
+              if (this.sessionNivel === 'vendedor') {
+                if (!parsed.loja || !this.lojasVendedorAgendar.includes(String(parsed.loja).trim().toUpperCase())) {
+                  parsed.loja = this.lojasVendedorAgendar[0] || '';
+                }
+                if (this.sessionNome) parsed.vendedor = this.sessionNome;
+              }
               this.modal.form = parsed;
               this.modal.rascunhoRestaurado = true;
+              if (this.sessionNivel === 'vendedor' && parsed.loja && parsed.loja !== formInicial.loja) {
+                await this._carregarVeiculos(parsed.loja);
+              }
               const veiculo = this.modal.form.veiculo;
               if (veiculo) {
                 await this.$nextTick();
@@ -248,11 +302,19 @@ function entregas() {
       }
     },
 
-    async _carregarVeiculos() {
+    async onLojaModalChange() {
+      this.modal.form.veiculo = '';
+      await this._carregarVeiculos(this.modal.form.loja || '');
+      this.salvarRascunhoSeNovo();
+    },
+
+    async _carregarVeiculos(loja = '') {
       try {
-        const res = await fetch('/entregas/api/veiculos');
+        const alvo = loja || (this.modal && this.modal.form && this.modal.form.loja) || this.filtros.loja || '';
+        const q = alvo ? '?loja=' + encodeURIComponent(alvo) : '';
+        const res = await fetch('/entregas/api/veiculos' + q);
         const data = await res.json();
-        this.veiculos = data.map(v => v.toUpperCase());
+        this.veiculos = Array.isArray(data) ? data.map(v => v.toUpperCase()) : [];
       } catch(e) { this.veiculos = []; }
     },
 
@@ -269,7 +331,13 @@ function entregas() {
       try {
         const res  = await fetch('/entregas/api/' + id);
         const data = await res.json();
+        if (this.sessionNivel === 'vendedor' && data.loja) {
+          await this._carregarVeiculos(data.loja);
+        }
         this.modal.form = { ...data };
+        if (this.sessionNivel === 'vendedor' && this.sessionNome) {
+          this.modal.form.vendedor = this.sessionNome;
+        }
         if (data.data_entrega) {
           this.modal.form.data_entrega_iso = brParaISO(data.data_entrega);
         }
@@ -424,7 +492,9 @@ function entregas() {
         this.modal.form.veiculo = veiculoMatch;
         preenchidos++;
       }
-      if (c.vendedor) {
+      if (this.sessionNivel === 'vendedor') {
+        if (this.sessionNome) this.modal.form.vendedor = this.sessionNome;
+      } else if (c.vendedor) {
         const vendedorMatch = this._matchOpcaoLista(c.vendedor, this.vendedoresDisponiveis);
         this.modal.form.vendedor = vendedorMatch || String(c.vendedor).trim().toUpperCase();
         preenchidos++;
@@ -457,7 +527,8 @@ function entregas() {
       try {
         const fd = new FormData();
         fd.append('file', file);
-        if (this.filtros.loja) fd.append('loja', this.filtros.loja);
+        const lojaExtracao = (this.modal && this.modal.form && this.modal.form.loja) || this.filtros.loja || '';
+        if (lojaExtracao) fd.append('loja', lojaExtracao);
         const res = await fetch('/entregas/api/extrair-pdf', {
           method: 'POST',
           headers: { 'X-CSRFToken': csrfToken() },
@@ -495,7 +566,7 @@ function entregas() {
           headers: jsonHeaders(),
           body: JSON.stringify({
             xml_texto: xml,
-            loja: this.filtros.loja || '',
+            loja: (this.modal && this.modal.form && this.modal.form.loja) || this.filtros.loja || '',
           }),
         });
         const data = await res.json();

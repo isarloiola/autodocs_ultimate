@@ -163,3 +163,43 @@ def get_exclusoes_loja() -> tuple[set[str], set[str], set[str]]:
         pass
 
     return cnpjs, dominios, nomes
+
+
+def loja_permite_agendamento_vendedor(loja: str) -> bool:
+    """Retorna True se a loja permitir que vendedores agendem/editem entregas diretamente."""
+    loja_up = (loja or "").strip().upper()
+    if not loja_up:
+        return False
+    configs = carregar_configs_lojas() or {}
+    if not isinstance(configs, dict):
+        return False
+    cfg = configs.get(loja_up)
+    if not isinstance(cfg, dict):
+        for k, v in configs.items():
+            if str(k).strip().upper() == loja_up and isinstance(v, dict):
+                cfg = v
+                break
+    return bool(cfg.get("vendedor_pode_agendar", False)) if isinstance(cfg, dict) else False
+
+
+def lojas_vendedor_pode_agendar(user: dict | None) -> list[str]:
+    """Retorna as lojas autorizadas do vendedor nas quais o agendamento direto está habilitado."""
+    if not user or user.get("nivel") != "vendedor":
+        return []
+    lojas_u = user.get("lojas")
+    if isinstance(lojas_u, (list, tuple, set)):
+        candidatas = [str(item or "") for item in lojas_u]
+    else:
+        loja_raw = str(user.get("loja") or "")
+        candidatas = [p for p in loja_raw.split(",") if p.strip() and p.strip() != "*"]
+
+    permitidas: list[str] = []
+    vistos: set[str] = set()
+    for item in candidatas:
+        loja_up = item.strip().upper()
+        if not loja_up or loja_up in vistos:
+            continue
+        vistos.add(loja_up)
+        if loja_permite_agendamento_vendedor(loja_up):
+            permitidas.append(loja_up)
+    return permitidas

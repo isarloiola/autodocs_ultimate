@@ -14,6 +14,7 @@ from blueprints.configuracoes.helpers import (
     _pasta_loja,
     _perms_atuais,
     _tem_acesso_leitura_lojas,
+    _usuario_pode_editar_loja_doc,
     _usuario_pode_ver_loja_doc,
     configuracoes_bp,
 )
@@ -97,6 +98,8 @@ def lojas_resumo():
                 isinstance(cfg_l.get("doc_padrao_override"), dict)
                 and cfg_l.get("doc_padrao_override")
             ),
+            "regras_revisao_modelos": _normalizar_regras_modelos(cfg_l.get("regras_revisao_modelos")),
+            "vendedor_pode_agendar": bool(cfg_l.get("vendedor_pode_agendar", False)),
         }
     return jsonify(resumo)
 
@@ -384,6 +387,7 @@ def lojas_get_params():
         copia.setdefault("telefone_posvenda", "")
         copia["regras_revisao_modelos"] = _normalizar_regras_modelos(copia.get("regras_revisao_modelos"))
         copia["exibir_pesquisa_entrega"] = bool(copia.get("exibir_pesquisa_entrega", True))
+        copia["vendedor_pode_agendar"] = bool(copia.get("vendedor_pode_agendar", False))
         seguro[loja_up] = copia
     return jsonify(seguro)
 
@@ -437,6 +441,8 @@ def lojas_salvar_params():
             merged[campo_doc] = str(d.get(campo_doc) or "").strip()
     if "exibir_pesquisa_entrega" in d:
         merged["exibir_pesquisa_entrega"] = bool(d.get("exibir_pesquisa_entrega"))
+    if "vendedor_pode_agendar" in d:
+        merged["vendedor_pode_agendar"] = bool(d.get("vendedor_pode_agendar"))
     if "regras_revisao_modelos" in d and isinstance(d.get("regras_revisao_modelos"), dict):
         merged["regras_revisao_modelos"] = _normalizar_regras_modelos(d.get("regras_revisao_modelos"))
 
@@ -444,28 +450,33 @@ def lojas_salvar_params():
     return jsonify({"ok": True})
 
 
+def _obter_config_loja_dict(configs_exist: dict | None, loja_up: str) -> dict:
+    if not isinstance(configs_exist, dict):
+        return {}
+    if isinstance(configs_exist.get(loja_up), dict):
+        return dict(configs_exist[loja_up])
+    for k, v in configs_exist.items():
+        if str(k).strip().upper() == loja_up and isinstance(v, dict):
+            return dict(v)
+    return {}
+
+
 @configuracoes_bp.post("/lojas/api/<loja>/revisao-modelo")
-@perm_required("configurar_lojas")
+@login_required
 def lojas_salvar_revisao_modelo(loja):
     if not _validar_nome(loja):
         return jsonify({"ok": False, "msg": "Loja inválida."}), 400
+    user, perms = _perms_atuais()
     loja_up = loja.strip().upper()
+    if not _usuario_pode_editar_loja_doc(user, perms, loja_up):
+        return jsonify({"ok": False, "msg": "Sem permissão para alterar regras de revisão desta loja."}), 403
     d = request.get_json(silent=True) or {}
     veiculo = (d.get("veiculo") or "").strip().upper()
     if not veiculo or not _validar_nome(veiculo):
         return jsonify({"ok": False, "msg": "Modelo de veículo inválido."}), 400
     regra = str(d.get("regra") or "").strip()[:1500]
 
-    configs_exist = carregar_configs_lojas() or {}
-    cfg = {}
-    if isinstance(configs_exist, dict):
-        if isinstance(configs_exist.get(loja_up), dict):
-            cfg = dict(configs_exist[loja_up])
-        else:
-            for k, v in configs_exist.items():
-                if str(k).strip().upper() == loja_up and isinstance(v, dict):
-                    cfg = dict(v)
-                    break
+    cfg = _obter_config_loja_dict(carregar_configs_lojas(), loja_up)
 
     regras_modelos = _normalizar_regras_modelos(cfg.get("regras_revisao_modelos"))
     if regra:
@@ -475,7 +486,6 @@ def lojas_salvar_revisao_modelo(loja):
     cfg["regras_revisao_modelos"] = regras_modelos
     salvar_config_loja(loja_up, cfg)
 
-    user = get_current_user() or {}
     _registrar_log_acesso(
         user.get("login", ""),
         "REVISAO_MODELO_SALVA",
@@ -493,11 +503,14 @@ def lojas_salvar_revisao_modelo(loja):
 
 
 @configuracoes_bp.post("/lojas/api/<loja>/logo")
-@perm_required("configurar_lojas")
+@login_required
 def lojas_upload_logo(loja):
     if not _validar_nome(loja):
         return jsonify({"ok": False, "msg": "Nome de loja inválido."}), 400
+    user, perms = _perms_atuais()
     loja_up = loja.strip().upper()
+    if not _usuario_pode_editar_loja_doc(user, perms, loja_up):
+        return jsonify({"ok": False, "msg": "Sem permissão para alterar a logo desta loja."}), 403
 
     arquivo = request.files.get("logo")
     if not arquivo or not arquivo.filename:
@@ -533,28 +546,31 @@ def lojas_upload_logo(loja):
     with open(destino, "wb") as f:
         f.write(png_bytes)
 
-    configs_exist = carregar_configs_lojas() or {}
-    cfg = dict(configs_exist.get(loja_up) or {}) if isinstance(configs_exist, dict) else {}
+    cfg = _obter_config_loja_dict(carregar_configs_lojas(), loja_up)
     cfg["logo_arquivo"] = "logo.png"
     salvar_config_loja(loja_up, cfg)
+    _registrar_log_acesso(user.get("login", ""), "LOGO_LOJA_ATUALIZADA", f"Loja={loja_up}")
 
     return jsonify({"ok": True, "msg": f"Logo atualizada para {loja_up}."})
 
 
 @configuracoes_bp.delete("/lojas/api/<loja>/logo")
-@perm_required("configurar_lojas")
+@login_required
 def lojas_remover_logo(loja):
     if not _validar_nome(loja):
         return jsonify({"ok": False, "msg": "Nome de loja inválido."}), 400
+    user, perms = _perms_atuais()
     loja_up = loja.strip().upper()
+    if not _usuario_pode_editar_loja_doc(user, perms, loja_up):
+        return jsonify({"ok": False, "msg": "Sem permissão para remover a logo desta loja."}), 403
     logo_path = resolver_logo_loja_path(loja_up)
     if logo_path and os.path.isfile(logo_path):
         os.remove(logo_path)
 
-    configs_exist = carregar_configs_lojas() or {}
-    cfg = dict(configs_exist.get(loja_up) or {}) if isinstance(configs_exist, dict) else {}
+    cfg = _obter_config_loja_dict(carregar_configs_lojas(), loja_up)
     cfg.pop("logo_arquivo", None)
     salvar_config_loja(loja_up, cfg)
+    _registrar_log_acesso(user.get("login", ""), "LOGO_LOJA_REMOVIDA", f"Loja={loja_up}")
     return jsonify({"ok": True, "msg": f"Logo removida de {loja_up}."})
 
 
