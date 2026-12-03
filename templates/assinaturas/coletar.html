@@ -237,7 +237,7 @@
           </div>
 
           <div class="ed-card">
-            <h3 class="ed-card-title">🧑‍🔧 Responsável pela Entrega (Opcional)</h3>
+            <h3 id="ed-resp-titulo" class="ed-card-title">🧑‍🔧 Responsável pela Entrega (Opcional)</h3>
             <div id="ed-opcoes-ass-salva" class="ed-hidden" style="margin-bottom:10px;">
               <label class="ed-radio-card">
                 <input type="checkbox" id="ed-usar-ass-salva">
@@ -247,7 +247,7 @@
 
             <div id="ed-pad-ent-container">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <span style="font-size:0.84rem; color:var(--ed-muted);">Assinatura do entregador:</span>
+                <span id="ed-resp-label" style="font-size:0.84rem; color:var(--ed-muted);">Assinatura do entregador:</span>
                 <button type="button" id="btn-limpar-entregador" class="ed-btn ed-btn-neutral ed-btn-sm">🧹 Limpar</button>
               </div>
               <div id="ed-wrap-entregador" class="ed-pad-wrap">
@@ -279,9 +279,13 @@
             </div>
 
             <div style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
-              <a id="ed-done-download" href="#" class="ed-btn ed-btn-gold">📥 Baixar PDF Salvo</a>
+              <a id="ed-done-download" href="#" download class="ed-btn ed-btn-gold">📥 Baixar PDF</a>
               <a id="ed-done-view" href="#" target="_blank" rel="noopener" class="ed-btn ed-btn-blue">👁️ Visualizar / Imprimir PDF</a>
               <button type="button" id="btn-done-entregar" class="ed-btn ed-btn-green ed-hidden">🚚 Marcar Veículo como Entregue</button>
+            </div>
+
+            <div id="ed-done-aviso-vendedor" class="ed-banner ed-banner-info ed-hidden">
+              📌 <strong>PDF salvo e registrado no servidor.</strong> Você já pode baixar ou enviar o documento ao cliente. A confirmação/marcação final da entrega do veículo é realizada pela Entrega Técnica.
             </div>
 
             <div class="ed-card" style="background:var(--ed-card); margin-bottom:14px;">

@@ -1,12 +1,13 @@
 /* static/js/pages/configuracoes.js — Lógica Alpine da tela de Configurações.
    Depende das constantes globais podeConfigurarLojas, podeConsultarParams,
-   podeSistemaBackups e podeGerenciarDocPadrao definidas no template. */
+   podeSistemaBackups, podeGerenciarDocPadrao e podeEditarDocPadraoLoja definidas no template. */
 function configPage() {
   let countdownTimer = null;
 
   return {
     podeConfigurarLojas,
     podeGerenciarDocPadrao,
+    podeEditarDocPadraoLoja,
     aba: 'lojas',
     salvando: false,
     testandoSmtp: false,
@@ -241,7 +242,7 @@ function configPage() {
             telefone_posvenda: cfg.telefone_posvenda || '',
             exibir_pesquisa_entrega: cfg.exibir_pesquisa_entrega !== false,
             tem_logo: Boolean(cfg.tem_logo || resLoja.tem_logo),
-            tem_doc_override: Boolean(cfg.tem_doc_override),
+            tem_doc_override: Boolean(cfg.tem_doc_override || resLoja.tem_doc_override),
             logoVersao: Date.now(),
             editavel: false,
           };
@@ -340,13 +341,31 @@ function configPage() {
     },
 
     // ── Aba Documento Padrão (Global + Loja) ──────────────────
-    async abrirAbaDocPadrao(escopo = 'GLOBAL') {
-      this.docPadrao.escopo = escopo || 'GLOBAL';
-      await this.carregarDocPadrao(this.docPadrao.escopo);
+    async abrirAbaDocPadrao(escopo = '') {
+      let alvo = (escopo || '').trim();
+      if (!alvo || (alvo === 'GLOBAL' && !this.podeGerenciarDocPadrao && !podeConsultarParams)) {
+        if (!this.lojasCarregadas) {
+          await this.carregarLojas();
+        }
+        alvo = (this.lojas && this.lojas.length > 0) ? this.lojas[0].nome : '';
+      }
+      if (!alvo) {
+        toast('Nenhuma loja vinculada ao seu perfil para editar o documento.', 'error');
+        return;
+      }
+      this.docPadrao.escopo = alvo;
+      await this.carregarDocPadrao(alvo);
+    },
+
+    podeEditarEscopoAtual() {
+      if (this.docPadrao.escopo === 'GLOBAL') {
+        return Boolean(this.podeGerenciarDocPadrao);
+      }
+      return Boolean(this.podeGerenciarDocPadrao || this.podeEditarDocPadraoLoja);
     },
 
     podeEditarDocAtual() {
-      return Boolean(this.podeGerenciarDocPadrao && this.docPadrao.editando && this.docPadrao.schema);
+      return Boolean(this.podeEditarEscopoAtual() && this.docPadrao.editando && this.docPadrao.schema);
     },
 
     temAlteracoesDocPadrao() {
@@ -358,7 +377,7 @@ function configPage() {
     },
 
     iniciarEdicaoDocPadrao() {
-      if (!this.podeGerenciarDocPadrao || !this.docPadrao.schema) return;
+      if (!this.podeEditarEscopoAtual() || !this.docPadrao.schema) return;
       this.docPadrao.schemaOriginalJson = JSON.stringify(this.docPadrao.schema);
       this.docPadrao.editando = true;
       const alvo = this.docPadrao.escopo === 'GLOBAL'

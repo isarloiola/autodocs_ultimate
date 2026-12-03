@@ -7,7 +7,8 @@
 {% set pode_gerenciar_templates = 'gerenciar_templates' in session_perms %}
 {% set pode_sistema_backups = 'configurar_sistema' in session_perms %}
 {% set pode_gerenciar_doc_padrao = 'gerenciar_doc_padrao' in session_perms %}
-{% set pode_ver_doc_padrao = pode_gerenciar_doc_padrao or ('consultar_lojas' in session_perms) %}
+{% set pode_editar_doc_padrao_loja = pode_gerenciar_doc_padrao or ('editar_doc_padrao_loja' in session_perms) %}
+{% set pode_ver_doc_padrao = pode_editar_doc_padrao_loja or ('consultar_lojas' in session_perms) %}
 {% set modo_consulta = ('consultar_lojas' in session_perms) and not pode_configurar_lojas %}
 
 <div x-data="configPage()" x-init="init()">
@@ -20,7 +21,7 @@
       {% elif modo_consulta %}
         🏢 Lojas &amp; Documentos (Consulta)
       {% else %}
-        📄 Modelos &amp; Templates (.docx / LibreOffice)
+        📄 Templates &amp; Documento da Loja
       {% endif %}
     </h1>
     <div style="margin-left:auto; display:flex; gap:8px; flex-wrap:wrap;">
@@ -34,7 +35,7 @@
               :class="aba==='lojas' ? 'btn-primary' : 'btn-neutral'"
               class="btn btn-sm">🏢 Lojas &amp; Documentos</button>
       <button type="button"
-              @click="aba='doc_padrao'; abrirAbaDocPadrao('GLOBAL')"
+              @click="aba='doc_padrao'; abrirAbaDocPadrao(podeGerenciarDocPadrao || podeConsultarParams ? 'GLOBAL' : '')"
               :class="aba==='doc_padrao' ? 'btn-primary' : 'btn-neutral'"
               class="btn btn-sm">📄 Documento Padrão</button>
       {% endif %}
@@ -72,6 +73,7 @@ const podeConfigurarLojas = {{ 'true' if 'configurar_lojas' in session_perms els
 const podeConsultarParams = {{ 'true' if ('configurar_lojas' in session_perms or 'consultar_lojas' in session_perms) else 'false' }};
 const podeSistemaBackups = {{ 'true' if 'configurar_sistema' in session_perms else 'false' }};
 const podeGerenciarDocPadrao = {{ 'true' if 'gerenciar_doc_padrao' in session_perms else 'false' }};
+const podeEditarDocPadraoLoja = {{ 'true' if ('gerenciar_doc_padrao' in session_perms or 'editar_doc_padrao_loja' in session_perms) else 'false' }};
 </script>
 <script src="{{ url_for('static', filename='js/pages/configuracoes.js') }}"></script>
 {% endblock %}

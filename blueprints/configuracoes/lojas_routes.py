@@ -77,14 +77,26 @@ def lojas_resumo():
     else:
         lojas_lista = get_lojas_disponiveis(incluir_historico_entregas=False)
 
+    configs_raw = carregar_configs_lojas() or {}
+    configs_up = {
+        str(k).strip().upper(): v
+        for k, v in configs_raw.items()
+        if isinstance(v, dict)
+    } if isinstance(configs_raw, dict) else {}
+
     resumo = {}
     for nome in lojas_lista:
         loja_up = str(nome).strip().upper()
         if not loja_up:
             continue
+        cfg_l = configs_up.get(loja_up) or {}
         resumo[loja_up] = {
             "modelos_qtd": _contar_modelos_loja(loja_up),
             "tem_logo": bool(resolver_logo_loja_path(loja_up)),
+            "tem_doc_override": bool(
+                isinstance(cfg_l.get("doc_padrao_override"), dict)
+                and cfg_l.get("doc_padrao_override")
+            ),
         }
     return jsonify(resumo)
 

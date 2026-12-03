@@ -488,6 +488,19 @@
     document.getElementById('ed-pad-ent-container').classList.toggle('ed-hidden', state.usarAssinaturaSalva);
     document.getElementById('ed-salvar-ass-perfil').checked = state.salvarAssinaturaEntregador;
 
+    const respTitulo = document.getElementById('ed-resp-titulo');
+    const respLabel = document.getElementById('ed-resp-label');
+    const respHint = document.getElementById('ed-hint-entregador');
+    if (state.podeEntregar) {
+      if (respTitulo) respTitulo.textContent = '🧑‍🔧 Responsável pela Entrega (Opcional)';
+      if (respLabel) respLabel.textContent = 'Assinatura do entregador:';
+      if (respHint) respHint.textContent = 'Assinatura do entregador (opcional)';
+    } else {
+      if (respTitulo) respTitulo.textContent = '🧑‍💼 Assinatura do Vendedor / Responsável (Opcional)';
+      if (respLabel) respLabel.textContent = 'Assinatura do vendedor/responsável:';
+      if (respHint) respHint.textContent = 'Assinatura do vendedor (opcional)';
+    }
+
     atualizarBotaoFinalizar();
   }
 
@@ -726,6 +739,10 @@
 
     emailInput.value = state.dados.email || '';
     entregarBtn.classList.toggle('ed-hidden', !(state.podeEntregar && state.dados.status === 'agendado'));
+    const avisoVend = document.getElementById('ed-done-aviso-vendedor');
+    if (avisoVend) {
+      avisoVend.classList.toggle('ed-hidden', Boolean(state.podeEntregar));
+    }
 
     const est = data.estado || {};
     const btnsPend = [];

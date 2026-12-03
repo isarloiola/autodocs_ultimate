@@ -9,7 +9,7 @@ from flask import Blueprint, session
 from core import paths
 from core.checklist_padrao import resolver_pasta_loja_existente
 from core.paths import caminho_seguro, validar_nome_segmento as _validar_nome
-from core.security import get_current_user
+from core.security import autorizar_loja_templates, get_current_user
 from services.word_generator import eh_template_suportado
 
 configuracoes_bp = Blueprint("configuracoes", __name__, url_prefix="/configuracoes")
@@ -57,14 +57,20 @@ def _perms_atuais() -> tuple[dict, set[str]]:
 
 
 def _tem_acesso_leitura_lojas(perms: set[str]) -> bool:
-    return bool({"consultar_lojas", "gerenciar_templates", "configurar_sistema", "gerenciar_doc_padrao"} & perms)
+    return bool({
+        "consultar_lojas",
+        "gerenciar_templates",
+        "configurar_sistema",
+        "gerenciar_doc_padrao",
+        "editar_doc_padrao_loja",
+    } & perms)
 
 
 def _usuario_pode_ver_loja_doc(user: dict, perms: set[str], loja_up: str) -> bool:
     """Autoriza leitura da config/logo de uma loja para admins, consulta ou entrega_digital do escopo."""
     if {"gerenciar_doc_padrao", "consultar_lojas", "configurar_lojas"} & perms:
         return True
-    if "entrega_digital" in perms or "gerenciar_templates" in perms:
+    if "entrega_digital" in perms or "gerenciar_templates" in perms or "editar_doc_padrao_loja" in perms:
         nivel = (user.get("nivel") or "").strip()
         if nivel in ("admin", "admin-operacional"):
             return True
@@ -73,6 +79,15 @@ def _usuario_pode_ver_loja_doc(user: dict, perms: set[str], loja_up: str) -> boo
         if lojas_u:
             return loja_up in lojas_u
         return bool(loja_u) and loja_u == loja_up
+    return False
+
+
+def _usuario_pode_editar_loja_doc(user: dict, perms: set[str], loja_up: str) -> bool:
+    """Admin Principal edita qualquer loja; entregador edita apenas a própria loja."""
+    if "gerenciar_doc_padrao" in perms:
+        return True
+    if "editar_doc_padrao_loja" in perms:
+        return autorizar_loja_templates(loja_up, user, escrita=True)
     return False
 
 

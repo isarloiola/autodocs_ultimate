@@ -46,6 +46,16 @@
             <span x-show="loja.forms_url" class="badge badge-entregue">Forms OK</span>
             <span x-show="loja.smtp_host && loja.smtp_user" class="badge badge-agendado">SMTP OK</span>
           </div>
+          {% elif pode_editar_doc_padrao_loja %}
+          <div style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <span x-show="loja.tem_logo" class="badge" style="background:rgba(212,175,55,0.16); color:var(--jeep-gold);">🖼️ Logo OK</span>
+            <span x-show="loja.tem_doc_override" class="badge" style="background:rgba(59,130,246,0.16); color:#93c5fd;">📄 Modelo Próprio</span>
+            <button type="button"
+                    @click="aba='doc_padrao'; abrirAbaDocPadrao(loja.nome)"
+                    class="btn btn-blue btn-xs">
+              <span x-text="loja.tem_doc_override ? '📄 Editar Documento da Loja' : '📄 Personalizar Documento da Loja'"></span>
+            </button>
+          </div>
           {% endif %}
         </div>
 

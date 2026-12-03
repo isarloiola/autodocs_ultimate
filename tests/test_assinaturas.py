@@ -89,15 +89,20 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
         auth.criar_usuario("Entregador Alfa", "ent_alfa", "SenhaForte123", "entrega-tecnica", loja="LOJA ALFA")
         auth.criar_usuario("Entregador Beta", "ent_beta", "SenhaForte123", "entrega-tecnica", loja="LOJA BETA")
         auth.criar_usuario("Vendedor Alfa", "vend_alfa", "SenhaForte123", "vendedor", loja="LOJA ALFA")
+        auth.criar_usuario("Vendedor Beta", "vend_beta", "SenhaForte123", "vendedor", loja="LOJA BETA")
 
         from core.db import get_db_conn
         with get_db_conn(cls.db_path) as conn:
             conn.execute("UPDATE usuarios SET senha_padrao = 0")
 
         cls._clients = {}
-        for login_u in ("adm_ed", "adm_op_ed", "ent_alfa", "ent_beta", "vend_alfa"):
+        for idx, login_u in enumerate(("adm_ed", "adm_op_ed", "ent_alfa", "ent_beta", "vend_alfa", "vend_beta")):
             c = cls.app.test_client()
-            resp = c.post("/auth/login", json={"login": login_u, "senha": "SenhaForte123"})
+            resp = c.post(
+                "/auth/login",
+                json={"login": login_u, "senha": "SenhaForte123"},
+                environ_base={"REMOTE_ADDR": f"10.252.0.{10 + idx}"},
+            )
             assert resp.status_code == 200, resp.get_data(as_text=True)
             cls._clients[login_u] = c
 
@@ -383,7 +388,7 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
         adm = self._login("adm_ed")
         ent_alfa = self._login("ent_alfa")
         ent_beta = self._login("ent_beta")
-        vend_alfa = self._login("vend_alfa")
+        vend_beta = self._login("vend_beta")
 
         # Sobe logo para LOJA ALFA para validar inclusão no documento padrão
         adm.post(
@@ -392,8 +397,8 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
             content_type="multipart/form-data",
         )
 
-        # Anti-IDOR: vendedor e entregador de outra loja recebem 403
-        self.assertEqual(vend_alfa.get(f"/entrega-digital/{self.entrega_alfa_id}").status_code, 403)
+        # Anti-IDOR: vendedor de outra entrega e entregador de outra loja recebem 403
+        self.assertEqual(vend_beta.get(f"/entrega-digital/{self.entrega_alfa_id}").status_code, 403)
         self.assertEqual(ent_beta.get(f"/entrega-digital/api/{self.entrega_alfa_id}").status_code, 403)
 
         # Rejeita finalizar sem aceite ou com assinatura vazia
@@ -460,7 +465,7 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
 
         # Anti-IDOR no download
         self.assertEqual(ent_beta.get(f"/entrega-digital/download/{termo_doc_id}").status_code, 403)
-        self.assertEqual(vend_alfa.get(f"/entrega-digital/download/{termo_doc_id}").status_code, 403)
+        self.assertEqual(vend_beta.get(f"/entrega-digital/download/{termo_doc_id}").status_code, 403)
 
         # Resumo em /entregas/api/ reflete estado assinado + pendências
         lista_alfa = ent_alfa.get("/entregas/api/?status=agendado").get_json()
@@ -771,6 +776,122 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
             css_text = resp_css.get_data(as_text=True)
         self.assertIn(":focus-visible", css_text)
         self.assertIn("prefers-reduced-motion", css_text)
+
+    def test_entregador_edita_doc_padrao_propria_loja_isolado(self):
+        ent_alfa = self._login("ent_alfa")
+        adm_op = self._login("adm_op_ed")
+        vend_alfa = self._login("vend_alfa")
+
+        # UI de /configuracoes/ libera edição do documento da loja para entrega-tecnica, sem Template Geral
+        with ent_alfa.get("/configuracoes/") as r_cfg:
+            self.assertEqual(r_cfg.status_code, 200)
+            html_ent = r_cfg.get_data(as_text=True)
+        self.assertIn("const podeGerenciarDocPadrao = false;", html_ent)
+        self.assertIn("const podeEditarDocPadraoLoja = true;", html_ent)
+        self.assertIn("📄 Documento Padrão", html_ent)
+        self.assertNotIn("Editar Template Geral", html_ent)
+
+        # Leitura da própria loja permitida; escrita global e em outra loja bloqueadas (403)
+        cfg_alfa = ent_alfa.get("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA")
+        self.assertEqual(cfg_alfa.status_code, 200)
+        schema_loja = dict(cfg_alfa.get_json()["raw_efetivo"])
+        schema_loja["titulo_documento"] = "TERMO EDITADO PELO ENTREGADOR ALFA"
+
+        self.assertEqual(ent_alfa.post("/configuracoes/doc-padrao/api/global", json=schema_loja).status_code, 403)
+        self.assertEqual(ent_alfa.post("/configuracoes/doc-padrao/api/global/reset").status_code, 403)
+        self.assertEqual(ent_alfa.post("/configuracoes/doc-padrao/api/loja/LOJA%20BETA", json=schema_loja).status_code, 403)
+        self.assertEqual(ent_alfa.delete("/configuracoes/doc-padrao/api/loja/LOJA%20BETA").status_code, 403)
+
+        # Admin operacional e vendedor permanecem sem permissão de alterar documento da loja (403)
+        self.assertEqual(adm_op.post("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA", json=schema_loja).status_code, 403)
+        self.assertEqual(vend_alfa.post("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA", json=schema_loja).status_code, 403)
+        self.assertEqual(adm_op.delete("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA").status_code, 403)
+
+        # Entregador salva personalização na própria loja e resumo reflete tem_doc_override=True
+        r_save = ent_alfa.post("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA", json=schema_loja)
+        self.assertEqual(r_save.status_code, 200, r_save.get_data(as_text=True))
+        self.assertTrue(r_save.get_json()["config"]["usa_override"])
+        self.assertEqual(r_save.get_json()["config"]["titulo_documento"], "TERMO EDITADO PELO ENTREGADOR ALFA")
+
+        resumo_ent = ent_alfa.get("/configuracoes/lojas/api/resumo").get_json()
+        self.assertTrue(resumo_ent["LOJA ALFA"]["tem_doc_override"])
+
+        # LOJA BETA permanece herdando o template global
+        adm = self._login("adm_ed")
+        beta_cfg = adm.get("/configuracoes/doc-padrao/api/loja/LOJA%20BETA").get_json()
+        self.assertFalse(beta_cfg["usa_override"])
+
+        # Entregador restaura a própria loja ao Padrão Global
+        r_rst = ent_alfa.delete("/configuracoes/doc-padrao/api/loja/LOJA%20ALFA")
+        self.assertEqual(r_rst.status_code, 200, r_rst.get_data(as_text=True))
+        self.assertFalse(r_rst.get_json()["config"]["usa_override"])
+
+    def test_vendedor_entrega_digital_pdf_sem_marcar_entregue(self):
+        vend_alfa = self._login("vend_alfa")
+        vend_beta = self._login("vend_beta")
+
+        ok_s, msg_s = database.salvar_entrega({
+            "hora": "16:30",
+            "data_entrega": "06/12/2026",
+            "veiculo": "COMPASS",
+            "cor": "PRETA",
+            "chassi": "9BWZZZ377VTVEND01",
+            "tipo_proposta": "VD",
+            "proposta": "9099",
+            "vendedor": "Vendedor Alfa",
+            "nome": "CLIENTE VENDEDOR DIGITAL",
+            "cpfcnpj": "111.333.555-77",
+            "telefone": "(21) 97777-8888",
+            "email": "vend_dig@example.com",
+            "loja": "LOJA ALFA",
+        }, "novo")
+        self.assertTrue(ok_s, msg_s)
+        eid_vend = database.buscar_entregas(status="agendado", termo_busca="9BWZZZ377VTVEND01")[0][0]
+
+        # UI de /entregas/ exibe Entrega Digital ao vendedor, mas oculta botão Entregar
+        with vend_alfa.get("/entregas/") as r_lista:
+            self.assertEqual(r_lista.status_code, 200)
+            html_vend = r_lista.get_data(as_text=True)
+        self.assertIn("abrirEntregaDigital(", html_vend)
+        self.assertNotIn('@click="entregar(r.id)"', html_vend)
+
+        # Vendedor acessa sua entrega digital, com pode_entregar=False
+        self.assertEqual(vend_alfa.get(f"/entrega-digital/{eid_vend}").status_code, 200)
+        r_est = vend_alfa.get(f"/entrega-digital/api/{eid_vend}")
+        self.assertEqual(r_est.status_code, 200, r_est.get_data(as_text=True))
+        self.assertFalse(r_est.get_json()["pode_entregar"])
+
+        # Vendedor finaliza assinatura eletrônica e gera PDF registrado no servidor
+        r_fin = vend_alfa.post(f"/entrega-digital/api/{eid_vend}/finalizar", json={
+            "km_entrega": "10",
+            "emplacamento_opcao": "emplacado",
+            "pular_checklist": True,
+            "pular_pesquisa": True,
+            "aceite_cliente": True,
+            "assinatura_cliente": _gerar_png_data_url(vazio=False),
+        })
+        self.assertEqual(r_fin.status_code, 200, r_fin.get_data(as_text=True))
+        fin = r_fin.get_json()
+        self.assertTrue(fin["ok"])
+        doc_id = fin["doc_id"]
+        self.assertTrue(fin["download_url"].endswith(f"/entrega-digital/download/{doc_id}"))
+
+        # Download do PDF registrado no servidor e integridade SHA-256
+        with vend_alfa.get(fin["download_url"]) as r_pdf:
+            self.assertEqual(r_pdf.status_code, 200)
+            self.assertEqual(r_pdf.mimetype, "application/pdf")
+            pdf_bytes = r_pdf.data
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+        self.assertEqual(hashlib.sha256(pdf_bytes).hexdigest(), fin["sha256"])
+
+        # Veículo continua 'agendado' e vendedor NÃO pode marcar como entregue (403)
+        self.assertEqual(database.buscar_registro_completo(eid_vend)["status"], "agendado")
+        self.assertEqual(vend_alfa.post(f"/entregas/api/{eid_vend}/entregar").status_code, 403)
+
+        # Anti-IDOR: vend_alfa não acessa entrega de outro vendedor; vend_beta não baixa o PDF do vend_alfa
+        self.assertEqual(vend_alfa.get(f"/entrega-digital/{self.entrega_beta_id}").status_code, 403)
+        self.assertEqual(vend_alfa.get(f"/entrega-digital/api/{self.entrega_beta_id}").status_code, 403)
+        self.assertEqual(vend_beta.get(fin["download_url"]).status_code, 403)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ from flask import jsonify, request
 from blueprints.auth_bp import login_required, perm_required
 from blueprints.configuracoes.helpers import (
     _perms_atuais,
+    _usuario_pode_editar_loja_doc,
     _usuario_pode_ver_loja_doc,
     configuracoes_bp,
 )
@@ -76,11 +77,14 @@ def doc_padrao_get_loja(loja):
 
 
 @configuracoes_bp.post("/doc-padrao/api/loja/<loja>")
-@perm_required("gerenciar_doc_padrao")
+@login_required
 def doc_padrao_salvar_loja(loja):
     if not _validar_nome(loja):
         return jsonify({"ok": False, "msg": "Loja inválida."}), 400
+    user, perms = _perms_atuais()
     loja_up = loja.strip().upper()
+    if not _usuario_pode_editar_loja_doc(user, perms, loja_up):
+        return jsonify({"ok": False, "msg": "Sem permissão para editar o documento desta loja."}), 403
     payload = request.get_json(silent=True) or {}
     ok, msg, norm = validar_schema_doc_padrao(payload)
     if not ok:
@@ -91,7 +95,6 @@ def doc_padrao_salvar_loja(loja):
     cfg["doc_padrao_override"] = norm
     salvar_config_loja(loja_up, cfg)
 
-    user = get_current_user() or {}
     _registrar_log_acesso(user.get("login", ""), "DOC_PADRAO_LOJA_SALVO", f"Loja={loja_up}")
     res = resolver_config_loja_documento(loja_up)
     res.pop("logo_path", None)
@@ -99,17 +102,19 @@ def doc_padrao_salvar_loja(loja):
 
 
 @configuracoes_bp.delete("/doc-padrao/api/loja/<loja>")
-@perm_required("gerenciar_doc_padrao")
+@login_required
 def doc_padrao_reset_loja(loja):
     if not _validar_nome(loja):
         return jsonify({"ok": False, "msg": "Loja inválida."}), 400
+    user, perms = _perms_atuais()
     loja_up = loja.strip().upper()
+    if not _usuario_pode_editar_loja_doc(user, perms, loja_up):
+        return jsonify({"ok": False, "msg": "Sem permissão para restaurar o documento desta loja."}), 403
     configs_exist = carregar_configs_lojas() or {}
     cfg = dict(configs_exist.get(loja_up) or {}) if isinstance(configs_exist, dict) else {}
     cfg.pop("doc_padrao_override", None)
     salvar_config_loja(loja_up, cfg)
 
-    user = get_current_user() or {}
     _registrar_log_acesso(user.get("login", ""), "DOC_PADRAO_LOJA_RESET", f"Loja={loja_up}")
     res = resolver_config_loja_documento(loja_up)
     res.pop("logo_path", None)
