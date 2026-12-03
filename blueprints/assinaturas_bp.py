@@ -266,6 +266,58 @@ def api_enviar_email(entrega_id: int):
         )
     )
 
+    assincrono = bool(body.get("assincrono")) or (
+        str(request.args.get("async", "")).strip().lower() in ("1", "true", "sim")
+    )
+    if assincrono:
+        from services.task_queue import enfileirar_tarefa
+
+        user = get_current_user() or {}
+        user_id = user.get("id")
+        user_nome = user.get("nome") or "Sistema"
+        dados_copia = dict(dados)
+        protocolo = doc_alvo["protocolo"]
+
+        def _exec_email():
+            return email_sender.enviar_email(
+                destinatario_email=email_dest,
+                assunto=assunto,
+                corpo=corpo,
+                get_config_fn=get_config,
+                dados_entrega=dados_copia,
+                loja=loja,
+                anexos=[(nome_arq, pdf_bytes, "application/pdf")],
+            )
+
+        def _pos_email(ok_res: bool, _resultado: dict, _erro: str) -> None:
+            if ok_res:
+                registrar_log(
+                    "ENTREGA_DIGITAL_EMAIL",
+                    entrega_id=entrega_id,
+                    detalhe=f"Protocolo={protocolo} | Para={email_dest[:4]}***",
+                    usuario=user_nome,
+                )
+
+        job_id = enfileirar_tarefa(
+            "entrega_digital_email",
+            _exec_email,
+            max_tentativas=2,
+            backoff_segundos=0.5,
+            criado_por=user_nome,
+            usuario_id=user_id,
+            loja=loja,
+            entrega_id=entrega_id,
+            resumo=f"Envio de termo ({protocolo}) para {email_dest[:4]}***",
+            on_complete=_pos_email,
+        )
+        return jsonify({
+            "ok": True,
+            "queued": True,
+            "job_id": job_id,
+            "status_url": f"/api/v1/jobs/{job_id}",
+            "msg": "Envio de e-mail enfileirado em segundo plano.",
+        }), 202
+
     ok, msg = email_sender.enviar_email(
         destinatario_email=email_dest,
         assunto=assunto,

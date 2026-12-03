@@ -875,6 +875,29 @@
   });
 
   // Botões da Tela de Conclusão
+  async function acompanharEnvioEmail(statusUrl) {
+    for (let i = 0; i < 6; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      try {
+        const res = await fetch(statusUrl, { credentials: 'same-origin' });
+        if (!res.ok) break;
+        const payload = await res.json();
+        const job = payload && payload.data;
+        if (!job) break;
+        if (job.status === 'concluido') {
+          notify((job.resultado && job.resultado.msg) || 'E-mail enviado com sucesso!', 'success');
+          return;
+        }
+        if (job.status === 'falhou') {
+          notify(job.erro || (job.resultado && job.resultado.msg) || 'Falha ao enviar e-mail.', 'error');
+          return;
+        }
+      } catch (_) {
+        break;
+      }
+    }
+  }
+
   document.getElementById('btn-done-email').addEventListener('click', async () => {
     const email = document.getElementById('ed-done-email').value.trim();
     if (!email) { notify('Informe o e-mail do cliente.', 'error'); return; }
@@ -884,10 +907,13 @@
       const res = await fetch(`/entrega-digital/api/${ENTREGA_ID}/enviar-email`, {
         method: 'POST',
         headers: headersJson(),
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, assincrono: true }),
       });
       const data = await res.json();
       notify(data.msg || (data.ok ? 'E-mail enviado!' : 'Falha no envio.'), data.ok ? 'success' : 'error');
+      if (data.ok && data.queued && data.status_url) {
+        acompanharEnvioEmail(data.status_url);
+      }
     } catch (_) {
       notify('Erro de rede ao enviar e-mail.', 'error');
     } finally {

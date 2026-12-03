@@ -569,12 +569,15 @@ def api_enviar_forms():
         return jsonify({"ok": False, "msg": "Envie no máximo 40 entregas por lote."}), 400
 
     user = get_current_user()
+    lojas_lote: set[str] = set()
     for eid in ids_validos:
         reg = buscar_registro_completo(eid)
         if not reg:
             return jsonify({"ok": False, "msg": f"Entrega #{eid} não encontrada."}), 404
         if not autorizar_acesso_entrega(reg, user):
             return jsonify({"ok": False, "msg": f"Acesso negado à entrega #{eid}."}), 403
+        if reg.get("loja"):
+            lojas_lote.add(reg["loja"].strip())
 
     entregador = (body.get("entregador") or (user or {}).get("nome") or "").strip()
     if not entregador:
@@ -597,6 +600,48 @@ def api_enviar_forms():
             opcoes[k] = str(body[k]).strip() if k != "observacoes_forms" else str(body[k])
 
     from services.forms_sender import enviar_lote
+
+    assincrono = bool(body.get("assincrono")) or (
+        str(request.args.get("async", "")).strip().lower() in ("1", "true", "sim")
+    )
+    if assincrono:
+        from services.task_queue import enfileirar_tarefa
+
+        user_id = (user or {}).get("id")
+        user_nome = (user or {}).get("nome") or "Sistema"
+        loja_job = next(iter(lojas_lote)) if len(lojas_lote) == 1 else ""
+        ids_copia = list(ids_validos)
+        opcoes_copia = dict(opcoes)
+
+        def _exec_forms():
+            return enviar_lote(
+                ids_copia,
+                loja="",
+                entregador=entregador,
+                telefone_entregador=telefone_entregador,
+                opcoes=opcoes_copia,
+            )
+
+        job_id = enfileirar_tarefa(
+            "google_forms_lote",
+            _exec_forms,
+            max_tentativas=1,
+            backoff_segundos=0.0,
+            criado_por=user_nome,
+            usuario_id=user_id,
+            loja=loja_job,
+            entrega_id=ids_copia[0] if len(ids_copia) == 1 else None,
+            resumo=f"Envio Forms em lote ({len(ids_copia)} entrega(s))",
+        )
+        return jsonify({
+            "ok": True,
+            "queued": True,
+            "job_id": job_id,
+            "status_url": f"/api/v1/jobs/{job_id}",
+            "total_enfileirado": len(ids_copia),
+            "msg": f"Envio de {len(ids_copia)} entrega(s) para o Google Forms enfileirado em segundo plano.",
+        }), 202
+
     res = enviar_lote(
         ids_validos,
         loja="",

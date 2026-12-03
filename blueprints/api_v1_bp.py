@@ -3,8 +3,8 @@ blueprints/api_v1_bp.py — Endpoints API-First v1 (Stateless Bearer Auth, Healt
 """
 import logging
 from flask import Blueprint, current_app, g, jsonify, request
-from core.db import get_db_conn
 from core.extensions import csrf, limiter
+from core.health import verificar_prontidao
 from core.security import (
     autorizar_acesso_entrega,
     gerar_api_token,
@@ -14,8 +14,9 @@ from core.security import (
     resolver_escopo_usuario,
 )
 from core.text_utils import converter_data_iso_para_br
-from services.auth import autenticar, buscar_usuario_para_zero_trust, Sessao
+from services.auth import autenticar, buscar_usuario_para_zero_trust, eh_nivel_administrativo, Sessao
 from services.database import buscar_entregas, buscar_registro_completo
+from services.task_queue import listar_tarefas_recentes, obter_tarefa
 
 logger = logging.getLogger("autodocs.api_v1")
 
@@ -47,13 +48,8 @@ def healthz():
 
 @api_v1_bp.get("/readyz")
 def readyz():
-    try:
-        with get_db_conn() as conn:
-            conn.execute("SELECT 1")
-        return jsonify({"status": "ready", "database": "ok"}), 200
-    except Exception:
-        logger.exception("Falha no /api/v1/readyz")
-        return jsonify({"status": "degraded", "database": "unavailable"}), 503
+    payload, code = verificar_prontidao(session_type=current_app.config.get("SESSION_TYPE", ""))
+    return jsonify(payload), code
 
 
 # ── Autenticação Stateless (Bearer Token) ─────────────────────────────
@@ -187,6 +183,49 @@ def api_obter_entrega(entrega_id: int):
     return _ok(dados)
 
 
+# ── Tarefas em Background (Fila Leve) ─────────────────────────────────
+
+def _autorizar_consulta_job(job: dict, user: dict | None) -> bool:
+    if not user:
+        return False
+    if eh_nivel_administrativo(user.get("nivel", "")):
+        return True
+    if job.get("usuario_id") is not None and int(job["usuario_id"]) == int(user.get("id", -1)):
+        return True
+    if user.get("nivel") == "entrega-tecnica" and job.get("loja"):
+        escopo = resolver_escopo_usuario(user)
+        loja_f = (escopo.get("loja_filtro") or "").strip().upper()
+        return bool(loja_f) and job["loja"].strip().upper() == loja_f
+    return False
+
+
+@api_v1_bp.get("/jobs")
+@require_auth
+def api_listar_jobs():
+    user = get_current_user()
+    try:
+        limite = max(1, min(int(request.args.get("limite", 30)), 100))
+    except (TypeError, ValueError):
+        return _err("BAD_REQUEST", "Parâmetro limite inválido.", 400)
+
+    if eh_nivel_administrativo(user.get("nivel", "")):
+        jobs = listar_tarefas_recentes(limite=limite, loja_filtro=request.args.get("loja") or None)
+    else:
+        jobs = listar_tarefas_recentes(limite=limite, usuario_id=user.get("id"))
+    return _ok(jobs, meta={"total": len(jobs)})
+
+
+@api_v1_bp.get("/jobs/<job_id>")
+@require_auth
+def api_obter_job(job_id: str):
+    job = obter_tarefa(job_id)
+    if not job:
+        return _err("NOT_FOUND", "Tarefa não encontrada.", 404)
+    if not _autorizar_consulta_job(job, get_current_user()):
+        return _err("FORBIDDEN", "Sem permissão para consultar esta tarefa.", 403)
+    return _ok(job)
+
+
 # ── OpenAPI 3.0.3 Spec ────────────────────────────────────────────────
 
 @api_v1_bp.get("/openapi.json")
@@ -211,12 +250,14 @@ def openapi_spec():
         "security": [{"bearerAuth": []}],
         "paths": {
             "/api/v1/healthz": {"get": {"summary": "Liveness probe", "security": []}},
-            "/api/v1/readyz": {"get": {"summary": "Readiness probe", "security": []}},
+            "/api/v1/readyz": {"get": {"summary": "Readiness probe estendido", "security": []}},
             "/api/v1/auth/login": {"post": {"summary": "Autenticar e obter Bearer token", "security": []}},
             "/api/v1/auth/refresh": {"post": {"summary": "Renovar Bearer token"}},
             "/api/v1/auth/me": {"get": {"summary": "Perfil e permissões do usuário autenticado"}},
             "/api/v1/entregas": {"get": {"summary": "Listar entregas conforme escopo Zero Trust"}},
             "/api/v1/entregas/{id}": {"get": {"summary": "Detalhar entrega (com proteção anti-IDOR)"}},
+            "/api/v1/jobs": {"get": {"summary": "Listar tarefas assíncronas recentes no escopo do usuário"}},
+            "/api/v1/jobs/{job_id}": {"get": {"summary": "Consultar status de tarefa assíncrona"}},
         },
     }
     return jsonify(spec), 200

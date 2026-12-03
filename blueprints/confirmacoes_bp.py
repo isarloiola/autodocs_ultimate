@@ -75,13 +75,70 @@ def api_email(entrega_id):
     if not autorizar_acesso_entrega(dados, get_current_user()):
         return jsonify({"ok": False, "msg": "Acesso negado a esta entrega"}), 403
 
-    body       = request.get_json() or {}
+    body       = request.get_json(silent=True) or {}
     email_dest = body.get("email") or dados.get("email", "")
     assunto    = body.get("assunto", "Confirmação de Entrega")
     mensagem   = body.get("mensagem", "")
 
     if not email_dest:
         return jsonify({"ok": False, "msg": "E-mail não informado"}), 400
+
+    assincrono = bool(body.get("assincrono")) or (
+        str(request.args.get("async", "")).strip().lower() in ("1", "true", "sim")
+    )
+    if assincrono:
+        from services import email_sender
+        from services.database import get_config as _get_config
+        from services.task_queue import enfileirar_tarefa
+
+        user = get_current_user() or {}
+        user_id = user.get("id")
+        user_nome = user.get("nome") or session.get("nome") or "Sistema"
+        dados_copia = dict(dados)
+        loja = dados_copia.get("loja") or ""
+        contato_id = body.get("contato_id")
+        contato_nome = body.get("contato_nome", dados_copia.get("nome", ""))
+
+        def _exec_confirmacao_email():
+            return email_sender.enviar_email(
+                destinatario_email=email_dest,
+                assunto=assunto,
+                corpo=mensagem,
+                get_config_fn=_get_config,
+                dados_entrega=dados_copia,
+                loja=loja,
+            )
+
+        def _pos_confirmacao_email(ok_res: bool, _resultado: dict, _erro: str) -> None:
+            registrar_confirmacao(
+                entrega_id=entrega_id,
+                contato_id=contato_id,
+                contato_nome=contato_nome,
+                meio="Email",
+                mensagem=mensagem,
+                status="Enviado" if ok_res else "Falhou",
+                usuario=user_nome,
+            )
+
+        job_id = enfileirar_tarefa(
+            "confirmacao_email",
+            _exec_confirmacao_email,
+            max_tentativas=2,
+            backoff_segundos=0.5,
+            criado_por=user_nome,
+            usuario_id=user_id,
+            loja=loja,
+            entrega_id=entrega_id,
+            resumo=f"Confirmação por e-mail para {email_dest[:4]}***",
+            on_complete=_pos_confirmacao_email,
+        )
+        return jsonify({
+            "ok": True,
+            "queued": True,
+            "job_id": job_id,
+            "status_url": f"/api/v1/jobs/{job_id}",
+            "msg": "Envio de e-mail enfileirado em segundo plano.",
+        }), 202
 
     ok, msg = False, "Módulo de e-mail não configurado"
     try:

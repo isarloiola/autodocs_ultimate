@@ -17,6 +17,10 @@ BASELINE_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("002_chat_e_solicitacoes", "Tabelas agendamentos_chat, solicitacoes_vinculo, solicitacoes_cadastro e chat_sessions"),
     ("003_entrega_digital_e_assinaturas", "Tabelas entregas_digitais, assinaturas_documentos e assinaturas_usuarios"),
     ("004_exclusoes_loja_config", "Sincronização inicial de exclusões de loja e config.db"),
+    (
+        "005_indices_compostos_e_jobs",
+        "Índices compostos de performance (entregas, entrega digital, log_acesso) e tabela background_jobs",
+    ),
 )
 
 
@@ -88,6 +92,8 @@ def setup_inicial():
     _setup_solicitacoes_cadastro()
     _setup_chat_sessions()
     _setup_entrega_digital()
+    _setup_background_jobs()
+    _setup_indices_compostos()
     _migrar_exclusoes_loja()
 
     with db_conn() as conn:
@@ -439,3 +445,45 @@ def _setup_entrega_digital():
             cur.execute("ALTER TABLE entregas_digitais ADD COLUMN regra_revisao_texto TEXT DEFAULT ''")
         except sqlite3.OperationalError:
             pass
+
+
+def _setup_background_jobs():
+    """Cria tabela de controle de tarefas assíncronas leves (compartilhada entre workers)."""
+    with db_conn() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS background_jobs (
+                job_id         TEXT PRIMARY KEY,
+                tipo           TEXT NOT NULL,
+                status         TEXT NOT NULL DEFAULT 'pendente',
+                tentativas     INTEGER NOT NULL DEFAULT 0,
+                max_tentativas INTEGER NOT NULL DEFAULT 3,
+                criado_por     TEXT DEFAULT '',
+                usuario_id     INTEGER,
+                loja           TEXT DEFAULT '',
+                entrega_id     INTEGER,
+                resumo         TEXT DEFAULT '',
+                resultado_json TEXT DEFAULT '{}',
+                erro           TEXT DEFAULT '',
+                criado_em      TEXT NOT NULL,
+                atualizado_em  TEXT NOT NULL
+            )
+        """)
+
+
+def _setup_indices_compostos():
+    """Aplica índices compostos de performance da migration 005 de forma idempotente."""
+    indices = (
+        "CREATE INDEX IF NOT EXISTS idx_entregas_loja_status_data ON entregas(UPPER(loja), status, data_entrega)",
+        "CREATE INDEX IF NOT EXISTS idx_entregas_vendedor_status ON entregas(UPPER(vendedor), status)",
+        "CREATE INDEX IF NOT EXISTS idx_entregas_digitais_loja_status ON entregas_digitais(UPPER(loja), status)",
+        "CREATE INDEX IF NOT EXISTS idx_assinaturas_docs_eid_tipo_status ON assinaturas_documentos(entrega_id, tipo, status)",
+        "CREATE INDEX IF NOT EXISTS idx_log_acesso_login_ts ON log_acesso(login, timestamp)",
+        "CREATE INDEX IF NOT EXISTS idx_background_jobs_status_criado ON background_jobs(status, criado_em)",
+        "CREATE INDEX IF NOT EXISTS idx_background_jobs_usuario ON background_jobs(usuario_id, criado_em)",
+    )
+    with db_conn() as conn:
+        for idx_sql in indices:
+            try:
+                conn.execute(idx_sql)
+            except sqlite3.OperationalError as exc:
+                logger.warning("Índice composto ignorado (%s): %s", idx_sql, exc)

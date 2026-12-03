@@ -679,6 +679,7 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
             "002_chat_e_solicitacoes",
             "003_entrega_digital_e_assinaturas",
             "004_exclusoes_loja_config",
+            "005_indices_compostos_e_jobs",
         ])
 
         # Fachadas preservam referências públicas esperadas

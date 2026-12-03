@@ -11,8 +11,8 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 from core import logging as logger_config
 from core.config import config
-from core.db import get_db_conn
 from core.extensions import csrf, limiter
+from core.health import verificar_prontidao
 from core.paths import BASE_DIR, SESSION_DIR
 from core.security import carregar_usuario_zero_trust, is_api_request
 
@@ -200,13 +200,8 @@ def create_app(env: str | None = None) -> Flask:
 
     @app.get("/readyz")
     def root_readyz():
-        try:
-            with get_db_conn() as conn:
-                conn.execute("SELECT 1")
-            return jsonify({"status": "ready", "database": "ok"}), 200
-        except Exception:
-            logger.exception("Falha no /readyz")
-            return jsonify({"status": "degraded", "database": "unavailable"}), 503
+        payload, code = verificar_prontidao(session_type=app.config.get("SESSION_TYPE", ""))
+        return jsonify(payload), code
 
     # ── Rota Raiz ────────────────────────────────────────────────────
     @app.route("/")
