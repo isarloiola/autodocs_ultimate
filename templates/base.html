@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}AutoDocs{% endblock %}</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js"></script>
+  <script src="{{ url_for('static', filename='vendor/tailwindcss-play.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='vendor/alpine.min.js') }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/autodocs.css') }}">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <script>
@@ -27,7 +27,7 @@
   <nav x-data="{ mobileMenuOpen: false }" class="bg-[#2B3A28] px-4 py-3 flex flex-wrap items-center justify-between text-white relative z-50">
     <div class="flex items-center justify-between w-full md:w-auto">
       <a href="{{ url_for('entregas.lista') }}" class="font-bold text-base text-[#D4AF37] hover:text-[#B8962E] transition duration-150">🚙 AutoDocs</a>
-      <button @click="mobileMenuOpen = !mobileMenuOpen" class="md:hidden text-white hover:text-[#D4AF37] focus:outline-none p-1">
+      <button type="button" aria-label="Abrir menu de navegação" :aria-expanded="mobileMenuOpen" @click="mobileMenuOpen = !mobileMenuOpen" class="md:hidden text-white hover:text-[#D4AF37] focus:outline-none p-1">
         <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path x-show="!mobileMenuOpen" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
           <path x-show="mobileMenuOpen" x-cloak stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
@@ -142,15 +142,16 @@
     Desenvolvido por Isar Loiola | @hokage22b | isarloiola@gmail.com
   </footer>
 
-  <div id="toast-container"></div>
+  <div id="toast-container" role="status" aria-live="polite" aria-atomic="true"></div>
   <script src="{{ url_for('static', filename='js/utils.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/core/api.js') }}"></script>
   {% block scripts %}{% endblock %}
 
   {% if session_nome %}
   <!-- Modal global: Trocar Senha -->
-  <div x-data="trocarSenhaModal()" @abrir-trocar-senha.window="abrir()" x-cloak>
+  <div x-data="trocarSenhaModal()" @abrir-trocar-senha.window="abrir()" @keydown.escape.window="open = false" x-cloak>
     <div x-show="open" class="modal-overlay" @click.self="open = false">
-      <div class="modal-box" style="max-width:380px;">
+      <div class="modal-box" style="max-width:380px;" role="dialog" aria-modal="true" aria-label="Trocar Senha">
         <div class="modal-title">🔑 Trocar Senha</div>
         <form @submit.prevent="salvar()">
           <div class="form-row mb-3">
@@ -176,47 +177,7 @@
       </div>
     </div>
   </div>
-
-  <script>
-  function trocarSenhaModal() {
-    return {
-      open: false,
-      salvando: false,
-      form: { atual: '', nova: '', confirmar: '' },
-      abrir() {
-        this.form = { atual: '', nova: '', confirmar: '' };
-        this.open = true;
-      },
-      async salvar() {
-        if (this.form.nova !== this.form.confirmar) {
-          toast('As senhas não coincidem.', 'error');
-          return;
-        }
-        this.salvando = true;
-        try {
-          const res  = await fetch('/auth/trocar-senha', {
-            method: 'POST',
-            headers: jsonHeaders(),
-            body: JSON.stringify({
-              senha_atual: this.form.atual,
-              nova_senha:  this.form.nova,
-              confirmar:   this.form.confirmar,
-            }),
-          });
-          const data = await res.json();
-          if (data.ok) {
-            this.open = false;
-            toast('Senha alterada com sucesso.', 'success');
-          } else {
-            toast(data.msg || 'Erro ao alterar senha.', 'error');
-          }
-        } finally {
-          this.salvando = false;
-        }
-      },
-    };
-  }
-  </script>
+  <script src="{{ url_for('static', filename='js/core/trocar_senha.js') }}"></script>
   {% endif %}
 </body>
 </html>

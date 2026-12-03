@@ -1,0 +1,110 @@
+{# Partial de configuracoes.html — herda o contexto (pode_* e flags de perfil). #}
+  {% if pode_excluir_loja %}
+  <!-- ══ MODAL: Exclusão Segura de Loja ══════════════════════════════════ -->
+  <div x-show="exclusaoModal.aberto"
+       x-cloak
+       @keydown.escape.window="fecharModalExcluirLoja()"
+       @click.self="fecharModalExcluirLoja()"
+       class="modal-overlay"
+       role="dialog"
+       aria-modal="true"
+       aria-labelledby="titulo-exclusao-loja">
+    <div class="modal-box" style="max-width:560px;">
+      <div class="modal-title" id="titulo-exclusao-loja" style="color:#fca5a5;">
+        <span>⚠️ Excluir Loja: <span x-text="exclusaoModal.loja"></span></span>
+        <button type="button" @click="fecharModalExcluirLoja()"
+                style="margin-left:auto;"
+                class="btn btn-neutral btn-xs" aria-label="Fechar modal de exclusão">✕</button>
+      </div>
+
+      <template x-if="exclusaoModal.carregandoImpacto">
+        <div class="text-center text-muted text-sm" style="padding:24px;">
+          <span class="spinner" style="margin-right:8px;"></span> Analisando impacto da exclusão...
+        </div>
+      </template>
+
+      <template x-if="!exclusaoModal.carregandoImpacto && exclusaoModal.impacto">
+        <div class="space-y-4">
+          <!-- Resumo de Impacto -->
+          <div class="p-3 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+            <div class="font-bold text-gold text-xs mb-2">📊 Diagnóstico de Impacto</div>
+            <div class="grid gap-2 text-xs" style="grid-template-columns:repeat(2, minmax(0, 1fr));">
+              <div>Modelos de veículo: <strong x-text="exclusaoModal.impacto.modelos_qtd"></strong></div>
+              <div>Templates de documento: <strong x-text="exclusaoModal.impacto.templates_qtd"></strong></div>
+              <div>Usuários ativos na loja: <strong x-text="exclusaoModal.impacto.usuarios_ativos"></strong></div>
+              <div>Entregas agendadas (abertas): <strong x-text="exclusaoModal.impacto.entregas_agendadas"></strong></div>
+              <div>Histórico já entregue: <strong x-text="exclusaoModal.impacto.entregas_entregues"></strong></div>
+              <div>
+                Integrações:
+                <strong x-text="(exclusaoModal.impacto.tem_forms ? 'Forms' : 'Sem Forms') + ' / ' + (exclusaoModal.impacto.tem_smtp ? 'SMTP' : 'Sem SMTP')"></strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- Caso Bloqueado -->
+          <template x-if="exclusaoModal.impacto.bloqueado">
+            <div class="p-3 rounded text-xs" style="background:rgba(127,29,29,0.28); border:1px solid rgba(239,68,68,0.5); color:#fecaca;">
+              <div class="font-bold mb-1">🛑 Exclusão Bloqueada por Integridade</div>
+              <ul style="list-style:disc; padding-left:18px; margin-bottom:8px;">
+                <template x-for="m in exclusaoModal.impacto.motivos_bloqueio" :key="m">
+                  <li x-text="m"></li>
+                </template>
+              </ul>
+              <template x-if="(exclusaoModal.impacto.usuarios_ativos_lista || []).length > 0">
+                <div class="mb-2">
+                  <strong>Usuários ativos vinculados:</strong>
+                  <span x-text="exclusaoModal.impacto.usuarios_ativos_lista.map(u => u.nome + ' (' + u.nivel + ')').join(', ')"></span>
+                </div>
+              </template>
+              <div>Migre/desative os usuários vinculados e conclua ou cancele as entregas agendadas antes de mover a loja para a quarentena.</div>
+            </div>
+          </template>
+
+          <!-- Caso Liberado -->
+          <template x-if="!exclusaoModal.impacto.bloqueado">
+            <form @submit.prevent="confirmarExclusaoLoja()" class="space-y-3">
+              <div class="p-3 rounded text-xs" style="background:rgba(212,175,55,0.1); border:1px solid rgba(212,175,55,0.35);">
+                🛡️ <strong>Proteção Automática:</strong> Antes da remoção, o sistema criará um backup completo dos bancos de dados e arquivará esta loja em um pacote ZIP na <strong>Quarentena</strong> (aba <em>Sistema &amp; Backups</em>). O histórico já entregue permanece preservado no banco.
+              </div>
+
+              <div class="form-row">
+                <label for="exc-nome-conf">
+                  Digite exatamente <strong class="text-gold" x-text="exclusaoModal.loja"></strong> para confirmar *
+                </label>
+                <input id="exc-nome-conf" type="text" x-model="exclusaoModal.confirmacaoNome"
+                       autocomplete="off" required placeholder="Nome exato da loja...">
+              </div>
+
+              <div class="form-row">
+                <label for="exc-senha-adm">Sua senha atual de Administrador Principal *</label>
+                <input id="exc-senha-adm" type="password" x-model="exclusaoModal.senhaAtual"
+                       autocomplete="current-password" required placeholder="••••••••">
+              </div>
+
+              <label class="flex items-start gap-2 text-xs cursor-pointer" style="text-transform:none; color:var(--text-main);">
+                <input type="checkbox" x-model="exclusaoModal.ciente" style="margin-top:2px;">
+                <span>Estou ciente de que a loja será desativada e movida para a quarentena com todos os seus modelos e templates.</span>
+              </label>
+
+              <div class="modal-footer">
+                <button type="button" @click="fecharModalExcluirLoja()" class="btn btn-neutral" :disabled="exclusaoModal.executando">Cancelar</button>
+                <button type="submit"
+                        class="btn btn-danger"
+                        :disabled="!podeConfirmarExclusao()">
+                  <span x-show="exclusaoModal.executando" class="spinner"></span>
+                  <span x-text="exclusaoModal.executando ? 'Arquivando e Excluindo...' : (exclusaoModal.countdown > 0 ? '🗑️ Aguarde (' + exclusaoModal.countdown + 's)...' : '🗑️ Confirmar Exclusão Segura')"></span>
+                </button>
+              </div>
+            </form>
+          </template>
+
+          <template x-if="exclusaoModal.impacto.bloqueado">
+            <div class="modal-footer">
+              <button type="button" @click="fecharModalExcluirLoja()" class="btn btn-neutral">Fechar</button>
+            </div>
+          </template>
+        </div>
+      </template>
+    </div>
+  </div>
+  {% endif %}

@@ -448,3 +448,34 @@ tbody td {
   }
 }
 
+/* ── ACESSIBILIDADE WCAG 2.1 AA (Foco, Toque & Movimento Reduzido) ── */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--jeep-gold);
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .btn:not(.btn-xs) {
+    min-height: 40px;
+  }
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    min-height: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+

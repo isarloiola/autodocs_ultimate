@@ -1,0 +1,85 @@
+{# Partial de configuracoes.html — herda o contexto (pode_* e flags de perfil). #}
+  <!-- ══ MODAL: Ajuda (Templates & Chaves) ═══════════════════════════ -->
+  <div x-show="ajudaTemplatesAberto"
+       x-cloak
+       @keydown.escape.window="ajudaTemplatesAberto = false"
+       @click.self="ajudaTemplatesAberto = false"
+       class="modal-overlay"
+       role="dialog"
+       aria-modal="true"
+       aria-labelledby="titulo-ajuda-templates">
+    <div class="modal-box" style="max-width:780px; max-height:90vh; overflow-y:auto;">
+      <div class="modal-title" id="titulo-ajuda-templates">
+        <span>❓ Guia de Edição de Templates (.docx / LibreOffice) &amp; Chaves</span>
+        <button type="button" @click="ajudaTemplatesAberto = false"
+                class="btn btn-neutral btn-xs" aria-label="Fechar ajuda">✕</button>
+      </div>
+
+      <div class="text-xs space-y-4" style="line-height:1.6;">
+        <div class="p-3 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+          <div class="font-bold text-gold mb-1">📝 Como editar ou criar um template (Word ou LibreOffice Writer/Calc)</div>
+          <ul style="list-style:disc; padding-left:18px;">
+            <li><strong>Baixe o modelo atual</strong> clicando em <strong>⬇️</strong> ou crie um novo arquivo no <strong>Microsoft Word / LibreOffice Writer</strong> (<code>.docx</code> ou <code>.odt</code> nativo) ou no <strong>LibreOffice Calc / Excel</strong> (<code>.ods</code> nativo ou <code>.xlsx</code>).</li>
+            <li><strong>Escreva as chaves entre chaves duplas</strong>, por exemplo: <code>{% raw %}{{ nome }}{% endraw %}</code>. O sistema aceita com ou sem espaços e ignora maiúsculas/minúsculas (<code>{% raw %}{{nome}}{% endraw %}</code>, <code>{% raw %}{{ NOME }}{% endraw %}</code>).</li>
+            <li><strong>Documentos LibreOffice Writer (.odt) e Calc (.ods / .xlsx):</strong> insira as chaves em parágrafos, títulos, tabelas, células mescladas, caixas de texto, cabeçalhos ou rodapés — estilos e fórmulas existentes são preservados.</li>
+            <li><strong>Dica de formatação:</strong> digite a chave inteira de uma vez só (sem mudar cor, negrito ou fonte no meio da tag). Se copiar e colar, use <em>Colar sem formatação</em>.</li>
+            <li><strong>Onde funciona:</strong> no Word/Writer (<code>.docx</code> / <code>.odt</code>), parágrafos, títulos, tabelas, caixas de texto, cabeçalho e rodapé; no Calc (<code>.ods</code> / <code>.xlsx</code>), todas as abas, células, quebras de linha, cabeçalhos/rodapés e conversão automática para PDF.</li>
+            <li><strong>Envio:</strong> clique em <strong>📎 Upload</strong> no modelo do veículo desejado. Não use nomes iniciados por <code>PREENCHIDO_</code>, <code>~$</code> ou <code>.~lock.</code>.</li>
+          </ul>
+        </div>
+
+        <div>
+          <div class="font-bold text-gold mb-2">👤 Dados do Cliente</div>
+          <div class="grid gap-2" style="grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));">
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ nome }}{% endraw %}</code> / <code>{% raw %}{{ cliente }}{% endraw %}</code><br><span class="text-muted">Nome completo do cliente</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ cpfcnpj }}{% endraw %}</code> / <code>{% raw %}{{ cpf }}{% endraw %}</code><br><span class="text-muted">CPF ou CNPJ</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ telefone }}{% endraw %}</code><br><span class="text-muted">Telefone / WhatsApp</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ email }}{% endraw %}</code><br><span class="text-muted">E-mail do cliente</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ endereco }}{% endraw %}</code><br><span class="text-muted">Endereço completo</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ cep }}{% endraw %}</code>, <code>{% raw %}{{ cidade }}{% endraw %}</code>, <code>{% raw %}{{ estado }}{% endraw %}</code><br><span class="text-muted">CEP, Cidade e UF</span></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="font-bold text-gold mb-2">🚗 Dados do Veículo</div>
+          <div class="grid gap-2" style="grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));">
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ veiculo }}{% endraw %}</code> / <code>{% raw %}{{ modelo }}{% endraw %}</code> / <code>{% raw %}{{ carro }}{% endraw %}</code><br><span class="text-muted">Modelo do veículo</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ cor }}{% endraw %}</code> / <code>{% raw %}{{ cor_veiculo }}{% endraw %}</code><br><span class="text-muted">Cor do veículo</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ chassi }}{% endraw %}</code><br><span class="text-muted">Chassi completo (17 caracteres)</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ ch1 }}{% endraw %}</code> até <code>{% raw %}{{ ch17 }}{% endraw %}</code><br><span class="text-muted">Cada letra/dígito do chassi separado (ideal para quadrinhos)</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ placa }}{% endraw %}</code> / <code>{% raw %}{{ vu }}{% endraw %}</code><br><span class="text-muted">Placa / VU</span></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="font-bold text-gold mb-2">📅 Entrega, Venda &amp; Datas</div>
+          <div class="grid gap-2" style="grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));">
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ data_entrega }}{% endraw %}</code> / <code>{% raw %}{{ data }}{% endraw %}</code><br><span class="text-muted">Data completa (DD/MM/AAAA)</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ dia }}{% endraw %}</code>, <code>{% raw %}{{ mes }}{% endraw %}</code>, <code>{% raw %}{{ ano }}{% endraw %}</code><br><span class="text-muted">Dia, mês por extenso (ex: NOVEMBRO) e ano da entrega</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ ano_atual }}{% endraw %}</code> / <code>{% raw %}{{ hora }}{% endraw %}</code><br><span class="text-muted">Ano corrente e horário agendado</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ vendedor }}{% endraw %}</code> / <code>{% raw %}{{ loja }}{% endraw %}</code><br><span class="text-muted">Consultor de vendas e filial</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ proposta }}{% endraw %}</code> / <code>{% raw %}{{ tipo_proposta }}{% endraw %}</code><br><span class="text-muted">Número e tipo da proposta</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ acessorios }}{% endraw %}</code> / <code>{% raw %}{{ obs }}{% endraw %}</code><br><span class="text-muted">Acessórios e observações (<code>{% raw %}{{ observacoes }}{% endraw %}</code>)</span></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="font-bold text-gold mb-2">✍️ Chaves de Assinatura, Logo &amp; Entrega Digital</div>
+          <div class="grid gap-2" style="grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));">
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ logo_loja }}{% endraw %}</code><br><span class="text-muted">Insere a imagem da logo da loja no .docx</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ assinatura_cliente }}{% endraw %}</code><br><span class="text-muted">Insere a assinatura manuscrita do cliente</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ assinatura_entregador }}{% endraw %}</code><br><span class="text-muted">Insere a assinatura do responsável pela entrega</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ loja_nome }}{% endraw %}</code> / <code>{% raw %}{{ loja_cnpj }}{% endraw %}</code> / <code>{% raw %}{{ app_name }}{% endraw %}</code><br><span class="text-muted">Dados configurados da filial</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ regra_revisao }}{% endraw %}</code><br><span class="text-muted">Cláusula de 1ª revisão resolvida (modelo → loja → global)</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ entregador }}{% endraw %}</code> / <code>{% raw %}{{ km_entrega }}{% endraw %}</code><br><span class="text-muted">Entregador e quilometragem registrada</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ data_assinatura }}{% endraw %}</code> / <code>{% raw %}{{ hora_assinatura }}{% endraw %}</code> / <code>{% raw %}{{ protocolo_assinatura }}{% endraw %}</code><br><span class="text-muted">Data, hora e protocolo da assinatura digital</span></div>
+            <div class="p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);"><code>{% raw %}{{ chk_emplacado }}{% endraw %}</code> / <code>{% raw %}{{ chk_empl_proprio }}{% endraw %}</code> / <code>{% raw %}{{ chk_empl_voltar }}{% endraw %}</code><br><span class="text-muted">Marca X na opção de emplacamento escolhida</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer mt-4">
+        <button type="button" @click="ajudaTemplatesAberto = false" class="btn btn-primary btn-sm">Entendi</button>
+      </div>
+    </div>
+  </div>

@@ -112,10 +112,10 @@ def create_app(env: str | None = None) -> Flask:
         response.headers["Permissions-Policy"]     = "geolocation=(), microphone=(), camera=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval' cdn.jsdelivr.net cdn.tailwindcss.com; "
-            "style-src 'self' 'unsafe-inline' cdn.jsdelivr.net cdnjs.cloudflare.com; "
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+            "style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data:; "
-            "font-src 'self' cdnjs.cloudflare.com data:; "
+            "font-src 'self' data:; "
             "connect-src 'self'; "
             "frame-ancestors 'self'; "
             "base-uri 'self';"

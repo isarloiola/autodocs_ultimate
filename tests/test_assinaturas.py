@@ -700,6 +700,77 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
         self.assertTrue(hasattr(doc_padrao_routes, "doc_padrao_get_global"))
         self.assertIsNotNone(integracoes)
 
+    def test_fase3_offline_first_anti_cdn_e_templates_modulares(self):
+        adm = self._login("adm_ed")
+        anon = self.app.test_client()
+
+        rotas_auth = [
+            "/entregas/",
+            "/entregas/entregues",
+            "/entregas/revisoes",
+            "/entregas/pendencias",
+            "/entregas/relatorio-impressao",
+            "/chat/",
+            "/contatos/",
+            "/solicitacoes/",
+            "/usuarios/",
+            "/usuarios/solicitacoes",
+            "/dashboard/",
+            "/configuracoes/",
+        ]
+        rotas_publicas = [
+            "/auth/login",
+            "/auth/cadastrar",
+        ]
+        cdns_proibidas = (
+            "cdn.tailwindcss.com",
+            "cdn.jsdelivr.net",
+            "fonts.googleapis.com",
+            "fonts.gstatic.com",
+            "cdnjs.cloudflare.com",
+            "unpkg.com",
+        )
+
+        html_entregas = ""
+        for rota in rotas_auth:
+            with adm.get(rota) as resp:
+                self.assertEqual(resp.status_code, 200, f"Rota {rota} retornou {resp.status_code}")
+                body = resp.get_data(as_text=True)
+            for cdn in cdns_proibidas:
+                self.assertNotIn(cdn, body, f"CDN proibida {cdn} encontrada em {rota}")
+            if rota == "/entregas/":
+                html_entregas = body
+
+        for rota in rotas_publicas:
+            with anon.get(rota) as resp:
+                self.assertEqual(resp.status_code, 200, f"Rota {rota} retornou {resp.status_code}")
+                body = resp.get_data(as_text=True)
+            for cdn in cdns_proibidas:
+                self.assertNotIn(cdn, body, f"CDN proibida {cdn} encontrada em {rota}")
+
+        # Verifica assets locais (100% offline-first)
+        assets_locais = [
+            "/static/vendor/alpine.min.js",
+            "/static/vendor/tailwindcss-play.js",
+            "/static/js/core/api.js",
+            "/static/js/core/trocar_senha.js",
+            "/static/js/pages/configuracoes.js",
+            "/static/js/pages/dashboard.js",
+        ]
+        for asset in assets_locais:
+            with adm.get(asset) as resp:
+                self.assertEqual(resp.status_code, 200, f"Asset local {asset} retornou {resp.status_code}")
+                _ = resp.get_data()
+
+        # Marcadores de acessibilidade WCAG em base.html e autodocs.css
+        self.assertIn('aria-live="polite"', html_entregas)
+        self.assertIn("keydown.escape.window", html_entregas)
+        with adm.get("/static/css/autodocs.css") as resp_css:
+            self.assertEqual(resp_css.status_code, 200)
+            css_text = resp_css.get_data(as_text=True)
+        self.assertIn(":focus-visible", css_text)
+        self.assertIn("prefers-reduced-motion", css_text)
+
 
 if __name__ == "__main__":
     unittest.main()

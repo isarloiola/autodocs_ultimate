@@ -1,0 +1,420 @@
+{# Partial de configuracoes.html — herda o contexto (pode_* e flags de perfil). #}
+  <!-- ══ ABA: Lojas & Documentos (Padrão) ════════════════════════════════ -->
+  <div x-show="aba === 'lojas'">
+
+    {% if pode_configurar_lojas %}
+    <!-- Criar nova loja -->
+    <div class="card mb-4">
+      <div class="section-title">🏢 Nova Loja</div>
+      <div class="flex gap-2 items-end" style="max-width:500px;">
+        <div class="form-row" style="flex:1; margin-bottom:0;">
+          <label for="nova-loja-input">Nome da Loja / Filial</label>
+          <input id="nova-loja-input" type="text" x-model="novaLoja" @keyup.enter="criarLoja()"
+                 placeholder="Ex: LOJA CENTRO, FILIAL NORTE...">
+        </div>
+        <button type="button" @click="criarLoja()" class="btn btn-primary btn-sm">＋ Criar Loja</button>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Lista de lojas -->
+    <template x-if="lojas.length === 0 && lojasCarregadas">
+      <div class="card text-center text-muted" style="padding:32px;">
+        Nenhuma loja cadastrada.{% if pode_configurar_lojas %} Crie a primeira acima.{% endif %}
+      </div>
+    </template>
+
+    <template x-for="loja in lojas" :key="loja.nome">
+      <div class="card mb-3">
+
+        <!-- Cabeçalho da loja (sem botão destrutivo exposto) -->
+        <div class="flex flex-wrap items-center gap-3">
+          <button type="button"
+                  @click="toggleLoja(loja)"
+                  :aria-expanded="loja.aberto ? 'true' : 'false'"
+                  :aria-label="'Expandir ou recolher loja ' + loja.nome"
+                  class="btn btn-neutral btn-xs" style="min-width:28px;">
+            <span x-text="loja.aberto ? '▼' : '▶'"></span>
+          </button>
+          <span class="font-bold text-gold" x-text="loja.nome"></span>
+          <span class="text-muted text-xs"
+                x-text="(loja.veiculosCarregados ? loja.veiculos.length : loja.modelos_qtd) + ' modelo(s)'"></span>
+          {% if pode_configurar_lojas or modo_consulta %}
+          <div style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap;">
+            <span x-show="loja.tem_logo" class="badge" style="background:rgba(212,175,55,0.16); color:var(--jeep-gold);">🖼️ Logo OK</span>
+            <span x-show="loja.tem_doc_override" class="badge" style="background:rgba(59,130,246,0.16); color:#93c5fd;">📄 Modelo Próprio</span>
+            <span x-show="loja.forms_url" class="badge badge-entregue">Forms OK</span>
+            <span x-show="loja.smtp_host && loja.smtp_user" class="badge badge-agendado">SMTP OK</span>
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- Conteúdo expandido da loja -->
+        <div x-show="loja.aberto" class="mt-4" style="padding-left:20px; border-left:2px solid var(--border);">
+
+          {% if pode_configurar_lojas or modo_consulta %}
+          <!-- Parâmetros de Loja (CNPJ, Domínio, App, Google Forms e SMTP Customizados) -->
+          <div class="mb-4 p-4 rounded-lg border border-slate-700 bg-slate-900/40">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div class="section-title" style="font-size: 13px; color: var(--jeep-gold); margin-bottom:0;">⚙️ Parâmetros Dinâmicos da Filial</div>
+              <div class="flex items-center gap-2">
+                {% if pode_configurar_lojas %}
+                <span x-show="!loja.editavel" class="text-xs px-2 py-0.5 rounded font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">🔒 Protegido contra alterações</span>
+                <button type="button" @click="loja.editavel = !loja.editavel" class="btn btn-xs" :class="loja.editavel ? 'btn-danger' : 'btn-neutral'">
+                  <span x-text="loja.editavel ? '🔓 Travar Edição' : '🔒 Desbloquear para Edição'"></span>
+                </button>
+                {% else %}
+                <span class="text-xs px-2 py-0.5 rounded font-medium bg-slate-800 text-slate-300 border border-slate-600">👁️ Somente Leitura</span>
+                {% endif %}
+              </div>
+            </div>
+            <div class="form-grid mb-3">
+              <div class="form-row">
+                <label>CNPJ da Concessionária (exclusão do extrator)</label>
+                <input type="text" x-model="loja.cnpj"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="00.000.000/0000-00"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>Domínio de E-mail (exclusão do extrator)</label>
+                <input type="text" x-model="loja.dominio"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="exemplo.com.br"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label class="flex items-center gap-2 cursor-pointer" style="text-transform:none;">
+                  <input type="checkbox" x-model="loja.tem_app"
+                         :disabled="!podeConfigurarLojas || !loja.editavel"
+                         @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+                  <span>Esta loja possui aplicativo conectado</span>
+                </label>
+                <input type="text" x-model="loja.app_name"
+                       :readonly="!podeConfigurarLojas || !loja.editavel || !loja.tem_app"
+                       :class="{'opacity-60 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel || !loja.tem_app}"
+                       placeholder="Ex: FordPass, My Uconnect, Meu VW"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>Nome da Concessionária no Documento Padrão</label>
+                <input type="text" x-model="loja.nome_exibicao_doc"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       :placeholder="loja.nome"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>Cidade do Termo (Documento Padrão)</label>
+                <input type="text" x-model="loja.cidade_doc"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="Rio de Janeiro"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>Telefone Pós-Venda (Opcional no Documento)</label>
+                <input type="text" x-model="loja.telefone_posvenda"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="(21) 0000-0000"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row col-span-2">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <label style="margin-bottom:0;">Regra de Revisão / Garantia desta Loja (Opcional — vazio herda o Template Geral)</label>
+                  <select class="text-xs" style="max-width:270px;"
+                          :disabled="!podeConfigurarLojas || !loja.editavel"
+                          @change="aplicarPresetLoja(loja, $event.target.value); $event.target.value='';">
+                    <option value="">⚡ Escolher preset de 1ª revisão...</option>
+                    <template x-for="pr in presetsRevisao" :key="'pr-loja-' + pr.id">
+                      <option :value="pr.id" x-text="pr.label"></option>
+                    </template>
+                  </select>
+                </div>
+                <textarea x-model="loja.regra_revisao"
+                          :readonly="!podeConfigurarLojas || !loja.editavel"
+                          :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                          rows="2"
+                          placeholder="Ex: Declaro estar ciente de que a 1ª Revisão será feita a cada 10.000 km ou 12 meses, o que ocorrer primeiro..."
+                          @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)"></textarea>
+              </div>
+              <div class="form-row col-span-2">
+                <label class="flex items-center gap-2 cursor-pointer" style="text-transform:none;">
+                  <input type="checkbox" x-model="loja.exibir_pesquisa_entrega"
+                         :disabled="!podeConfigurarLojas || !loja.editavel"
+                         @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+                  <span>Exibir etapa de Pesquisa de Satisfação na Entrega Digital (Tablet)</span>
+                </label>
+              </div>
+
+              <!-- Logo e Atalho Documento Padrão -->
+              <div class="form-row col-span-2 p-3 rounded border border-slate-700 bg-slate-950/60">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <div class="flex items-center gap-3">
+                    <div style="width:120px; height:48px; border-radius:6px; border:1px dashed var(--border); background:#0f172a; display:flex; align-items:center; justify-content:center; overflow:hidden;">
+                      <template x-if="loja.tem_logo">
+                        <img :src="'/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/logo?v=' + (loja.logoVersao || 0)"
+                             :alt="'Logo ' + loja.nome"
+                             style="max-width:100%; max-height:100%; object-fit:contain;">
+                      </template>
+                      <template x-if="!loja.tem_logo">
+                        <span class="text-muted" style="font-size:11px;">Sem logo</span>
+                      </template>
+                    </div>
+                    <div>
+                      <div class="text-xs font-bold text-gold">🖼️ Logo da Loja (Documento Padrão &amp; Tag logo_loja)</div>
+                      <div class="text-muted" style="font-size:11px;">PNG, JPG ou WEBP até 2 MB.</div>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    {% if pode_configurar_lojas %}
+                    <input type="file" accept="image/png,image/jpeg,image/webp" style="display:none"
+                           :id="'logo-upl-' + loja.nome"
+                           @change="uploadLogoLoja(loja, $event)">
+                    <button type="button"
+                            :disabled="!loja.editavel"
+                            @click="document.getElementById('logo-upl-' + loja.nome).click()"
+                            class="btn btn-neutral btn-xs">🖼️ Enviar Logo</button>
+                    <button type="button"
+                            x-show="loja.tem_logo"
+                            :disabled="!loja.editavel"
+                            @click="removerLogoLoja(loja)"
+                            class="btn btn-danger btn-xs">🗑️ Remover Logo</button>
+                    {% endif %}
+                    <button type="button"
+                            @click="aba='doc_padrao'; abrirAbaDocPadrao(loja.nome)"
+                            class="btn btn-blue btn-xs">
+                      <span x-text="loja.tem_doc_override ? '📄 Editar Checklist Próprio' : '📄 Personalizar Checklist/Termos'"></span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="form-row col-span-2">
+                <label>Google Forms Submission URL</label>
+                <input type="url" x-model="loja.forms_url"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="https://docs.google.com/forms/d/e/.../formResponse"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row col-span-2">
+                <label>Google Forms Custom Mapping (JSON Opcional)</label>
+                <textarea x-model="loja.forms_mapping"
+                          :readonly="!podeConfigurarLojas || !loja.editavel"
+                          :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                          rows="2" style="font-family: monospace; font-size: 11px;"
+                          placeholder='{"nome": "entry.123", "chassi": "entry.456"}'
+                          @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)"></textarea>
+              </div>
+            </div>
+
+            <div class="section-title mb-3 mt-4" style="font-size: 13px; color: var(--jeep-gold);">📧 Configurações SMTP Próprias da Loja (Opcional)</div>
+            <div class="form-grid">
+              <div class="form-row">
+                <label>SMTP Host</label>
+                <input type="text" x-model="loja.smtp_host"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="smtp.gmail.com"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>SMTP Porta</label>
+                <input type="text" x-model="loja.smtp_port"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="587"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>SMTP Usuário / E-mail</label>
+                <input type="text" x-model="loja.smtp_user"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="filial@empresa.com"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>SMTP Senha</label>
+                {% if pode_configurar_lojas %}
+                <input type="password" x-model="loja.smtp_pass"
+                       :readonly="!loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}"
+                       :placeholder="loja.smtp_pass_definida ? '•••••••• (salva — deixe em branco para manter)' : '••••••••'"
+                       @change="loja.editavel && salvarLojaParams(loja)">
+                {% else %}
+                <input type="text" readonly class="opacity-75 cursor-not-allowed bg-slate-950"
+                       :value="loja.smtp_pass_definida ? '•••••••• (definida)' : 'Não configurada'">
+                {% endif %}
+              </div>
+              <div class="form-row">
+                <label>Nome de Exibição (From Name)</label>
+                <input type="text" x-model="loja.smtp_nome"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="AutoDocs Ford"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+              <div class="form-row">
+                <label>E-mail Remetente (From Address)</label>
+                <input type="text" x-model="loja.smtp_from"
+                       :readonly="!podeConfigurarLojas || !loja.editavel"
+                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                       placeholder="ford@empresa.com"
+                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+              </div>
+            </div>
+            {% if pode_configurar_lojas %}
+            <div class="flex flex-wrap items-center justify-between gap-2 mt-3">
+              <button type="button" @click="testarSmtp(loja.nome)" :disabled="testandoSmtp" class="btn btn-xs btn-gold">
+                🔌 Testar SMTP da Loja
+              </button>
+              <div>
+                <span class="text-muted text-xs" x-show="loja.editavel">💾 Alterações salvas automaticamente ao sair do campo.</span>
+                <span class="text-muted text-xs text-amber-400/90" x-show="!loja.editavel">🔒 Edição desativada por segurança. Clique em "Desbloquear para Edição" se precisar alterar.</span>
+              </div>
+            </div>
+            {% endif %}
+          </div>
+          <hr class="divider mb-4" style="border-color: var(--border);">
+          {% endif %}
+
+          {% if pode_gerenciar_templates %}
+          <!-- Adicionar modelo de veículo -->
+          <div class="flex gap-2 items-end mb-4" style="max-width:440px;">
+            <div class="form-row" style="flex:1; margin-bottom:0;">
+              <label>Novo Modelo de Veículo</label>
+              <input type="text" x-model="loja.novoVeiculo" @keyup.enter="criarVeiculo(loja)"
+                     placeholder="Ex: COMPASS, RENEGADE...">
+            </div>
+            <button type="button" @click="criarVeiculo(loja)" class="btn btn-neutral btn-sm">＋ Adicionar</button>
+          </div>
+          {% endif %}
+
+          <!-- Sem modelos -->
+          <template x-if="loja.veiculos.length === 0">
+            <p class="text-muted text-xs mb-2">Nenhum modelo cadastrado para esta loja.</p>
+          </template>
+
+          <!-- Lista de modelos -->
+          <template x-for="veiculo in loja.veiculos" :key="veiculo.nome">
+            <div class="mb-2" style="border:1px solid var(--border); border-radius:var(--radius);">
+
+              <!-- Cabeçalho do modelo -->
+              <div class="flex items-center gap-3 p-3">
+                <button type="button" @click="toggleVeiculo(loja, veiculo)"
+                        :aria-expanded="veiculo.aberto ? 'true' : 'false'"
+                        class="btn btn-neutral btn-xs" style="min-width:28px;">
+                  <span x-text="veiculo.aberto ? '▼' : '▶'"></span>
+                </button>
+                <span class="font-mono text-sm" x-text="veiculo.nome"></span>
+                <span x-show="loja.regras_revisao_modelos && loja.regras_revisao_modelos[veiculo.nome.toUpperCase()]"
+                      class="badge" style="background:rgba(212,175,55,0.16); color:var(--jeep-gold); font-size:10px;">
+                  🔧 Revisão própria
+                </span>
+                <span class="text-muted text-xs"
+                      x-text="veiculo.templates.length > 0 ? veiculo.templates.length + ' template(s)' : ''"></span>
+                {% if pode_gerenciar_templates %}
+                <div style="margin-left:auto; display:flex; gap:6px;">
+                  <!-- Upload oculto por modelo -->
+                  <input type="file" accept=".docx,.odt,.ods,.xlsx" style="display:none"
+                         :id="'upl-' + loja.nome + '-' + veiculo.nome"
+                         @change="uploadTemplate(loja, veiculo, $event)">
+                  <button type="button"
+                          @click="document.getElementById('upl-' + loja.nome + '-' + veiculo.nome).click()"
+                          class="btn btn-neutral btn-xs" title="Upload de template (.docx, .odt, .ods, .xlsx)">📎 Upload</button>
+                  <button type="button" @click="excluirVeiculo(loja, veiculo)"
+                          class="btn btn-danger btn-xs" title="Excluir modelo e todos os templates">🗑️</button>
+                </div>
+                {% endif %}
+              </div>
+
+              <!-- Templates e Regra de Revisão do modelo -->
+              <div x-show="veiculo.aberto" style="padding:0 12px 12px 48px;">
+                {% if pode_configurar_lojas or modo_consulta %}
+                <div class="mb-3 p-2.5 rounded border border-slate-700 bg-slate-950/60">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                    <span class="text-xs font-bold text-gold">🔧 Regra de 1ª Revisão deste Modelo (Exceção)</span>
+                    <span class="text-xs text-muted"
+                          x-text="(loja.regras_revisao_modelos && loja.regras_revisao_modelos[veiculo.nome.toUpperCase()]) ? 'Regra específica ativa' : 'Herdando regra da loja/global'"></span>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2 mb-2" x-show="podeConfigurarLojas">
+                    <select class="text-xs" style="max-width:280px;"
+                            @change="aplicarPresetModelo(veiculo, $event.target.value); $event.target.value='';">
+                      <option value="">⚡ Escolher preset de revisão...</option>
+                      <template x-for="pr in presetsRevisao" :key="'pr-mod-' + pr.id">
+                        <option :value="pr.id" x-text="pr.label"></option>
+                      </template>
+                    </select>
+                  </div>
+                  <textarea x-model="veiculo.regraRevisaoDraft"
+                            rows="2"
+                            :readonly="!podeConfigurarLojas"
+                            :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas}"
+                            placeholder="Vazio = herda a regra padrão da loja..."></textarea>
+                  {% if pode_configurar_lojas %}
+                  <div class="flex flex-wrap gap-2 mt-2">
+                    <button type="button" @click="salvarRevisaoModelo(loja, veiculo, false)"
+                            :disabled="veiculo.salvandoRevisao" class="btn btn-primary btn-xs">
+                      💾 Salvar Regra do Modelo
+                    </button>
+                    <button type="button"
+                            x-show="loja.regras_revisao_modelos && loja.regras_revisao_modelos[veiculo.nome.toUpperCase()]"
+                            @click="salvarRevisaoModelo(loja, veiculo, true)"
+                            :disabled="veiculo.salvandoRevisao" class="btn btn-neutral btn-xs">
+                      ↩️ Herdar da Loja
+                    </button>
+                  </div>
+                  {% endif %}
+                </div>
+                {% endif %}
+                <template x-if="veiculo.templates.length === 0">
+                  <p class="text-muted text-xs">Nenhum template cadastrado.{% if pode_gerenciar_templates %} Faça upload de um arquivo .docx, .odt, .ods ou .xlsx.{% endif %}</p>
+                </template>
+                <template x-for="tmpl in veiculo.templates" :key="tmpl">
+                  <div class="flex items-center gap-3 mb-2 p-2"
+                       style="background:var(--bg-card); border:1px solid var(--border); border-radius:4px;">
+                    <span class="font-mono text-xs flex-1" x-text="tmpl"></span>
+                    <a :href="'/configuracoes/lojas/api/' + encodeURIComponent(loja.nome) + '/templates/' + encodeURIComponent(veiculo.nome) + '/' + encodeURIComponent(tmpl)"
+                       class="btn btn-blue btn-xs" title="Download">⬇️</a>
+                    {% if pode_gerenciar_templates %}
+                    <button type="button" @click="excluirTemplate(loja, veiculo, tmpl)"
+                            class="btn btn-danger btn-xs" title="Excluir template">🗑️</button>
+                    {% endif %}
+                  </div>
+                </template>
+              </div>
+
+            </div>
+          </template>
+
+          {% if pode_excluir_loja %}
+          <!-- Zona de Perigo (apenas Administrador Principal e com edição destravada) -->
+          <hr class="divider mt-4 mb-3" style="border-color: var(--border);">
+          <div class="p-3 rounded-lg" style="border: 1px solid rgba(220, 38, 38, 0.35); background: rgba(127, 29, 29, 0.12);">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div class="font-bold text-xs" style="color: #fca5a5;">⚠️ Zona de Perigo — Exclusão Segura da Filial</div>
+                <p class="text-muted text-xs mt-1" style="margin-bottom:0;">
+                  Move a loja para a Quarentena (ZIP recuperável) após backup automático e verificação de usuários/agendamentos.
+                  <span x-show="!loja.editavel" class="text-amber-400"> Destrave a edição acima para habilitar.</span>
+                </p>
+              </div>
+              <button type="button"
+                      @click="abrirModalExcluirLoja(loja)"
+                      :disabled="!loja.editavel || exclusaoModal.carregandoImpacto"
+                      class="btn btn-danger btn-xs">
+                🗑️ Excluir Loja (Mover para Quarentena)
+              </button>
+            </div>
+          </div>
+          {% endif %}
+
+        </div>
+      </div>
+    </template>
+
+  </div>

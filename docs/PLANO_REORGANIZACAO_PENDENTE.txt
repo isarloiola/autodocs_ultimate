@@ -1,0 +1,116 @@
+================================================================================
+         AUTODOCS — PLANO DE REORGANIZACAO E PENDENCIAS PARA CONTINUIDADE
+================================================================================
+Data de referencia: 2026-12-03
+Projeto:            /home/agydev/projetos/apps/autodocs-ultimate
+Porta em producao:  8082 (Gunicorn gthread)
+
+--------------------------------------------------------------------------------
+1. O QUE JA ESTA CONCLUIDO E COMMITADO LOCALMENTE (SEM GIT PUSH)
+--------------------------------------------------------------------------------
+Commits locais em main (ainda nao enviados ao GitHub):
+- fa7a167 | feat: adicionar trilha paralela de entrega digital com assinatura e documento padrao
+- cb38cb0 | chore: fase 0 e 1 - higiene de recursos, requirements, docs arquitetura e check.sh
+- 28ef878 | refactor: fase 2 - modularizar backend em repositories, auth, chat_engine e configuracoes
+
+Resumo do que esta pronto e commitado:
+[x] FASE 0 — Baseline Seguro e Higiene de Recursos:
+    - Backup WAL-safe pre-reorg salvo em:
+      /home/agydev/projetos/backups/autodocs-pre-reorg-20261130_144852/
+    - .gitignore reforcado (*.db-wal, *.db-shm).
+    - requirements.txt atualizado com cachelib, pypdfium2, Pillow e lxml.
+    - Todas as chamadas os.scandir() protegidas por `with` (0 vazamentos).
+    - Limpeza automatica de sessoes expiradas em core/app_factory.py (_limpar_sessoes_expiradas).
+
+[x] FASE 1 — Fundacao AI-Native e Gate de Qualidade:
+    - CLAUDE.md atualizado para a arquitetura real.
+    - docs/ARCHITECTURE.md (camadas, matriz RBAC, tabelas SQLite, fluxos, roadmap).
+    - docs/AI_CONVENTIONS.md (meta ~450 linhas, blueprint fino/service rico, offline-first, Zero Trust).
+    - pyproject.toml (configuracao Ruff).
+    - scripts/check.sh (gate unico: py_compile, os.scandir, higiene Git, Ruff opcional, testes com -W error::ResourceWarning).
+
+[x] FASE 2 — Modularizacao do Backend (100% retrocompativel):
+    - services/database.py (197L fachada) -> services/repositories/:
+      _ctx.py, migrations.py (tabela schema_migrations com versoes 001..004),
+      config_repo.py, entregas_repo.py, entrega_digital_repo.py,
+      lojas_fs_repo.py, chat_repo.py, vendedores_repo.py.
+    - services/auth.py removido -> pacote services/auth/:
+      __init__.py, _ctx.py, rbac.py, users_repo.py, vinculos_repo.py,
+      solicitacoes_repo.py, audit.py.
+    - blueprints/chat_bp.py -> logica extraida para services/chat_engine.py.
+    - blueprints/configuracoes_bp.py (fachada) -> blueprints/configuracoes/:
+      helpers.py, sistema_routes.py, lojas_routes.py, doc_padrao_routes.py.
+    - services/integracoes/__init__.py reservado para integracoes externas (ex.: ERP NBS).
+
+[x] FASE 3 — Frontend Modular, 100% Offline-First e Acessibilidade WCAG 2.1 AA:
+    - static/vendor/alpine.min.js e static/vendor/tailwindcss-play.js servidos localmente.
+    - templates/base.html e relatorio_pendencias.html 100% livres de CDNs/fontes externas; CSP local em core/app_factory.py.
+    - templates/configuracoes.html dividido em 5 partials (_tab_lojas, _tab_doc_padrao, _tab_sistema, _modal_exclusao, _modal_ajuda) + static/js/pages/configuracoes.js.
+    - JS extraido de todas as 13 telas/componentes para static/js/pages/*.js e static/js/core/trocar_senha.js.
+    - static/js/core/api.js criado (apiFetch com CSRF + tratamento 401/403/429).
+    - WCAG 2.1 AA: aria-live="polite" nos toasts, Esc e role="dialog" no modal, :focus-visible, pointer: coarse e prefers-reduced-motion em autodocs.css.
+    - Teste automatico test_fase3_offline_first_anti_cdn_e_templates_modulares em tests/test_assinaturas.py.
+
+--------------------------------------------------------------------------------
+2. O QUE FALTA FAZER DEPOIS (APENAS FASES 4 E 5 + ITENS OPCIONAIS)
+--------------------------------------------------------------------------------
+Observacao: testes automatizados da Fase 3 estao aprovados, mas vale uma
+conferencia visual rapida no navegador/tablet apos usar em producao. Adocao
+progressiva de apiFetch() nas paginas antigas pode ocorrer conforme novas
+edicoes forem feitas.
+
+[ ] FASE 4 — Escalabilidade Operacional e Confiabilidade:
+    1. Fila assincrona leve para tarefas lentas de rede:
+       - Mover envio de e-mail SMTP (com PDF anexo) e submissao de Google Forms
+         para fila em background com retry e registro de status (liberando o tablet
+         imediatamente apos assinatura/confirmacao).
+    2. Suporte a Redis local entre workers Gunicorn:
+       - Documentar e facilitar ativacao de REDIS_URL para unificar sessoes e
+         Rate Limiting (eliminando o aviso in-memory de flask_limiter multi-worker).
+    3. Banco de dados e observabilidade:
+       - Revisar indices compostos em entregas, entregas_digitais,
+         assinaturas_documentos e log_acesso (registrar nova migration 005_* em
+         services/repositories/migrations.py).
+       - Estender /readyz em core/app_factory.py para checar espaco em disco
+         (assinaturas/backups) e disponibilidade de /usr/bin/soffice.
+    4. Validar com ./scripts/check.sh, commitar localmente e recarregar Gunicorn.
+
+[ ] FASE 5 — Suite de Testes Modular, Contratos e Refinamentos Finais:
+    1. Fatiar tests/test_autodocs.py (2.699 linhas) em modulos por dominio com
+       base compartilhada em tests/base_case.py:
+       - test_auth_rbac.py
+       - test_entregas_api.py
+       - test_chat_multiloja.py
+       - test_documentos_office.py
+       - test_lojas_quarentena.py
+       - test_security_zero_trust.py
+       - manter test_assinaturas.py
+    2. Novos testes de contrato:
+       - Matriz RBAC por rota e renderizacao por perfil (anti-CDN ja coberto na Fase 3).
+    3. Refinamento opcional de tamanho de modulos (> 450 linhas na Fase 2):
+       - Fatiar services/chat_engine.py (819L) e services/auth/users_repo.py (704L).
+    4. Rodar ./scripts/check.sh, commitar localmente, recarregar Gunicorn e
+       atualizar /home/agydev/projetos/PROJETOS.txt + PENDENCIAS.md.
+
+--------------------------------------------------------------------------------
+3. COMANDOS RAPIDOS E REGRAS DE SEGURANCA AO RETOMAR
+--------------------------------------------------------------------------------
+# 1. Conferir working tree antes de mexer ou commitar
+cd /home/agydev/projetos/apps/autodocs-ultimate && git status -uall -s
+
+# 2. Gate completo de validacao
+./scripts/check.sh
+
+# 3. Reload seguro do Gunicorn sem derrubar conexoes (NUNCA dar HUP no /bin/sh -c)
+ps -eo pid,ppid,cmd | grep "gunicorn.*8082" | grep -v grep
+kill -HUP <MASTER_PID_PYTHON>
+
+# 4. Healthchecks apos reload
+curl -fsS http://127.0.0.1:8082/healthz && echo ""
+curl -fsS http://127.0.0.1:8082/readyz && echo ""
+
+# 5. Regras inegociaveis:
+# - Nunca versionar *.db*, .env, lojas/*/config.json, logos/templates reais ou flask_session/.
+# - Nunca executar git push sem solicitacao explicita.
+# - Sempre usar backup WAL-safe (sqlite3.Connection.backup) antes de mudancas estruturais no banco.
+================================================================================

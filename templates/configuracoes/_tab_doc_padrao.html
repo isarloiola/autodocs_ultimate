@@ -1,0 +1,308 @@
+{# Partial de configuracoes.html — herda o contexto (pode_* e flags de perfil). #}
+  {% if pode_ver_doc_padrao %}
+  <!-- ══ ABA: Documento Padrão (Global + Personalização por Loja) ═══════ -->
+  <div x-show="aba === 'doc_padrao'" x-cloak>
+    <div class="card mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          <div class="section-title" style="margin-bottom:0;">📄 Editor do Documento Padrão (Entrega Digital)</div>
+          <p class="text-muted text-xs mt-1" style="margin-bottom:0;">
+            Defina o Template Geral usado por todas as lojas e personalize exceções para lojas específicas quando necessário.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select x-model="docPadrao.escopo" @change="trocarEscopoDocPadrao(docPadrao.escopo)" style="min-width:240px;">
+            <option value="GLOBAL">🌐 GLOBAL (Padrão de Todas as Lojas)</option>
+            <template x-for="l in lojas" :key="'dp-opt-' + l.nome">
+              <option :value="l.nome" x-text="'🏪 ' + l.nome + (l.tem_doc_override ? ' (Personalizado)' : ' (Herda Global)')"></option>
+            </template>
+          </select>
+        </div>
+      </div>
+
+      <template x-if="docPadrao.carregando">
+        <div class="text-center text-muted text-sm" style="padding:24px;">
+          <span class="spinner" style="margin-right:8px;"></span>Carregando estrutura do documento...
+        </div>
+      </template>
+
+      <template x-if="!docPadrao.carregando && docPadrao.schema">
+        <div class="space-y-4">
+
+          <!-- Banner de controle de edição quando escopo é GLOBAL -->
+          <template x-if="docPadrao.escopo === 'GLOBAL'">
+            <div class="p-3 rounded flex flex-wrap items-center justify-between gap-3"
+                 :style="docPadrao.editando ? 'background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.4);' : 'background:rgba(212,175,55,0.1); border:1px solid rgba(212,175,55,0.35);'">
+              <div class="text-xs">
+                <template x-if="!docPadrao.editando">
+                  <span>
+                    🔒 O <strong class="text-gold">Template Padrão Geral</strong> está protegido contra alterações acidentais.
+                    {% if pode_gerenciar_doc_padrao %}Clique em <em>Editar Template Geral</em> para modificar.{% endif %}
+                  </span>
+                </template>
+                {% if pode_gerenciar_doc_padrao %}
+                <template x-if="docPadrao.editando">
+                  <span>
+                    ✏️ <strong>Editando Template Padrão Geral</strong> — ao concluir, salve ou clique em <em>Cancelar Edição</em> para descartar alterações.
+                  </span>
+                </template>
+                {% endif %}
+              </div>
+              {% if pode_gerenciar_doc_padrao %}
+              <div class="flex flex-wrap gap-2">
+                <button type="button" x-show="!docPadrao.editando" @click="iniciarEdicaoDocPadrao()" class="btn btn-blue btn-xs">
+                  ✏️ Editar Template Geral
+                </button>
+                <button type="button" x-show="docPadrao.editando" @click="cancelarEdicaoDocPadrao()"
+                        :disabled="docPadrao.salvando" class="btn btn-neutral btn-xs">
+                  ✖ Cancelar Edição
+                </button>
+                <button type="button" x-show="docPadrao.editando" @click="salvarDocPadrao()"
+                        :disabled="docPadrao.salvando" class="btn btn-primary btn-xs">
+                  💾 Salvar Template Geral
+                </button>
+              </div>
+              {% else %}
+              <span class="text-xs px-2 py-0.5 rounded font-medium bg-slate-800 text-slate-300 border border-slate-600">👁️ Somente Leitura</span>
+              {% endif %}
+            </div>
+          </template>
+
+          <!-- Banner de estado de herança e edição quando escopo é uma loja -->
+          <template x-if="docPadrao.escopo !== 'GLOBAL'">
+            <div class="p-3 rounded flex flex-wrap items-center justify-between gap-3"
+                 :style="(docPadrao.usaOverride || docPadrao.editando) ? 'background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.4);' : 'background:rgba(212,175,55,0.1); border:1px solid rgba(212,175,55,0.35);'">
+              <div class="text-xs">
+                <template x-if="!docPadrao.usaOverride && !docPadrao.editando">
+                  <span>
+                    🔗 A loja <strong class="text-gold" x-text="docPadrao.escopo"></strong> está <strong>herdando o Template Geral</strong>.
+                    {% if pode_gerenciar_doc_padrao %}Clique em <em>Personalizar para esta loja</em> para editar itens/textos só dela.{% endif %}
+                  </span>
+                </template>
+                <template x-if="docPadrao.usaOverride && !docPadrao.editando">
+                  <span>
+                    🔒 A loja <strong style="color:#93c5fd;" x-text="docPadrao.escopo"></strong> possui <strong>modelo personalizado</strong> protegido (não afetado por alterações no Global).
+                  </span>
+                </template>
+                {% if pode_gerenciar_doc_padrao %}
+                <template x-if="docPadrao.editando && !docPadrao.usaOverride">
+                  <span>
+                    ✏️ Criando modelo personalizado para <strong style="color:#93c5fd;" x-text="docPadrao.escopo"></strong> — salve ou clique em <em>Cancelar Edição</em> para manter a herança Global.
+                  </span>
+                </template>
+                <template x-if="docPadrao.editando && docPadrao.usaOverride">
+                  <span>
+                    ✏️ Editando modelo personalizado de <strong style="color:#93c5fd;" x-text="docPadrao.escopo"></strong> — salve ou clique em <em>Cancelar Edição</em> para descartar alterações.
+                  </span>
+                </template>
+                {% endif %}
+              </div>
+              {% if pode_gerenciar_doc_padrao %}
+              <div class="flex flex-wrap gap-2">
+                <button type="button" x-show="!docPadrao.usaOverride && !docPadrao.editando" @click="personalizarLojaDoc()" class="btn btn-blue btn-xs">
+                  ✏️ Personalizar para esta loja
+                </button>
+                <button type="button" x-show="docPadrao.usaOverride && !docPadrao.editando" @click="iniciarEdicaoDocPadrao()" class="btn btn-blue btn-xs">
+                  ✏️ Editar Modelo da Loja
+                </button>
+                <button type="button" x-show="docPadrao.editando" @click="cancelarEdicaoDocPadrao()"
+                        :disabled="docPadrao.salvando" class="btn btn-neutral btn-xs">
+                  ✖ Cancelar Edição
+                </button>
+                <button type="button" x-show="docPadrao.editando" @click="salvarDocPadrao()"
+                        :disabled="docPadrao.salvando" class="btn btn-primary btn-xs">
+                  💾 Salvar Modelo
+                </button>
+                <button type="button" x-show="docPadrao.usaOverride" @click="restaurarLojaGlobal()"
+                        :disabled="docPadrao.salvando" class="btn btn-neutral btn-xs">
+                  ↩️ Restaurar Padrão Global
+                </button>
+              </div>
+              {% else %}
+              <span class="text-xs px-2 py-0.5 rounded font-medium bg-slate-800 text-slate-300 border border-slate-600">👁️ Somente Leitura</span>
+              {% endif %}
+            </div>
+          </template>
+
+          <!-- Cabeçalho do documento -->
+          <div class="p-3 rounded border border-slate-700 bg-slate-900/40">
+            <div class="section-title mb-2" style="font-size:13px;">🏷️ Cabeçalho do Documento</div>
+            <div class="form-grid">
+              <div class="form-row">
+                <label>Título Principal</label>
+                <input type="text" x-model="docPadrao.schema.titulo_documento" :disabled="!podeEditarDocAtual()">
+              </div>
+              <div class="form-row">
+                <label>Subtítulo</label>
+                <input type="text" x-model="docPadrao.schema.subtitulo_documento" :disabled="!podeEditarDocAtual()">
+              </div>
+            </div>
+          </div>
+
+          <!-- Grupos e itens do Checklist -->
+          <div class="p-3 rounded border border-slate-700 bg-slate-900/40 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="section-title mb-0" style="font-size:13px;">☑️ Grupos e Itens do Checklist</div>
+              {% if pode_gerenciar_doc_padrao %}
+              <button type="button" x-show="podeEditarDocAtual()" @click="adicionarGrupoChecklist()" class="btn btn-neutral btn-xs">
+                ＋ Novo Grupo
+              </button>
+              {% endif %}
+            </div>
+            <p class="text-muted text-xs" style="margin:0;">
+              Dica: use <code>{% raw %}{{ app_name }}{% endraw %}</code> em itens ligados ao aplicativo da marca e marque <strong>Só c/ App</strong> — lojas sem aplicativo ocultam o item automaticamente.
+            </p>
+
+            <template x-for="(grp, gi) in docPadrao.schema.checklist_grupos" :key="'grp-' + gi">
+              <div class="p-3 rounded border border-slate-700/80 bg-slate-950/50 space-y-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <input type="text" x-model="grp.titulo" :disabled="!podeEditarDocAtual()"
+                         class="flex-1 font-bold text-gold" placeholder="Título do grupo...">
+                  {% if pode_gerenciar_doc_padrao %}
+                  <button type="button" x-show="podeEditarDocAtual()" @click="adicionarItemChecklist(gi)" class="btn btn-neutral btn-xs">＋ Item</button>
+                  <button type="button" x-show="podeEditarDocAtual() && docPadrao.schema.checklist_grupos.length > 1"
+                          @click="removerGrupoChecklist(gi)" class="btn btn-danger btn-xs" title="Remover grupo">🗑️</button>
+                  {% endif %}
+                </div>
+
+                <div class="space-y-2 mt-2">
+                  <template x-for="(it, ii) in grp.itens" :key="'it-' + gi + '-' + ii">
+                    <div class="flex flex-wrap items-center gap-2 p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+                      <input type="text" x-model="it.label" :disabled="!podeEditarDocAtual()"
+                             style="flex:1; min-width:240px;" placeholder="Descrição do item...">
+                      <label class="flex items-center gap-1 text-xs cursor-pointer" style="text-transform:none;">
+                        <input type="checkbox" x-model="it.ativo" :disabled="!podeEditarDocAtual()"> Ativo
+                      </label>
+                      <label class="flex items-center gap-1 text-xs cursor-pointer" style="text-transform:none;" title="Pré-marcado ao clicar em Marcar Padrão OK">
+                        <input type="checkbox" x-model="it.padrao_ok" :disabled="!podeEditarDocAtual()"> Padrão OK
+                      </label>
+                      <label class="flex items-center gap-1 text-xs cursor-pointer" style="text-transform:none;" title="Exibir apenas em lojas com aplicativo ativado">
+                        <input type="checkbox" x-model="it.requer_app" :disabled="!podeEditarDocAtual()"> Só c/ App
+                      </label>
+                      {% if pode_gerenciar_doc_padrao %}
+                      <div class="flex gap-1" x-show="podeEditarDocAtual()">
+                        <button type="button" @click="moverItemChecklist(gi, ii, -1)" :disabled="ii === 0" class="btn btn-neutral btn-xs" title="Subir">↑</button>
+                        <button type="button" @click="moverItemChecklist(gi, ii, 1)" :disabled="ii === grp.itens.length - 1" class="btn btn-neutral btn-xs" title="Descer">↓</button>
+                        <button type="button" @click="removerItemChecklist(gi, ii)" class="btn btn-danger btn-xs" title="Remover item">✕</button>
+                      </div>
+                      {% endif %}
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          <!-- Pesquisa de Satisfação -->
+          <div class="p-3 rounded border border-slate-700 bg-slate-900/40 space-y-3">
+            <div class="section-title mb-0" style="font-size:13px;">⭐ Pesquisa de Satisfação Padrão</div>
+
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-gold">Notas (1 a 5 ou 1 a 10)</span>
+              {% if pode_gerenciar_doc_padrao %}
+              <button type="button" x-show="podeEditarDocAtual()" @click="adicionarNotaPesquisa()" class="btn btn-neutral btn-xs">＋ Nota</button>
+              {% endif %}
+            </div>
+            <div class="space-y-2">
+              <template x-for="(n, ni) in docPadrao.schema.pesquisa_notas" :key="'pn-' + ni">
+                <div class="flex flex-wrap items-center gap-2 p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+                  <input type="text" x-model="n.label" :disabled="!podeEditarDocAtual()" style="flex:1; min-width:220px;">
+                  <select x-model.number="n.escala_max" :disabled="!podeEditarDocAtual()" style="width:110px;">
+                    <option :value="10">Nota 1–10</option>
+                    <option :value="5">Nota 1–5</option>
+                  </select>
+                  <label class="flex items-center gap-1 text-xs cursor-pointer" style="text-transform:none;">
+                    <input type="checkbox" x-model="n.ativo" :disabled="!podeEditarDocAtual()"> Ativa
+                  </label>
+                  {% if pode_gerenciar_doc_padrao %}
+                  <button type="button" x-show="podeEditarDocAtual()" @click="docPadrao.schema.pesquisa_notas.splice(ni, 1)" class="btn btn-danger btn-xs">✕</button>
+                  {% endif %}
+                </div>
+              </template>
+            </div>
+
+            <div class="flex items-center justify-between pt-2">
+              <span class="text-xs font-bold text-gold">Perguntas SIM / NÃO</span>
+              {% if pode_gerenciar_doc_padrao %}
+              <button type="button" x-show="podeEditarDocAtual()" @click="adicionarPerguntaPesquisa()" class="btn btn-neutral btn-xs">＋ Pergunta</button>
+              {% endif %}
+            </div>
+            <div class="space-y-2">
+              <template x-for="(p, pi) in docPadrao.schema.pesquisa_perguntas" :key="'pp-' + pi">
+                <div class="flex flex-wrap items-center gap-2 p-2 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
+                  <input type="text" x-model="p.label" :disabled="!podeEditarDocAtual()" style="flex:1; min-width:220px;">
+                  <label class="flex items-center gap-1 text-xs cursor-pointer" style="text-transform:none;">
+                    <input type="checkbox" x-model="p.ativo" :disabled="!podeEditarDocAtual()"> Ativa
+                  </label>
+                  {% if pode_gerenciar_doc_padrao %}
+                  <button type="button" x-show="podeEditarDocAtual()" @click="docPadrao.schema.pesquisa_perguntas.splice(pi, 1)" class="btn btn-danger btn-xs">✕</button>
+                  {% endif %}
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <!-- Cláusulas Legais -->
+          <div class="p-3 rounded border border-slate-700 bg-slate-900/40 space-y-3">
+            <div class="section-title mb-0" style="font-size:13px;">⚖️ Cláusulas e Termos Legais</div>
+            <div class="form-row">
+              <label>Emplacamento — Opção 1 (Veículo Emplacado)</label>
+              <textarea x-model="docPadrao.schema.clausulas.emplacamento_opcoes.emplacado" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Emplacamento — Opção 2 (Conta Própria)</label>
+              <textarea x-model="docPadrao.schema.clausulas.emplacamento_opcoes.conta_propria" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Emplacamento — Opção 3 (Voltará para Emplacar)</label>
+              <textarea x-model="docPadrao.schema.clausulas.emplacamento_opcoes.voltara" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Aviso Legal de Emplacamento (CTB)</label>
+              <textarea x-model="docPadrao.schema.clausulas.emplacamento_aviso_ctb" rows="3" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Declaração de Recebimento e Vistoria</label>
+              <textarea x-model="docPadrao.schema.clausulas.declaracao_recebimento" rows="3" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Cláusula Padrão de Revisão &amp; Garantia (quando a loja não define regra própria)</label>
+              <textarea x-model="docPadrao.schema.clausulas.clausula_revisao_padrao" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Cláusula LGPD</label>
+              <textarea x-model="docPadrao.schema.clausulas.clausula_lgpd" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+            <div class="form-row">
+              <label>Autorização de Uso de Imagem/Vídeo</label>
+              <textarea x-model="docPadrao.schema.clausulas.texto_uso_imagem" rows="2" :disabled="!podeEditarDocAtual()"></textarea>
+            </div>
+          </div>
+
+          {% if pode_gerenciar_doc_padrao %}
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <div>
+              <button type="button" x-show="docPadrao.escopo === 'GLOBAL'" @click="resetarDocPadraoGlobal()"
+                      :disabled="docPadrao.salvando" class="btn btn-neutral btn-sm">
+                ↺ Restaurar Padrão de Fábrica
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2" x-show="podeEditarDocAtual()">
+              <button type="button" @click="cancelarEdicaoDocPadrao()"
+                      :disabled="docPadrao.salvando" class="btn btn-neutral">
+                ✖ Cancelar Edição
+              </button>
+              <button type="button" @click="salvarDocPadrao()"
+                      :disabled="docPadrao.salvando" class="btn btn-primary">
+                <span x-show="docPadrao.salvando" class="spinner"></span>
+                <span x-text="docPadrao.salvando ? 'Salvando...' : (docPadrao.escopo === 'GLOBAL' ? '💾 Salvar Template Geral' : '💾 Salvar Modelo da Loja ' + docPadrao.escopo)"></span>
+              </button>
+            </div>
+          </div>
+          {% endif %}
+
+        </div>
+      </template>
+    </div>
+  </div>
+  {% endif %}

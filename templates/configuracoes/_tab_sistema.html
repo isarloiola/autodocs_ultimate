@@ -1,0 +1,150 @@
+{# Partial de configuracoes.html — herda o contexto (pode_* e flags de perfil). #}
+  {% if pode_sistema_backups %}
+  <!-- ══ ABA: Sistema & Backups (Somente Admin Principal) ════════════════ -->
+  <div x-show="aba === 'sistema'" x-cloak>
+
+    <!-- Backups do Banco de Dados -->
+    <div class="card mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div class="section-title" style="margin-bottom:0;">💾 Backups do Banco de Dados</div>
+        <div class="flex gap-2">
+          <button type="button" @click="carregarBackups()" class="btn btn-neutral btn-sm">↺ Atualizar</button>
+          <button type="button" @click="executarBackup()" :disabled="fazendoBackup" class="btn btn-primary btn-sm">
+            <span x-show="fazendoBackup" class="spinner"></span>
+            <span x-text="fazendoBackup ? 'Gerando Backup...' : '💾 Fazer Backup Agora'"></span>
+          </button>
+        </div>
+      </div>
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Arquivo</th>
+              <th>Tamanho</th>
+              <th>Modificado em</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-if="backups.length === 0">
+              <tr>
+                <td colspan="3" class="text-center text-muted" style="padding:18px;">
+                  Nenhum backup encontrado.
+                </td>
+              </tr>
+            </template>
+            <template x-for="b in backups" :key="b.nome">
+              <tr>
+                <td class="font-mono text-xs" x-text="b.nome"></td>
+                <td class="text-muted text-xs" x-text="formatarTamanho(b.tamanho)"></td>
+                <td class="text-muted text-xs" x-text="b.modificado_em"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Lojas em Quarentena (Excluídas) -->
+    <div class="card mb-4">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          <div class="section-title" style="margin-bottom:0;">♻️ Lojas em Quarentena (Excluídas)</div>
+          <p class="text-muted text-xs mt-1" style="margin-bottom:0;">
+            Pacotes completos de lojas arquivadas com modelos, templates e configurações para restauração imediata.
+          </p>
+        </div>
+        <button type="button" @click="carregarQuarentena()" class="btn btn-neutral btn-sm">↺ Atualizar</button>
+      </div>
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Loja</th>
+              <th>Excluída em</th>
+              <th>Responsável</th>
+              <th>Conteúdo</th>
+              <th>Tamanho</th>
+              <th class="text-center">Ação</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-if="quarentena.length === 0">
+              <tr>
+                <td colspan="6" class="text-center text-muted" style="padding:18px;">
+                  Nenhuma loja em quarentena.
+                </td>
+              </tr>
+            </template>
+            <template x-for="q in quarentena" :key="q.arquivo">
+              <tr>
+                <td>
+                  <div class="font-bold text-gold" x-text="q.loja"></div>
+                  <div class="font-mono text-muted" style="font-size:10px;" x-text="q.arquivo"></div>
+                </td>
+                <td class="text-muted text-xs" x-text="q.excluida_em"></td>
+                <td class="text-xs" x-text="q.excluida_por"></td>
+                <td class="text-muted text-xs" x-text="q.modelos_qtd + ' modelo(s), ' + q.templates_qtd + ' template(s)'"></td>
+                <td class="text-muted text-xs" x-text="formatarTamanho(q.tamanho)"></td>
+                <td class="text-center">
+                  <button type="button"
+                          @click="restaurarLojaQuarentena(q)"
+                          :disabled="restaurandoArquivo === q.arquivo"
+                          class="btn btn-primary btn-xs">
+                    <span x-show="restaurandoArquivo === q.arquivo" class="spinner"></span>
+                    <span x-text="restaurandoArquivo === q.arquivo ? 'Restaurando...' : '♻️ Restaurar Loja'"></span>
+                  </button>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Fallback SMTP Global (Avançado — Recolhido) -->
+    <div class="card">
+      <details>
+        <summary class="cursor-pointer font-bold text-gold text-sm">
+          📧 Avançado: SMTP Padrão de Fallback (Opcional)
+        </summary>
+        <p class="text-muted text-xs mt-2 mb-3">
+          Usado apenas caso alguma filial não possua SMTP próprio configurado nos parâmetros da loja.
+        </p>
+        <div class="form-grid mb-4" style="max-width:700px;">
+          <div class="form-row">
+            <label>Servidor SMTP</label>
+            <input type="text" x-model="form.smtp_host" placeholder="smtp.gmail.com">
+          </div>
+          <div class="form-row">
+            <label>Porta</label>
+            <input type="number" x-model="form.smtp_port" placeholder="587">
+          </div>
+          <div class="form-row">
+            <label>Usuário / E-mail remetente</label>
+            <input type="email" x-model="form.smtp_user" placeholder="noreply@empresa.com">
+          </div>
+          <div class="form-row">
+            <label>Senha do SMTP</label>
+            <input type="password" x-model="form.smtp_pass"
+                   :placeholder="smtpPassDefinida ? '•••••••• (salva — deixe em branco para manter)' : '••••••••'">
+          </div>
+          <div class="form-row col-span-2">
+            <label>Nome / E-mail do remetente (From)</label>
+            <input type="text" x-model="form.smtp_from" placeholder="AutoDocs">
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-3">
+          <button type="button" @click="salvarSmtpFallback()" :disabled="salvando" class="btn btn-primary btn-sm">
+            <span x-show="salvando" class="spinner"></span>
+            <span x-text="salvando ? 'Salvando...' : '✔ Salvar Fallback SMTP'"></span>
+          </button>
+          <button type="button" @click="testarSmtp()" :disabled="testandoSmtp" class="btn btn-gold btn-sm">
+            <span x-show="testandoSmtp" class="spinner"></span>
+            <span x-text="testandoSmtp ? 'Testando SMTP...' : '🔌 Testar SMTP Padrão'"></span>
+          </button>
+        </div>
+      </details>
+    </div>
+
+  </div>
+  {% endif %}

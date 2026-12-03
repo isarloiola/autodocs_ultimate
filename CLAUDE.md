@@ -54,7 +54,12 @@ curl -fsS http://127.0.0.1:8082/readyz && echo ""
   - `pdf_extractor.py`, `nfe_xml_extractor.py`, `html_report.py`, `contacts_db.py`, `email_sender.py`, `forms_sender.py`, `whatsapp_sender.py`.
 - **`blueprints/`** — camada HTTP/API fina:
   - `api_v1_bp.py` (`/api/v1/*`, OpenAPI), `assinaturas_bp.py` (`/entrega-digital/*`), `auth_bp.py`, `chat_bp.py` (delega para `chat_engine.py`), `configuracoes/` (`sistema_routes.py`, `lojas_routes.py`, `doc_padrao_routes.py`, `helpers.py` com fachada em `configuracoes_bp.py`), `confirmacoes_bp.py`, `contatos_bp.py`, `dashboard_bp.py`, `docs_bp.py`, `entregas_bp.py`, `solicitacoes_bp.py`, `usuarios_bp.py`.
-- **`tests/`** — `test_autodocs.py` (core, segurança, multi-loja, LibreOffice, NF-e, quarentena) e `test_assinaturas.py` (Entrega Digital, Documento Padrão, logos, regras 3 níveis e sessões).
+- **`templates/` & `static/`** — Frontend 100% local (sem CDNs externas) & WCAG 2.1 AA:
+  - `static/vendor/`: `alpine.min.js` e `tailwindcss-play.js` servidos localmente.
+  - `static/js/core/`: `api.js` (`apiFetch` centralizado) e `trocar_senha.js`.
+  - `static/js/pages/`: scripts extraídos por página (`configuracoes.js`, `dashboard.js`, `chat.js`, `entregues.js`, `contatos.js`, `pendencias.js`, `revisoes.js`, `solicitacoes.js`, `usuarios.js`, `solicitacoes_cadastro.js`, `login.js`, `cadastrar.js`, `forcar_trocar_senha.js`).
+  - `templates/configuracoes/`: partials modulares por aba/modal (`_tab_lojas.html`, `_tab_doc_padrao.html`, `_tab_sistema.html`, `_modal_exclusao.html`, `_modal_ajuda.html`).
+- **`tests/`** — `test_autodocs.py` (core, segurança, multi-loja, LibreOffice, NF-e, quarentena) e `test_assinaturas.py` (Entrega Digital, Documento Padrão, logos, regras 3 níveis, sessões, `schema_migrations` e contrato offline-first anti-CDN).
 
 ---
 
