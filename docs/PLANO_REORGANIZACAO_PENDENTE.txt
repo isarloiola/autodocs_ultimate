@@ -6,12 +6,15 @@ Projeto:            /home/agydev/projetos/apps/autodocs-ultimate
 Porta em producao:  8082 (Gunicorn gthread)
 
 --------------------------------------------------------------------------------
-1. O QUE JA ESTA CONCLUIDO E COMMITADO LOCALMENTE (SEM GIT PUSH)
+1. STATUS DA REORGANIZACAO ARQUITETURAL (FASES 0 A 5 CONCLUIDAS EM 2026-12-03)
 --------------------------------------------------------------------------------
-Commits locais em main (ainda nao enviados ao GitHub):
+Commits locais em main (prontos localmente; sem git push automatico):
 - fa7a167 | feat: adicionar trilha paralela de entrega digital com assinatura e documento padrao
 - cb38cb0 | chore: fase 0 e 1 - higiene de recursos, requirements, docs arquitetura e check.sh
 - 28ef878 | refactor: fase 2 - modularizar backend em repositories, auth, chat_engine e configuracoes
+- ddde0e3 | refactor: fase 3 - frontend modular, offline-first sem CDNs e acessibilidade WCAG
+- 9ed3cf2 | feat: fase 4 - fila assincrona leve, indices compostos, readyz estendido e suporte redis
+- Fase 5  | refactor: fase 5 - modularizar suite de testes por dominio e contratos RBAC
 
 Resumo do que esta pronto e commitado:
 [x] FASE 0 — Baseline Seguro e Higiene de Recursos:
@@ -52,45 +55,34 @@ Resumo do que esta pronto e commitado:
     - Teste automatico test_fase3_offline_first_anti_cdn_e_templates_modulares em tests/test_assinaturas.py.
 
 --------------------------------------------------------------------------------
-2. O QUE FALTA FAZER DEPOIS (APENAS FASES 4 E 5 + ITENS OPCIONAIS)
+2. CONCLUSAO DAS FASES 4 E 5
 --------------------------------------------------------------------------------
-Observacao: testes automatizados da Fase 3 estao aprovados, mas vale uma
-conferencia visual rapida no navegador/tablet apos usar em producao. Adocao
-progressiva de apiFetch() nas paginas antigas pode ocorrer conforme novas
-edicoes forem feitas.
-
-[ ] FASE 4 — Escalabilidade Operacional e Confiabilidade:
-    1. Fila assincrona leve para tarefas lentas de rede:
-       - Mover envio de e-mail SMTP (com PDF anexo) e submissao de Google Forms
-         para fila em background com retry e registro de status (liberando o tablet
-         imediatamente apos assinatura/confirmacao).
+[x] FASE 4 — Escalabilidade Operacional e Confiabilidade:
+    1. Fila assincrona leve para tarefas lentas de rede (services/task_queue.py):
+       - Tabela background_jobs compartilhada entre workers Gunicorn e endpoints
+         GET /api/v1/jobs e GET /api/v1/jobs/<job_id> (com Anti-IDOR e OpenAPI).
+       - Suporte assincrono opcional (?async=1 / assincrono: true -> HTTP 202) no
+         envio de e-mail da Entrega Digital (tablet), Confirmacoes e Google Forms.
     2. Suporte a Redis local entre workers Gunicorn:
-       - Documentar e facilitar ativacao de REDIS_URL para unificar sessoes e
-         Rate Limiting (eliminando o aviso in-memory de flask_limiter multi-worker).
+       - core/config.py com resolver_config_redis() (ping + fallback seguro para
+         cachelib/memory://) e instrucoes documentadas em env.example.
     3. Banco de dados e observabilidade:
-       - Revisar indices compostos em entregas, entregas_digitais,
-         assinaturas_documentos e log_acesso (registrar nova migration 005_* em
-         services/repositories/migrations.py).
-       - Estender /readyz em core/app_factory.py para checar espaco em disco
-         (assinaturas/backups) e disponibilidade de /usr/bin/soffice.
-    4. Validar com ./scripts/check.sh, commitar localmente e recarregar Gunicorn.
+       - Migration 005_indices_compostos_e_jobs em services/repositories/migrations.py
+         (7 indices compostos em entregas, digitais, assinaturas, log_acesso e jobs).
+       - core/health.py estendendo /readyz e /api/v1/readyz (SQLite, soffice, disco).
 
-[ ] FASE 5 — Suite de Testes Modular, Contratos e Refinamentos Finais:
-    1. Fatiar tests/test_autodocs.py (2.699 linhas) em modulos por dominio com
-       base compartilhada em tests/base_case.py:
-       - test_auth_rbac.py
+[x] FASE 5 — Suite de Testes Modular e Contratos RBAC:
+    1. Classe base isolada em tests/base_case.py (reset de limiter + paths temporarios).
+    2. Monolito tests/test_autodocs.py decomposto por dominio sem perdas:
+       - test_auth_rbac.py (inclui matriz de contrato RBAC dos 6 perfis)
        - test_entregas_api.py
        - test_chat_multiloja.py
        - test_documentos_office.py
        - test_lojas_quarentena.py
        - test_security_zero_trust.py
-       - manter test_assinaturas.py
-    2. Novos testes de contrato:
-       - Matriz RBAC por rota e renderizacao por perfil (anti-CDN ja coberto na Fase 3).
-    3. Refinamento opcional de tamanho de modulos (> 450 linhas na Fase 2):
-       - Fatiar services/chat_engine.py (819L) e services/auth/users_repo.py (704L).
-    4. Rodar ./scripts/check.sh, commitar localmente, recarregar Gunicorn e
-       atualizar /home/agydev/projetos/PROJETOS.txt + PENDENCIAS.md.
+       - test_operacao_fase4.py + test_assinaturas.py
+    3. Observacao de evolucao continua: adocao progressiva de apiFetch() e eventual
+       fatiamento adicional de chat_engine.py/users_repo.py podem ser feitos sob demanda.
 
 --------------------------------------------------------------------------------
 3. COMANDOS RAPIDOS E REGRAS DE SEGURANCA AO RETOMAR

@@ -30,7 +30,7 @@ Documento vivo da arquitetura do **AutoDocs** (`apps/autodocs-ultimate`). Reflet
           ├── auth/ (rbac, users_repo, vinculos_repo, solicitacoes_repo, audit)
           ├── repositories/ (migrations, config, entregas, entrega_digital,
           │                  lojas_fs, chat, vendedores; fachada em database.py)
-          ├── chat_engine.py + contacts_db.py
+          ├── chat_engine.py + task_queue.py + contacts_db.py
           ├── Documentos Office & Entrega Digital
           │     (word_generator.py, documento_padrao.py, assinatura_service.py,
           │      pdf_extractor.py, nfe_xml_extractor.py, html_report.py)
@@ -39,7 +39,7 @@ Documento vivo da arquitetura do **AutoDocs** (`apps/autodocs-ultimate`). Reflet
                     ▼
         core/ (Infraestrutura Pura) & Armazenamento Local
           ├── db.py (WAL), paths.py (anti-traversal), security.py (Anti-IDOR)
-          ├── libreoffice.py (soffice + flock), checklist_padrao.py
+          ├── health.py (/readyz), libreoffice.py (soffice + flock), checklist_padrao.py
           └── data/entregas.db | data/config.db | data/assinaturas/ | lojas/
 ```
 
@@ -51,12 +51,12 @@ Documento vivo da arquitetura do **AutoDocs** (`apps/autodocs-ultimate`). Reflet
 - **`gunicorn.conf.py`**: worker class `gthread`, workers calculados por CPU (`min(4, max(2, cpu))`, padrão `WEB_CONCURRENCY`), `6` threads por worker, `timeout = 90`, `max_requests = 1000`.
 - **Healthchecks**:
   - `GET /healthz`: liveness (`{"status": "alive"}`).
-  - `GET /readyz`: readiness verificando consulta `SELECT 1` em `entregas.db`.
-- **Cache de sessões (`flask_session/`)**: no boot de cada worker em modo `cachelib`, `_limpar_sessoes_expiradas()` limpa arquivos com idade superior a `PERMANENT_SESSION_LIFETIME + 300s`.
+  - `GET /readyz` e `GET /api/v1/readyz` (`core/health.py`): readiness verificando SQLite (`SELECT 1`), disponibilidade de `soffice`, espaço livre em disco (`AUTODOCS_MIN_DISK_MB`, padrão `100 MB`) e backend de sessão ativo (`cachelib` ou `redis`).
+- **Cache de sessões (`flask_session/`) e Redis opcional**: no boot de cada worker em modo `cachelib`, `_limpar_sessoes_expiradas()` limpa arquivos com idade superior a `PERMANENT_SESSION_LIFETIME + 300s`. Com `REDIS_URL` configurado e ativo (`resolver_config_redis()` em `core/config.py`), sessões e Rate Limiting ficam unificados entre todos os workers, com fallback seguro para `cachelib`/`memory://` se o Redis estiver indisponível.
 
 ---
 
-## 3. Hierarquia RBAC e Permissões (`services/auth.py`)
+## 3. Hierarquia RBAC e Permissões (`services/auth/`)
 
 Ordem crescente definida em `HIERARQUIA`:
 `vendedor` → `acessorio` → `consultor` → `entrega-tecnica` → `admin-operacional` → `admin`
@@ -90,7 +90,8 @@ Regras adicionais aplicadas em [`core/security.py`](../core/security.py):
 - **`assinaturas_documentos`**: trilha imutável append-only dos PDFs gerados (`termo_assinado`, `complemento`, `dossie_completo`) com protocolo e `sha256`.
 - **`assinaturas_usuarios`**: assinatura reutilizável do entregador técnico.
 - **`log_alteracoes`**, **`log_acesso`**: trilhas de auditoria operacional e autenticação.
-- **`schema_migrations`**: registro idempotente das versões de schema aplicadas (`001` a `004`).
+- **`background_jobs`**: estado das tarefas assíncronas leves (`services/task_queue.py`) compartilhado entre workers (`GET /api/v1/jobs*`).
+- **`schema_migrations`**: registro idempotente das versões de schema aplicadas (`001` a `005`).
 
 ### 4.2 Banco de Configurações (`data/config.db`) e Sistema de Arquivos
 - Tabela `configuracoes(chave, valor)`:
@@ -130,5 +131,5 @@ Regras adicionais aplicadas em [`core/security.py`](../core/security.py):
 - **Fase 1 (Concluída):** Documentação viva (`CLAUDE.md`, `docs/ARCHITECTURE.md`, `docs/AI_CONVENTIONS.md`), `pyproject.toml` (Ruff) e gate `./scripts/check.sh`.
 - **Fase 2 (Concluída):** Modularização do backend (`services/database.py` → `services/repositories/` com `schema_migrations`, `services/auth.py` → `services/auth/`, extração de `services/chat_engine.py`, pacote `blueprints/configuracoes/` e namespace `services/integracoes/`).
 - **Fase 3 (Concluída):** Modularização do frontend (`templates/configuracoes.html` em 5 partials + `static/js/pages/*`, `templates/dashboard.html` → `static/js/pages/dashboard.js`, `templates/base.html` → `static/js/core/trocar_senha.js`), wrapper `static/js/core/api.js`, substituição de CDNs externas por `static/vendor/` (CSP 100% local) e melhorias WCAG 2.1 AA (`:focus-visible`, `aria-live="polite"`, `Esc` em modal e `prefers-reduced-motion`).
-- **Fase 4 (Planejada):** Fila leve assíncrona para e-mail/Forms, suporte simplificado a Redis multi-worker, revisão de índices compostos e observabilidade estendida em `/readyz`.
-- **Fase 5 (Planejada):** Decomposição de `tests/test_autodocs.py` por domínio + testes de contrato RBAC e verificação automática anti-CDN.
+- **Fase 4 (Concluída):** Fila assíncrona leve (`services/task_queue.py` + `background_jobs` + `/api/v1/jobs*`), envio opcional não bloqueante em e-mails/Google Forms (`?async=1` / `assincrono: true`), fallback seguro de `REDIS_URL` (`core/config.py`), migration `005_indices_compostos_e_jobs` e `/readyz` estendido (`core/health.py`).
+- **Fase 5 (Concluída):** Decomposição de `tests/test_autodocs.py` por domínio sobre `tests/base_case.py` (`test_auth_rbac.py`, `test_entregas_api.py`, `test_chat_multiloja.py`, `test_documentos_office.py`, `test_lojas_quarentena.py`, `test_security_zero_trust.py`, `test_operacao_fase4.py`, `test_assinaturas.py`) + matriz de contrato RBAC cobrindo todos os 6 perfis.
