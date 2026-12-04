@@ -1,19 +1,18 @@
 # LINUX_SETUP.md — Guia de Implantação do AutoDocs em Servidor Linux
 
-> **Instrução para o Antigravity (Linux):**
-> Leia este arquivo do início ao fim e execute todas as etapas de configuração, instalação de dependências de sistema (LibreOffice, fontes, Python, Redis opcional), criação do `.env`, validação de testes e configuração do serviço `systemd` (Gunicorn) no servidor Linux atual.
+> Guia completo de implantação do **AutoDocs** em servidores Linux (Ubuntu/Debian) com LibreOffice Headless, Gunicorn multi-worker, Redis opcional e proxy reverso Nginx.
 
 ---
 
 ## 1. Pré-requisitos do Sistema Operacional (Ubuntu / Debian)
 
-Atualize os pacotes e instale Python 3.12+, **LibreOffice** (necessário para `/docs/imprimir/*`) e **fontes compatíveis com Windows** (essencial para preservar o alinhamento das caixas de texto dos `.docx` ao converter para PDF):
+Atualize os pacotes e instale Python 3.12+, **LibreOffice** (necessário para `/docs/imprimir/*` com suporte a Writer `.docx`/`.odt` e Calc `.ods`/`.xlsx`) e **fontes compatíveis com Windows** (essencial para preservar o alinhamento das caixas de texto dos documentos ao converter para PDF):
 
 ```bash
 sudo apt update
 sudo apt install -y \
   python3 python3-venv python3-pip \
-  libreoffice libreoffice-writer \
+  libreoffice libreoffice-writer libreoffice-calc \
   fonts-liberation fonts-dejavu-core fontconfig
 ```
 
@@ -63,6 +62,7 @@ Verifique os campos no `.env`:
 - `TRUSTED_PROXIES=1` (se usar Nginx/Caddy na frente)
 - `SESSION_COOKIE_SECURE=true` (**apenas** se estiver usando HTTPS no Nginx/Caddy; mantenha `false` se for HTTP na rede local)
 - `REDIS_URL=redis://localhost:6379/0` (opcional, recomendado para multi-worker)
+- `AUTODOCS_ADMIN_DEFAULT_PASSWORD` *(recomendado em produção)*: defina uma senha inicial forte antes do primeiro boot para evitar a senha padrão de desenvolvimento (`admin123`)
 
 ---
 
@@ -91,15 +91,17 @@ mkdir -p data logs backups flask_session lojas
 - **Se estiver migrando dados existentes do Windows**, copie para o servidor Linux:
   - `data/entregas.db` e `data/config.db`
   - `lojas/*/config.json` (não versionados no Git por segurança)
-- **Se for instalação nova**, o próprio sistema cria `data/entregas.db` e `data/config.db` automaticamente na primeira inicialização (usuário inicial `admin` / `admin123` — altere imediatamente no primeiro login).
+- **Se for instalação nova**, o próprio sistema cria `data/entregas.db` e `data/config.db` automaticamente na primeira inicialização (usuário inicial `admin`, usando `AUTODOCS_ADMIN_DEFAULT_PASSWORD` se configurada no `.env`, ou `admin123` em desenvolvimento — **a troca imediata no primeiro login é obrigatória**).
 
 ---
 
 ## 6. Validação Obrigatória (Testes + Healthchecks)
 
-Antes de colocar em produção, execute os testes automatizados e verifique o boot do Gunicorn:
+Antes de colocar em produção, execute o gate completo de qualidade (`./scripts/check.sh`: compilação, verificações estáticas, higiene Git anti-vazamento e suíte de testes com `-W error::ResourceWarning`) e verifique o boot do Gunicorn:
 
 ```bash
+./scripts/check.sh
+# ou diretamente via unittest:
 source .venv/bin/activate
 python -m unittest discover -s tests -v
 ```

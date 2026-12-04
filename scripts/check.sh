@@ -34,9 +34,9 @@ if violacoes:
 print("    OK (0 chamadas os.scandir sem 'with')")
 PY
 
-echo "==> [3/5] Verificação de higiene Git (sem arquivos sensíveis rastreados)"
+echo "==> [3/5] Verificação de higiene Git (sem arquivos sensíveis ou vazamentos)"
 "$PYTHON_BIN" - <<'PY'
-import fnmatch, subprocess, sys
+import fnmatch, os, re, subprocess, sys
 
 try:
     tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
@@ -57,7 +57,7 @@ bloqueados = [
     "flask_session/*",
     "backups/*",
 ]
-excecoes = {".env.example", "env.example", "lojas/.gitkeep"}
+excecoes = {".env.example", "env.example", "lojas/.gitkeep", "data/.gitkeep"}
 
 achados = []
 for f in tracked:
@@ -71,7 +71,46 @@ if achados:
     for a in achados:
         print("  -", a, file=sys.stderr)
     sys.exit(1)
-print(f"    OK ({len(tracked)} arquivos rastreados, 0 sensíveis)")
+
+EXTENSOES_BINARIAS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf",
+    ".woff", ".woff2", ".ttf", ".eot", ".zip", ".docx", ".odt", ".ods", ".xlsx",
+}
+PADROES_PROIBIDOS = [
+    ("caminho local absoluto", re.compile(r"(/home/|/Users/|C:\\Users\\)")),
+    ("chave privada", re.compile(r"-----BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
+    ("IP privado 192.168.x.x", re.compile(r"(?<![0-9.])192\.168\.\d+\.\d+(?![0-9.])")),
+    ("IP privado 172.16-31.x.x", re.compile(r"(?<![0-9.])172\.(1[6-9]|2\d|3[01])\.\d+\.\d+(?![0-9.])")),
+    ("ID real do Google Forms", re.compile(r"docs\.google\.com/forms/d/e/[A-Za-z0-9_-]{25,}")),
+]
+REGEX_IP_10 = re.compile(r"(?<![0-9.])10\.\d+\.\d+\.\d+(?![0-9.])")
+
+vazamentos = []
+for f in tracked:
+    if f == "scripts/check.sh" or f.startswith("static/vendor/"):
+        continue
+    _, ext = os.path.splitext(f.lower())
+    if ext in EXTENSOES_BINARIAS or not os.path.isfile(f):
+        continue
+    with open(f, "rb") as raw_fh:
+        raw = raw_fh.read()
+    if b"\x00" in raw:
+        continue
+    texto = raw.decode("utf-8", errors="ignore")
+    for lineno, linha in enumerate(texto.splitlines(), 1):
+        for desc, pat in PADROES_PROIBIDOS:
+            if pat.search(linha):
+                vazamentos.append(f"{f}:{lineno}: [{desc}] {linha.strip()[:120]}")
+        if not f.startswith("tests/") and REGEX_IP_10.search(linha):
+            vazamentos.append(f"{f}:{lineno}: [IP privado 10.x.x.x] {linha.strip()[:120]}")
+
+if vazamentos:
+    print("ERRO: possíveis dados internos/sensíveis detectados em arquivos rastreados:", file=sys.stderr)
+    for v in vazamentos:
+        print("  -", v, file=sys.stderr)
+    sys.exit(1)
+
+print(f"    OK ({len(tracked)} arquivos rastreados, 0 arquivos sensíveis e 0 vazamentos de conteúdo)")
 PY
 
 echo "==> [4/5] Lint estático (Ruff)"

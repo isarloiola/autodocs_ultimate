@@ -49,7 +49,7 @@ curl -fsS http://127.0.0.1:8082/readyz && echo ""
   - `auth/`: `rbac.py` (hierarquia `vendedor` → `acessorio` → `consultor` → `entrega-tecnica` → `admin-operacional` → `admin`), `users_repo.py`, `vinculos_repo.py`, `solicitacoes_repo.py`, `audit.py` e `_ctx.py`.
   - `chat_engine.py`: máquina de estados conversacional stateless do chatbot.
   - `task_queue.py`: fila assíncrona leve com retry/backoff e estado em `background_jobs` (`/api/v1/jobs/*`).
-  - `integracoes/`: namespace reservado para integrações externas (ex.: futura `services/integracoes/nbs/`).
+  - `integracoes/`: namespace reservado para integrações externas (ex.: adaptadores de ERPs externos).
   - `word_generator.py` (`.docx`, `.odt`, `.ods`, `.xlsx` + tags de texto e imagens `{{ logo_loja }}`, `{{ assinatura_cliente }}`, `{{ assinatura_entregador }}`).
   - `documento_padrao.py` e `assinatura_service.py` (trilha paralela de Entrega Digital: Termo PDF imutável com SHA-256, Complemento posterior e Dossiê completo sem alterar o original).
   - `pdf_extractor.py`, `nfe_xml_extractor.py`, `html_report.py`, `contacts_db.py`, `email_sender.py`, `forms_sender.py`, `whatsapp_sender.py`.

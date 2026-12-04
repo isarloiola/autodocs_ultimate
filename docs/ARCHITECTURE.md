@@ -1,6 +1,6 @@
 # Arquitetura do AutoDocs
 
-Documento vivo da arquitetura do **AutoDocs** (`apps/autodocs-ultimate`). Reflete o estado real do código e o roadmap de evolução modular.
+Documento vivo da arquitetura do **AutoDocs**. Reflete o estado real do código e o roadmap de evolução modular.
 
 ---
 
@@ -120,8 +120,8 @@ Regras adicionais aplicadas em [`core/security.py`](../core/security.py):
    - Regra da 1ª revisão resolvida em 3 níveis: **Modelo → Loja → Global** (`core/checklist_padrao.py`).
 4. **Exclusão Segura de Lojas (`/configuracoes/lojas`)**:
    - Diagnóstico prévio de impacto/bloqueios (`409` se houver dependências ativas), backup WAL-safe automático e arquivamento recuperável em quarentena `.zip`.
-5. **Integração ERP NBS *(planejada — Fase 2)***:
-   - Especificação completa mantida em `/home/agydev/projetos/docs/integracao-nbs/` para futura implementação de `services/integracoes/nbs/`.
+5. **Integrações Externas *(namespace reservado)***:
+   - Namespace `services/integracoes/` reservado para futuros adaptadores de ERPs externos de forma desacoplada das rotas HTTP e regras de negócio.
 
 ---
 

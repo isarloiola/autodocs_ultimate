@@ -7,6 +7,8 @@
 backups/
 dados teste/
 data/assinaturas/
+data/*
+!data/.gitkeep
 
 
 # ── Logs operacionais ────────────────────────────────────────────────────────
@@ -37,7 +39,7 @@ build/
 *.exe
 
 # ── Scripts de migração / patches internos (dados específicos da instalação) ──
-migrar_pillar.py
+migrar_*.py
 database_patch.py
 
 # ── Variáveis de ambiente ─────────────────────────────────────────────────────
