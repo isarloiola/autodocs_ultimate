@@ -364,7 +364,7 @@ def _normalizar_estado_rascunho_ou_envio(
     autoriza_img = (
         bool(payload.get("autoriza_imagem"))
         if "autoriza_imagem" in payload
-        else bool((existente or {}).get("autoriza_imagem"))
+        else (bool(existente.get("autoriza_imagem")) if existente is not None else True)
     )
     ressalvas = str(
         payload.get("ressalvas") if "ressalvas" in payload else (existente or {}).get("ressalvas") or ""
@@ -808,5 +808,166 @@ def salvar_complemento_posterior(
         "complemento_protocolo": proto_comp,
         "dossie_doc_id": dossie_id,
         "dossie_protocolo": proto_dossie,
+        "estado": estado_salvo,
+    }
+
+
+def gerar_checklist_sem_assinatura(
+    dados_entrega: dict,
+    payload: dict,
+    user: dict,
+    ip_cliente: str = "",
+    user_agent: str = "",
+) -> dict:
+    """
+    Salva as marcações e gera o Termo/Checklist completo em PDF sem assinatura
+    eletrônica do cliente (tipo 'checklist_sem_assinatura'), sem sobrescrever
+    eventuais Termos Assinados nem marcar a entrega como assinada.
+    """
+    origem = str((payload or {}).get("origem") or "etapa1").strip().lower()
+    if origem not in ("etapa1", "etapa3"):
+        origem = "etapa1"
+
+    eid = int(dados_entrega["id"])
+    loja = dados_entrega.get("loja") or ""
+    config_loja = resolver_config_loja_documento(loja, dados_entrega.get("veiculo") or "")
+    existente = obter_entrega_digital(eid)
+    docs_atuais = listar_documentos_assinados(eid)
+    usuario_nome = user.get("nome") or "Entregador"
+
+    if origem == "etapa3":
+        ass_ent_png = _resolver_assinatura_entregador_opcional(payload or {}, user)
+        if (payload or {}).get("salvar_assinatura_entregador") and ass_ent_png and user.get("id"):
+            b64_ent = "data:image/png;base64," + base64.b64encode(ass_ent_png).decode("ascii")
+            salvar_assinatura_usuario(int(user["id"]), b64_ent)
+    else:
+        ass_ent_png = None
+
+    payload_norm = dict(payload or {})
+    if origem == "etapa1":
+        payload_norm["pular_checklist"] = False
+        payload_norm.pop("pesquisa", None)
+        payload_norm.pop("pular_pesquisa", None)
+        payload_norm.pop("autoriza_imagem", None)
+
+    campos = _normalizar_estado_rascunho_ou_envio(
+        dados_entrega, config_loja, payload_norm, existente, usuario_nome, momento="entrega"
+    )
+    if existente and existente.get("status") in ("assinado_parcial", "completo"):
+        campos["status"] = existente["status"]
+    else:
+        campos["status"] = "checklist_gerado"
+
+    estado_salvo = salvar_entrega_digital(eid, campos)
+
+    versao_doc = (
+        max([int(d.get("versao") or 0) for d in docs_atuais if d.get("tipo") == "checklist_sem_assinatura"] or [0])
+        + 1
+    )
+    agora_br = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+    protocolo = gerar_protocolo(eid, "CHK")
+    auditoria = {
+        "protocolo": protocolo,
+        "assinado_em": agora_br,
+        "entregador": usuario_nome,
+        "operador": user.get("login") or usuario_nome,
+        "ip": ip_cliente or "rede-local",
+    }
+
+    exibe_pesq = bool(config_loja.get("exibir_pesquisa_entrega", True))
+    if origem == "etapa1":
+        incluir_chk = True
+        forcar_chk_branco = True
+        incluir_pesq = exibe_pesq
+        pesq_branco = exibe_pesq
+        img_branco = True
+        estado_pdf = dict(estado_salvo)
+        estado_pdf["pesquisa"] = {}
+    else:
+        incluir_chk = estado_salvo.get("checklist_status") != "pulado"
+        forcar_chk_branco = incluir_chk
+        pesq_dict = estado_salvo.get("pesquisa") or {}
+        pesq_preenchida = bool(
+            estado_salvo.get("pesquisa_status") in ("preenchida_entrega", "preenchida_posterior")
+            and (pesq_dict.get("notas") or pesq_dict.get("perguntas") or pesq_dict.get("comentario"))
+        )
+        incluir_pesq = exibe_pesq
+        pesq_branco = exibe_pesq and not pesq_preenchida
+        img_branco = False
+        estado_pdf = estado_salvo
+
+    docx_bytes = construir_docx_termo_entrega(
+        dados_entrega,
+        config_loja,
+        estado_pdf,
+        assinatura_cliente_png=None,
+        assinatura_entregador_png=ass_ent_png,
+        auditoria=auditoria,
+        incluir_checklist=incluir_chk,
+        incluir_pesquisa=incluir_pesq,
+        forcar_checklist_em_branco=forcar_chk_branco,
+        pesquisa_em_branco=pesq_branco,
+        autoriza_imagem_em_branco=img_branco,
+        sem_assinatura_cliente=True,
+    )
+    pdf_principal = converter_bytes_para_pdf(
+        docx_bytes,
+        extensao=".docx",
+        nome_base=f"checklist_{eid}_v{versao_doc}",
+    )
+
+    extras_nomes = (payload or {}).get("templates_extras")
+    if not isinstance(extras_nomes, list):
+        extras_nomes = []
+    pdfs_extras = _gerar_pdfs_templates_extras(
+        dados_entrega, estado_pdf, config_loja, auditoria, extras_nomes, None, ass_ent_png
+    )
+    pdf_final = _mesclar_pdfs([pdf_principal] + pdfs_extras) if pdfs_extras else pdf_principal
+
+    rel_path, sha256_hex = _salvar_pdf_permanente(loja, protocolo, pdf_final)
+    doc_id = registrar_documento_assinado({
+        "entrega_id": eid,
+        "entrega_digital_id": estado_salvo.get("id"),
+        "versao": versao_doc,
+        "tipo": "checklist_sem_assinatura",
+        "loja": loja,
+        "protocolo": protocolo,
+        "templates_extras": extras_nomes,
+        "cliente_nome": dados_entrega.get("nome") or "",
+        "cliente_cpfcnpj": dados_entrega.get("cpfcnpj") or "",
+        "entregador_usuario": usuario_nome,
+        "assinado_em": agora_br,
+        "ip_assinante": ip_cliente or "",
+        "user_agent": user_agent or "",
+        "hash_sha256": sha256_hex,
+        "caminho_pdf": rel_path,
+        "dados_snapshot": {
+            "origem": origem,
+            "sem_assinatura_cliente": True,
+            "veiculo": dados_entrega.get("veiculo"),
+            "chassi": dados_entrega.get("chassi"),
+            "km_entrega": estado_salvo.get("km_entrega"),
+            "emplacamento_opcao": estado_salvo.get("emplacamento_opcao"),
+            "regra_revisao_texto": estado_salvo.get("regra_revisao_texto"),
+            "checklist_status": estado_salvo.get("checklist_status"),
+            "pesquisa_status": estado_salvo.get("pesquisa_status"),
+        },
+    })
+
+    registrar_log(
+        "ENTREGA_DIGITAL_SEM_ASSINATURA",
+        entrega_id=eid,
+        detalhe=f"Protocolo={protocolo} | origem={origem} | v{versao_doc} | SHA256={sha256_hex[:16]}...",
+        usuario=usuario_nome,
+    )
+
+    return {
+        "ok": True,
+        "tipo": "checklist_sem_assinatura",
+        "origem": origem,
+        "doc_id": doc_id,
+        "protocolo": protocolo,
+        "versao": versao_doc,
+        "sha256": sha256_hex,
         "estado": estado_salvo,
     }

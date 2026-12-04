@@ -131,6 +131,10 @@
                    class="badge" style="background:rgba(245,158,11,0.18);color:#fcd34d;font-size:10px;text-decoration:none;"
                    title="Preencher Pesquisa posteriormente">⭐ Pesquisa pend.</a>
               </div>
+              <div class="flex flex-wrap gap-1 mt-1" x-show="r.entrega_digital && !r.entrega_digital.tem_assinado && r.entrega_digital.tem_checklist_pdf">
+                <span class="badge" style="background:rgba(59,130,246,0.16);color:#93c5fd;font-size:10px;"
+                      title="Checklist PDF gerado sem assinatura eletrônica do cliente">📋 Checklist PDF</span>
+              </div>
               {% endif %}
             </td>
             <!-- FordPass toggle switch -->
@@ -1131,7 +1135,7 @@
           <div class="flex flex-wrap gap-2">
             <a :href="'/entrega-digital/' + digitalModal.id"
                class="btn btn-gold btn-sm">
-              <span x-text="digitalModal.documentos.length > 0 ? '✍️ Abrir Tablet / Nova Versão Assinada' : '📱 Iniciar Entrega no Tablet (Assinar na Hora)'"></span>
+              <span x-text="digitalModal.documentos.some(d => d.tipo === 'termo_assinado') ? '✍️ Abrir Tablet / Nova Versão Assinada' : '📱 Iniciar Entrega no Tablet (Assinar na Hora)'"></span>
             </a>
             <a :href="'/entrega-digital/' + digitalModal.id + '?modo=checklist'"
                class="btn btn-neutral btn-sm">
@@ -1148,7 +1152,7 @@
           <div class="p-3 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
             <div class="section-title mb-2" style="font-size:12px;">📂 Documentos Salvos no Servidor (Download a Qualquer Momento)</div>
             <template x-if="digitalModal.documentos.length === 0">
-              <p class="text-muted text-xs" style="margin:0;">Nenhum documento assinado salvo ainda para esta entrega.</p>
+              <p class="text-muted text-xs" style="margin:0;">Nenhum documento digital salvo ainda para esta entrega.</p>
             </template>
             <div class="space-y-2">
               <template x-for="doc in digitalModal.documentos" :key="doc.id">

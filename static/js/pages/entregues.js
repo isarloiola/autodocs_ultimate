@@ -184,6 +184,7 @@ function entreguesPage() {
     nomeTipoDocDigital(tipo) {
       if (tipo === 'dossie_completo') return '📚 Dossiê Completo (Termo + Complemento)';
       if (tipo === 'complemento_posterior') return '📋 Complemento Posterior';
+      if (tipo === 'checklist_sem_assinatura') return '🖨️ Checklist sem Assinatura (PDF)';
       return '✍️ Termo Assinado';
     },
 

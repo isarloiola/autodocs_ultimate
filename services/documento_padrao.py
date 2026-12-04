@@ -316,7 +316,12 @@ def _add_bloco_checklist(doc: Document, config_loja: dict, estado_digital: dict)
                 _add_run(p_opc, simbolo, size=8.5, bold=marcado, color=_COR_TITULO if marcado else _COR_SUB)
 
 
-def _add_bloco_pesquisa(doc: Document, config_loja: dict, estado_digital: dict) -> None:
+def _add_bloco_pesquisa(
+    doc: Document,
+    config_loja: dict,
+    estado_digital: dict,
+    em_branco: bool = False,
+) -> None:
     pesquisa = estado_digital.get("pesquisa") or {}
     notas_resp = pesquisa.get("notas") if isinstance(pesquisa.get("notas"), dict) else {}
     pergs_resp = pesquisa.get("perguntas") if isinstance(pesquisa.get("perguntas"), dict) else {}
@@ -351,9 +356,13 @@ def _add_bloco_pesquisa(doc: Document, config_loja: dict, estado_digital: dict) 
         p1 = r.cells[1].paragraphs[0]
         p1.paragraph_format.space_after = Pt(0)
         p1.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        val = notas_resp.get(n["id"])
-        txt_nota = f"{val} / {n.get('escala_max', 10)}" if val not in (None, "") else "Não avaliado"
-        _add_run(p1, txt_nota, size=7.8, bold=True, color=_COR_TITULO)
+        if em_branco:
+            txt_nota = f"_____ / {n.get('escala_max', 10)}"
+            _add_run(p1, txt_nota, size=7.8, bold=False, color=_COR_SUB)
+        else:
+            val = notas_resp.get(n["id"])
+            txt_nota = f"{val} / {n.get('escala_max', 10)}" if val not in (None, "") else "Não avaliado"
+            _add_run(p1, txt_nota, size=7.8, bold=True, color=_COR_TITULO)
 
     for q in config_loja.get("pesquisa_perguntas", []):
         r = tbl.add_row()
@@ -367,11 +376,29 @@ def _add_bloco_pesquisa(doc: Document, config_loja: dict, estado_digital: dict) 
         p1 = r.cells[1].paragraphs[0]
         p1.paragraph_format.space_after = Pt(0)
         p1.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        val = str(pergs_resp.get(q["id"]) or "").upper()
-        txt_resp = "SIM" if val == "SIM" else ("NÃO" if val in ("NAO", "NÃO") else "—")
-        _add_run(p1, txt_resp, size=7.8, bold=True, color=_COR_TITULO)
+        if em_branco:
+            _add_run(p1, "☐ SIM    ☐ NÃO", size=7.8, bold=False, color=_COR_SUB)
+        else:
+            val = str(pergs_resp.get(q["id"]) or "").upper()
+            txt_resp = "SIM" if val == "SIM" else ("NÃO" if val in ("NAO", "NÃO") else "—")
+            _add_run(p1, txt_resp, size=7.8, bold=True, color=_COR_TITULO)
 
-    if comentario:
+    if em_branco:
+        r = tbl.add_row()
+        _set_row_cant_split(r)
+        c = r.cells[0].merge(r.cells[1])
+        c.width = Cm(18.6)
+        _set_cell_margins(c, 35, 35, 65, 65)
+        pc = c.paragraphs[0]
+        pc.paragraph_format.space_after = Pt(0)
+        _add_run(pc, "Comentários do Cliente: ", size=7.7, bold=True)
+        _add_run(
+            pc,
+            "________________________________________________________________________",
+            size=7.7,
+            color=_COR_SUB,
+        )
+    elif comentario:
         r = tbl.add_row()
         _set_row_cant_split(r)
         c = r.cells[0].merge(r.cells[1])
@@ -408,6 +435,10 @@ def construir_docx_termo_entrega(
     auditoria: dict | None = None,
     incluir_checklist: bool = True,
     incluir_pesquisa: bool = True,
+    forcar_checklist_em_branco: bool = False,
+    pesquisa_em_branco: bool = False,
+    autoriza_imagem_em_branco: bool = False,
+    sem_assinatura_cliente: bool = False,
 ) -> bytes:
     """Gera o Documento Padrão A4 completo (.docx em bytes) para assinatura/finalização."""
     aud = auditoria or {}
@@ -426,10 +457,13 @@ def construir_docx_termo_entrega(
     )
     _add_dados_entrega_grid(doc, dados_entrega, estado_digital, entregador_nome)
 
-    # ── Checklist (exibe completo se preenchido ou aviso discreto se pulado) ──
+    # ── Checklist (exibe completo se preenchido ou em branco quando forçado) ──
     chk_status = str(estado_digital.get("checklist_status") or "pendente")
     chk_dict = estado_digital.get("checklist") or {}
-    if incluir_checklist and chk_status in ("preenchido_entrega", "preenchido_posterior") and chk_dict:
+    if incluir_checklist and (
+        forcar_checklist_em_branco
+        or (chk_status in ("preenchido_entrega", "preenchido_posterior") and chk_dict)
+    ):
         _add_bloco_checklist(doc, config_loja, estado_digital)
     elif chk_status == "pulado" or not incluir_checklist:
         _add_sec_titulo(doc, "CHECKLIST DE VISTORIA E ENTREGA TÉCNICA")
@@ -534,31 +568,37 @@ def construir_docx_termo_entrega(
     _add_run(p_lgpd, "LGPD: ", size=7.6, bold=True, color=_COR_TITULO)
     _add_run(p_lgpd, clausulas.get("clausula_lgpd", ""), size=7.4, color=_COR_SUB)
 
-    autoriza_img = bool(estado_digital.get("autoriza_imagem"))
+    if autoriza_imagem_em_branco:
+        txt_op_img = "☐ AUTORIZO   ☐ NÃO AUTORIZO  —  "
+    else:
+        autoriza_img = bool(estado_digital.get("autoriza_imagem", True))
+        txt_op_img = f"{'☑' if autoriza_img else '☐'} AUTORIZO   {'☑' if not autoriza_img else '☐'} NÃO AUTORIZO  —  "
     p_img = c_leg.add_paragraph()
     p_img.paragraph_format.space_after = Pt(0)
     _add_run(
         p_img,
-        f"{'☑' if autoriza_img else '☐'} AUTORIZO   {'☑' if not autoriza_img else '☐'} NÃO AUTORIZO  —  ",
+        txt_op_img,
         size=7.6,
         bold=True,
         color=_COR_TITULO,
     )
     _add_run(p_img, clausulas.get("texto_uso_imagem", ""), size=7.4, color=_COR_SUB)
 
-    # ── Pesquisa de Satisfação (somente se preenchida na entrega) ──
+    # ── Pesquisa de Satisfação (preenchida ou em branco para caneta) ──
     pesq_status = str(estado_digital.get("pesquisa_status") or "pendente")
     pesq_dict = estado_digital.get("pesquisa") or {}
-    if (
-        incluir_pesquisa
-        and config_loja.get("exibir_pesquisa_entrega", True)
-        and pesq_status in ("preenchida_entrega", "preenchida_posterior")
-        and (pesq_dict.get("notas") or pesq_dict.get("perguntas") or pesq_dict.get("comentario"))
-    ):
-        _add_bloco_pesquisa(doc, config_loja, estado_digital)
+    if incluir_pesquisa and config_loja.get("exibir_pesquisa_entrega", True):
+        if pesquisa_em_branco:
+            _add_bloco_pesquisa(doc, config_loja, estado_digital, em_branco=True)
+        elif pesq_status in ("preenchida_entrega", "preenchida_posterior") and (
+            pesq_dict.get("notas") or pesq_dict.get("perguntas") or pesq_dict.get("comentario")
+        ):
+            _add_bloco_pesquisa(doc, config_loja, estado_digital, em_branco=False)
 
     # ── Bloco de Assinaturas ──
-    _add_sec_titulo(doc, "ASSINATURAS E EVIDÊNCIA ELETRÔNICA")
+    _add_sec_titulo(doc, "ASSINATURAS" if sem_assinatura_cliente else "ASSINATURAS E EVIDÊNCIA ELETRÔNICA")
+    if sem_assinatura_cliente:
+        assinatura_cliente_png = None
     tbl_sig = doc.add_table(rows=1, cols=2)
     tbl_sig.alignment = WD_TABLE_ALIGNMENT.CENTER
     tbl_sig.autofit = False
@@ -612,11 +652,18 @@ def construir_docx_termo_entrega(
     tel_pv = config_loja.get("telefone_posvenda") or ""
     ip_txt = str(aud.get("ip") or "rede-local")
     operador = str(aud.get("operador") or entregador_nome or "Sistema")
-    audit_txt = (
-        f"Local/Data: {cidade}, {data_hora}  |  Protocolo: {protocolo}  |  Operador: {operador}  |  IP: {ip_txt}\n"
-        f"Documento assinado presencialmente em modo Entrega Digital no AutoDocs. "
-        f"Hash criptográfico SHA-256 vinculado ao protocolo {protocolo} registrado em banco imutável."
-    )
+    if sem_assinatura_cliente:
+        audit_txt = (
+            f"Local/Data: {cidade}, {data_hora}  |  Protocolo: {protocolo}  |  Operador: {operador}  |  IP: {ip_txt}\n"
+            f"Documento emitido sem assinatura eletrônica do cliente no AutoDocs (pronto para conferência e assinatura física). "
+            f"Hash criptográfico SHA-256 vinculado ao protocolo {protocolo} registrado no servidor."
+        )
+    else:
+        audit_txt = (
+            f"Local/Data: {cidade}, {data_hora}  |  Protocolo: {protocolo}  |  Operador: {operador}  |  IP: {ip_txt}\n"
+            f"Documento assinado presencialmente em modo Entrega Digital no AutoDocs. "
+            f"Hash criptográfico SHA-256 vinculado ao protocolo {protocolo} registrado em banco imutável."
+        )
     if tel_pv:
         audit_txt += f"  |  Pós-Venda: {tel_pv}"
     p_sp = doc.add_paragraph()

@@ -15,6 +15,7 @@ from core.paths import PASTA_ARQUIVOS, caminho_seguro, sanitizar_nome_arquivo, v
 from core.security import autorizar_acesso_entrega, get_current_user, require_perm
 from services.assinatura_service import (
     finalizar_termo_assinado,
+    gerar_checklist_sem_assinatura,
     gerar_preview_termo,
     ler_pdf_permanente,
     salvar_complemento_posterior,
@@ -183,6 +184,32 @@ def api_finalizar(entrega_id: int):
         return jsonify({"ok": False, "msg": str(e)}), 503
 
 
+@assinaturas_bp.post("/api/<int:entrega_id>/gerar-sem-assinatura")
+@require_perm("entrega_digital")
+@limiter.limit("30 per minute")
+def api_gerar_sem_assinatura(entrega_id: int):
+    dados, err = _carregar_entrega_autorizada(entrega_id)
+    if err:
+        return err
+    payload = request.get_json(silent=True) or {}
+    user = get_current_user() or {}
+    try:
+        res = gerar_checklist_sem_assinatura(
+            dados,
+            payload,
+            user,
+            ip_cliente=request.remote_addr or "",
+            user_agent=request.headers.get("User-Agent", ""),
+        )
+        res["download_url"] = url_for("assinaturas.download_documento", doc_id=res["doc_id"])
+        res["view_url"] = url_for("assinaturas.download_documento", doc_id=res["doc_id"], inline=1)
+        return jsonify(res)
+    except ValueError as e:
+        return jsonify({"ok": False, "msg": str(e)}), 400
+    except RuntimeError as e:
+        return jsonify({"ok": False, "msg": str(e)}), 503
+
+
 @assinaturas_bp.post("/api/<int:entrega_id>/complemento")
 @require_perm("entrega_digital")
 @limiter.limit("30 per minute")
@@ -244,7 +271,7 @@ def api_enviar_email(entrega_id: int):
             or (docs[0] if docs else None)
         )
     if not doc_alvo:
-        return jsonify({"ok": False, "msg": "Nenhum documento assinado encontrado para envio."}), 404
+        return jsonify({"ok": False, "msg": "Nenhum documento digital encontrado para envio."}), 404
 
     pdf_bytes = ler_pdf_permanente(doc_alvo["caminho_pdf"])
     if not pdf_bytes:
@@ -253,8 +280,15 @@ def api_enviar_email(entrega_id: int):
     from services import email_sender
     loja = dados.get("loja") or ""
     nome_cli = sanitizar_nome_arquivo(dados.get("nome") or "cliente", "cliente")
-    nome_arq = f"Termo_Entrega_{nome_cli}_{doc_alvo['protocolo']}.pdf"
-    assunto = (body.get("assunto") or f"Comprovante de Entrega — {dados.get('veiculo') or 'Veículo'}").strip()
+    eh_checklist_sem_ass = doc_alvo.get("tipo") == "checklist_sem_assinatura"
+    prefixo_arq = "Checklist_Entrega" if eh_checklist_sem_ass else "Termo_Entrega"
+    nome_arq = f"{prefixo_arq}_{nome_cli}_{doc_alvo['protocolo']}.pdf"
+    assunto_padrao = (
+        f"Checklist de Entrega — {dados.get('veiculo') or 'Veículo'}"
+        if eh_checklist_sem_ass
+        else f"Comprovante de Entrega — {dados.get('veiculo') or 'Veículo'}"
+    )
+    assunto = (body.get("assunto") or assunto_padrao).strip()
     corpo = (
         body.get("mensagem")
         or (

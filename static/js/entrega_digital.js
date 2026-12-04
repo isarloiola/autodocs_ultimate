@@ -26,7 +26,7 @@
     emplacamentoOpcao: 'conta_propria',
     appStatus: 'ativado',
     rodasTipo: '',
-    autorizaImagem: false,
+    autorizaImagem: true,
     ressalvas: '',
     regraRevisaoTexto: '',
     checklist: {},
@@ -202,7 +202,9 @@
       state.emplacamentoOpcao = est.emplacamento_opcao || (state.dados.emplacamento ? 'emplacado' : 'conta_propria');
       state.appStatus = est.app_status || (state.config.tem_app_efetivo ? (state.dados.fordpass ? 'ativado' : 'dispensado') : '');
       state.rodasTipo = est.rodas_tipo || '';
-      state.autorizaImagem = Boolean(est.autoriza_imagem);
+      state.autorizaImagem = (data.estado && est.autoriza_imagem !== undefined && est.autoriza_imagem !== null)
+        ? Boolean(est.autoriza_imagem)
+        : true;
       state.ressalvas = est.ressalvas || '';
       state.regraRevisaoTexto = est.regra_revisao_texto || state.config.regra_revisao_efetiva || '';
       state.checklist = Object.assign({}, est.checklist || {});
@@ -400,6 +402,7 @@
 
     // Botões específicos para modo posterior vs tablet
     document.getElementById('btn-pular-checklist').classList.toggle('ed-hidden', state.modoPosterior);
+    document.getElementById('btn-chk-gerar-sem-assinatura').classList.toggle('ed-hidden', state.modoPosterior);
     document.getElementById('btn-chk-avancar').classList.toggle('ed-hidden', state.modoPosterior);
     document.getElementById('btn-chk-salvar-posterior').classList.toggle('ed-hidden', !state.modoPosterior);
   }
@@ -653,13 +656,58 @@
       }
       state.dirty = false;
       state.resultadoFinal = data;
-      renderConclusao(data, false);
+      renderConclusao(data, 'assinado');
       mostrarEtapa(4);
       notify('Documento assinado e salvo permanentemente!', 'success');
     } catch (_) {
       notify('Erro de rede ao finalizar documento.', 'error');
       btn.disabled = false;
       btn.textContent = '✅ Finalizar e Salvar Documento Assinado';
+    }
+  }
+
+  async function gerarSemAssinatura(origem) {
+    const btnId = origem === 'etapa3' ? 'btn-sig-gerar-sem-assinatura' : 'btn-chk-gerar-sem-assinatura';
+    const btn = document.getElementById(btnId);
+    const txtOriginal = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ Gerando PDF sem assinatura...';
+    }
+    try {
+      const payload = montarPayload();
+      payload.origem = origem;
+      payload.assinatura_cliente = '';
+      payload.aceite_cliente = false;
+      if (origem === 'etapa1') {
+        payload.pular_checklist = false;
+        payload.usar_assinatura_salva = false;
+        payload.assinatura_entregador = '';
+        payload.salvar_assinatura_entregador = false;
+      }
+
+      const res = await fetch(`/entrega-digital/api/${ENTREGA_ID}/gerar-sem-assinatura`, {
+        method: 'POST',
+        headers: headersJson(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        notify(data.msg || 'Erro ao gerar documento sem assinatura.', 'error');
+        return;
+      }
+      state.dirty = false;
+      state.resultadoFinal = data;
+      renderConclusao(data, 'sem_assinatura');
+      mostrarEtapa(4);
+      notify('Checklist PDF gerado e salvo sem assinatura do cliente!', 'success');
+    } catch (_) {
+      notify('Erro de rede ao gerar documento sem assinatura.', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = txtOriginal;
+      }
     }
   }
 
@@ -705,7 +753,8 @@
         return;
       }
       state.dirty = false;
-      renderConclusao(data, true);
+      state.resultadoFinal = data;
+      renderConclusao(data, 'complemento');
       mostrarEtapa(4);
       notify('Complemento salvo e Dossiê atualizado!', 'success');
     } catch (_) {
@@ -713,22 +762,34 @@
     }
   }
 
-  function renderConclusao(data, ehComplemento) {
+  function renderConclusao(data, modoConclusao) {
+    const modo = typeof modoConclusao === 'string'
+      ? modoConclusao
+      : (modoConclusao ? 'complemento' : 'assinado');
+
     const protoEl = document.getElementById('ed-done-protocolo');
     const shaEl = document.getElementById('ed-done-sha');
     const dlLink = document.getElementById('ed-done-download');
     const viewLink = document.getElementById('ed-done-view');
     const emailInput = document.getElementById('ed-done-email');
     const entregarBtn = document.getElementById('btn-done-entregar');
+    const coletarAssBtn = document.getElementById('btn-done-coletar-assinatura');
+    const avisoSemAss = document.getElementById('ed-done-aviso-sem-assinatura');
     const pendBox = document.getElementById('ed-done-pendencias');
 
-    if (ehComplemento) {
+    if (modo === 'complemento') {
       document.getElementById('ed-done-titulo').textContent = '✅ Complemento Posterior Salvo e Dossiê Gerado!';
       protoEl.textContent = data.dossie_protocolo || data.complemento_protocolo || '—';
       shaEl.textContent = 'Termo original do cliente mantido intacto + Complemento anexado';
       const urlDl = data.dossie_download_url || data.complemento_download_url || '#';
       dlLink.href = urlDl;
       viewLink.href = urlDl + (urlDl.includes('?') ? '&' : '?') + 'inline=1';
+    } else if (modo === 'sem_assinatura') {
+      document.getElementById('ed-done-titulo').textContent = '📄 Checklist PDF Gerado (Sem Assinatura do Cliente)';
+      protoEl.textContent = `${data.protocolo} (v${data.versao})`;
+      shaEl.textContent = data.sha256 || '—';
+      dlLink.href = data.download_url || '#';
+      viewLink.href = data.view_url || '#';
     } else {
       document.getElementById('ed-done-titulo').textContent = '✅ Entrega Digital Assinada e Salva!';
       protoEl.textContent = `${data.protocolo} (v${data.versao})`;
@@ -737,11 +798,19 @@
       viewLink.href = data.view_url || '#';
     }
 
+    if (avisoSemAss) avisoSemAss.classList.toggle('ed-hidden', modo !== 'sem_assinatura');
+    if (coletarAssBtn) coletarAssBtn.classList.toggle('ed-hidden', modo !== 'sem_assinatura');
+
     emailInput.value = state.dados.email || '';
     entregarBtn.classList.toggle('ed-hidden', !(state.podeEntregar && state.dados.status === 'agendado'));
     const avisoVend = document.getElementById('ed-done-aviso-vendedor');
     if (avisoVend) {
       avisoVend.classList.toggle('ed-hidden', Boolean(state.podeEntregar));
+    }
+
+    if (modo === 'sem_assinatura') {
+      pendBox.innerHTML = '';
+      return;
     }
 
     const est = data.estado || {};
@@ -813,6 +882,8 @@
     mostrarEtapa(state.config.exibir_pesquisa_entrega ? 2 : 3);
   });
 
+  document.getElementById('btn-chk-gerar-sem-assinatura').addEventListener('click', () => gerarSemAssinatura('etapa1'));
+
   document.getElementById('btn-chk-salvar-posterior').addEventListener('click', () => salvarComplementoPosterior('checklist'));
 
   document.getElementById('btn-pesq-voltar').addEventListener('click', () => mostrarEtapa(1));
@@ -860,6 +931,8 @@
   document.getElementById('btn-sig-voltar').addEventListener('click', () => {
     mostrarEtapa(state.config.exibir_pesquisa_entrega ? 2 : 1);
   });
+
+  document.getElementById('btn-sig-gerar-sem-assinatura').addEventListener('click', () => gerarSemAssinatura('etapa3'));
 
   document.getElementById('btn-finalizar-assinatura').addEventListener('click', finalizarAssinatura);
 
@@ -921,10 +994,12 @@
     const btn = document.getElementById('btn-done-email');
     btn.disabled = true;
     try {
+      const docIdEnviar = state.resultadoFinal
+        && (state.resultadoFinal.doc_id || state.resultadoFinal.dossie_doc_id || state.resultadoFinal.complemento_doc_id);
       const res = await fetch(`/entrega-digital/api/${ENTREGA_ID}/enviar-email`, {
         method: 'POST',
         headers: headersJson(),
-        body: JSON.stringify({ email, assincrono: true }),
+        body: JSON.stringify({ email, doc_id: docIdEnviar || undefined, assincrono: true }),
       });
       const data = await res.json();
       notify(data.msg || (data.ok ? 'E-mail enviado!' : 'Falha no envio.'), data.ok ? 'success' : 'error');
@@ -960,6 +1035,15 @@
       notify('Erro de rede.', 'error');
       btn.disabled = false;
     }
+  });
+
+  document.getElementById('btn-done-coletar-assinatura').addEventListener('click', () => {
+    state.modoPosterior = false;
+    renderTopbar();
+    renderChecklist();
+    renderPesquisa();
+    renderAssinaturaStep();
+    mostrarEtapa(3);
   });
 
   document.getElementById('btn-mudar-para-nova-assinatura').addEventListener('click', () => {

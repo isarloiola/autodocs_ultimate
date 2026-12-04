@@ -75,7 +75,7 @@
         <nav id="ed-stepper" class="ed-stepper" aria-label="Etapas da Entrega Digital">
           <button type="button" id="step-btn-1" class="ed-step-btn active">1. Checklist</button>
           <button type="button" id="step-btn-2" class="ed-step-btn">2. Pesquisa</button>
-          <button type="button" id="step-btn-3" class="ed-step-btn">3. Assinatura (Obrigatória)</button>
+          <button type="button" id="step-btn-3" class="ed-step-btn">3. Conferência / Assinatura</button>
         </nav>
 
         <!-- ══ ETAPA 1: CHECKLIST ═══════════════════════════════════ -->
@@ -151,6 +151,9 @@
             <button type="button" id="btn-chk-rascunho" class="ed-btn ed-btn-neutral">💾 Salvar Rascunho</button>
             <div class="ed-actions-right">
               <button type="button" id="btn-pular-checklist" class="ed-btn ed-btn-warn">⏭️ Pular Checklist</button>
+              <button type="button" id="btn-chk-gerar-sem-assinatura" class="ed-btn ed-btn-blue">
+                🖨️ Gerar PDF sem Assinatura
+              </button>
               <button type="button" id="btn-chk-avancar" class="ed-btn ed-btn-gold">Continuar →</button>
               <button type="button" id="btn-chk-salvar-posterior" class="ed-btn ed-btn-green ed-hidden">
                 💾 Salvar Checklist e Gerar Dossiê
@@ -170,7 +173,7 @@
               <textarea id="ed-pesquisa-comentario" class="ed-textarea" placeholder="Espaço livre para o cliente..."></textarea>
             </div>
             <label class="ed-radio-card" style="margin-top:14px;">
-              <input type="checkbox" id="ed-autoriza-imagem-2">
+              <input type="checkbox" id="ed-autoriza-imagem-2" checked>
               <div>
                 <div style="font-weight:700; font-size:0.9rem;">📸 Autorização de Uso de Imagem / Vídeo</div>
                 <div id="ed-txt-uso-imagem-2" style="font-size:0.82rem; color:var(--ed-muted); margin-top:2px;"></div>
@@ -204,7 +207,7 @@
 
           <div id="ed-uso-img-step3-box" class="ed-card ed-hidden">
             <label class="ed-radio-card">
-              <input type="checkbox" id="ed-autoriza-imagem-3">
+              <input type="checkbox" id="ed-autoriza-imagem-3" checked>
               <div>
                 <div style="font-weight:700; font-size:0.9rem;">📸 Autorização de Uso de Imagem / Vídeo</div>
                 <div id="ed-txt-uso-imagem-3" style="font-size:0.82rem; color:var(--ed-muted); margin-top:2px;"></div>
@@ -263,9 +266,14 @@
 
           <div class="ed-actions">
             <button type="button" id="btn-sig-voltar" class="ed-btn ed-btn-neutral">← Voltar</button>
-            <button type="button" id="btn-finalizar-assinatura" class="ed-btn ed-btn-green" disabled>
-              ✅ Finalizar e Salvar Documento Assinado
-            </button>
+            <div class="ed-actions-right">
+              <button type="button" id="btn-sig-gerar-sem-assinatura" class="ed-btn ed-btn-blue">
+                🖨️ Gerar sem Assinatura do Cliente
+              </button>
+              <button type="button" id="btn-finalizar-assinatura" class="ed-btn ed-btn-green" disabled>
+                ✅ Finalizar e Salvar Documento Assinado
+              </button>
+            </div>
           </div>
         </section>
 
@@ -282,6 +290,11 @@
               <a id="ed-done-download" href="#" download class="ed-btn ed-btn-gold">📥 Baixar PDF</a>
               <a id="ed-done-view" href="#" target="_blank" rel="noopener" class="ed-btn ed-btn-blue">👁️ Visualizar / Imprimir PDF</a>
               <button type="button" id="btn-done-entregar" class="ed-btn ed-btn-green ed-hidden">🚚 Marcar Veículo como Entregue</button>
+              <button type="button" id="btn-done-coletar-assinatura" class="ed-btn ed-btn-neutral ed-hidden">✍️ Coletar Assinatura do Cliente</button>
+            </div>
+
+            <div id="ed-done-aviso-sem-assinatura" class="ed-banner ed-banner-info ed-hidden">
+              🖨️ <strong>Checklist/Termo salvo sem assinatura eletrônica do cliente.</strong> O documento já está registrado para download, impressão e assinatura física no papel — não foi marcado como assinado eletronicamente.
             </div>
 
             <div id="ed-done-aviso-vendedor" class="ed-banner ed-banner-info ed-hidden">
@@ -324,6 +337,6 @@
     <div id="ed-toast" class="ed-alert-live ed-hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="{{ url_for('static', filename='js/entrega_digital.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/entrega_digital.js', v='3') }}"></script>
 </body>
 </html>

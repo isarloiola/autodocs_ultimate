@@ -1117,6 +1117,226 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
         self.assertEqual(vend_alfa.get(f"/entrega-digital/api/{self.entrega_beta_id}").status_code, 403)
         self.assertEqual(vend_beta.get(fin["download_url"]).status_code, 403)
 
+    def test_autoriza_imagem_padrao_marcado_e_preserva_desmarcado(self):
+        ent_alfa = self._login("ent_alfa")
+        ok_s, msg_s = database.salvar_entrega({
+            "data_entrega": "2026-12-04",
+            "hora_entrega": "15:00",
+            "veiculo": "TRACKER",
+            "cor": "BRANCA",
+            "chassi": "9BWZZZ377VTIMG001",
+            "tipo_proposta": "VD",
+            "proposta": "9199",
+            "vendedor": "Vendedor Alfa",
+            "nome": "CLIENTE IMAGEM PADRAO",
+            "cpfcnpj": "111.222.333-44",
+            "telefone": "(21) 96666-7777",
+            "email": "img_padrao@example.com",
+            "loja": "LOJA ALFA",
+        }, "novo")
+        self.assertTrue(ok_s, msg_s)
+        eid = database.buscar_entregas(status="agendado", termo_busca="9BWZZZ377VTIMG001")[0][0]
+
+        with ent_alfa.get(f"/entrega-digital/{eid}") as r_page:
+            self.assertEqual(r_page.status_code, 200)
+            html = r_page.get_data(as_text=True)
+        self.assertIn('id="ed-autoriza-imagem-2" checked', html)
+        self.assertIn('id="ed-autoriza-imagem-3" checked', html)
+
+        # Rascunho omitindo autoriza_imagem deve iniciar marcado (True)
+        r1 = ent_alfa.post(f"/entrega-digital/api/{eid}/rascunho", json={"km_entrega": "10"})
+        self.assertEqual(r1.status_code, 200, r1.get_data(as_text=True))
+        self.assertTrue(r1.get_json()["estado"]["autoriza_imagem"])
+
+        # Desmarcar explicitamente grava False
+        r2 = ent_alfa.post(f"/entrega-digital/api/{eid}/rascunho", json={"autoriza_imagem": False})
+        self.assertEqual(r2.status_code, 200, r2.get_data(as_text=True))
+        self.assertFalse(r2.get_json()["estado"]["autoriza_imagem"])
+
+        # Novo rascunho omitindo autoriza_imagem preserva a escolha desmarcada (False)
+        r3 = ent_alfa.post(f"/entrega-digital/api/{eid}/rascunho", json={"km_entrega": "20"})
+        self.assertEqual(r3.status_code, 200, r3.get_data(as_text=True))
+        self.assertFalse(r3.get_json()["estado"]["autoriza_imagem"])
+
+    def test_gerar_checklist_sem_assinatura_etapa1_etapa3_e_imutabilidade(self):
+        from services.documento_padrao import construir_docx_termo_entrega
+
+        ent_alfa = self._login("ent_alfa")
+        vend_alfa = self._login("vend_alfa")
+        vend_beta = self._login("vend_beta")
+
+        ok_s, msg_s = database.salvar_entrega({
+            "data_entrega": "2026-12-04",
+            "hora_entrega": "16:00",
+            "veiculo": "COMPASS",
+            "cor": "AZUL",
+            "chassi": "9BWZZZ377VTCHK001",
+            "tipo_proposta": "VD",
+            "proposta": "9299",
+            "vendedor": "Outro Vendedor",
+            "nome": "CLIENTE CHECKLIST SEM ASS",
+            "cpfcnpj": "222.333.444-55",
+            "telefone": "(21) 95555-6666",
+            "email": "chk_sem_ass@example.com",
+            "loja": "LOJA ALFA",
+        }, "novo")
+        self.assertTrue(ok_s, msg_s)
+        eid = database.buscar_entregas(status="agendado", termo_busca="9BWZZZ377VTCHK001")[0][0]
+        dados_entrega = database.buscar_registro_completo(eid)
+        cfg_alfa = resolver_config_loja_documento("LOJA ALFA", "COMPASS")
+
+        # 1. DOCX da Etapa 1: pesquisa em branco, uso de imagem em branco, sem desenho de assinatura
+        docx_bytes = construir_docx_termo_entrega(
+            dados_entrega,
+            cfg_alfa,
+            {
+                "km_entrega": "12",
+                "emplacamento_opcao": "emplacado",
+                "app_status": "ativado",
+                "checklist_status": "pendente",
+                "checklist": {},
+                "autoriza_imagem": True,
+                "pesquisa": {},
+            },
+            assinatura_cliente_png=_gerar_png_assinatura_bytes(vazio=False),
+            assinatura_entregador_png=None,
+            auditoria={"protocolo": "CHK-TESTE", "assinado_em": "04/12/2026 16:00:00", "entregador": "Entregador Alfa", "operador": "ent_alfa", "ip": "127.0.0.1"},
+            incluir_checklist=True,
+            incluir_pesquisa=True,
+            forcar_checklist_em_branco=True,
+            pesquisa_em_branco=True,
+            autoriza_imagem_em_branco=True,
+            sem_assinatura_cliente=True,
+        )
+        with zipfile.ZipFile(io.BytesIO(docx_bytes), "r") as zf:
+            xml_doc = zf.read("word/document.xml").decode("utf-8")
+        self.assertIn("☐ AUTORIZO   ☐ NÃO AUTORIZO", xml_doc)
+        self.assertIn("☐ SIM    ☐ NÃO", xml_doc)
+        self.assertIn("_____ / 10", xml_doc)
+        self.assertIn("sem assinatura eletrônica do cliente", xml_doc)
+        self.assertNotIn("Documento assinado presencialmente", xml_doc)
+        self.assertNotIn("ASSINATURAS E EVIDÊNCIA ELETRÔNICA", xml_doc)
+        xml_assinaturas = xml_doc.split("ASSINATURAS", 1)[1]
+        self.assertNotIn("<w:drawing>", xml_assinaturas)
+
+        # Salva assinatura no perfil do entregador para confirmar que Etapa 1 a ignora
+        r_sig = ent_alfa.post("/entrega-digital/api/minha-assinatura", json={"assinatura": _gerar_png_data_url(vazio=False)})
+        self.assertEqual(r_sig.status_code, 200)
+
+        # 2. Endpoint Etapa 1 totalmente em branco
+        r_e1 = ent_alfa.post(f"/entrega-digital/api/{eid}/gerar-sem-assinatura", json={
+            "origem": "etapa1",
+            "km_entrega": "12",
+            "emplacamento_opcao": "emplacado",
+            "checklist": {},
+            "usar_assinatura_salva": True,
+        })
+        self.assertEqual(r_e1.status_code, 200, r_e1.get_data(as_text=True))
+        d1 = r_e1.get_json()
+        self.assertTrue(d1["ok"])
+        self.assertEqual(d1["tipo"], "checklist_sem_assinatura")
+        self.assertTrue(d1["protocolo"].startswith("CHK-"))
+        self.assertEqual(d1["versao"], 1)
+        self.assertEqual(d1["estado"]["status"], "checklist_gerado")
+        dl1 = ent_alfa.get(d1["download_url"])
+        self.assertEqual(dl1.status_code, 200)
+        self.assertTrue(dl1.data.startswith(b"%PDF-"))
+        self.assertEqual(hashlib.sha256(dl1.data).hexdigest(), d1["sha256"])
+
+        lista_1 = ent_alfa.get("/entregas/api/?status=agendado").get_json()
+        row_1 = next(r for r in lista_1 if r["id"] == eid)
+        self.assertFalse(row_1["entrega_digital"]["tem_assinado"])
+        self.assertTrue(row_1["entrega_digital"]["tem_checklist_pdf"])
+
+        # 3. Endpoint Etapa 1 com marcações parciais
+        r_e1b = ent_alfa.post(f"/entrega-digital/api/{eid}/gerar-sem-assinatura", json={
+            "origem": "etapa1",
+            "checklist": {"nota_fiscal": "SIM"},
+        })
+        self.assertEqual(r_e1b.status_code, 200, r_e1b.get_data(as_text=True))
+        d1b = r_e1b.get_json()
+        self.assertEqual(d1b["versao"], 2)
+        self.assertEqual(d1b["estado"]["checklist"].get("nota_fiscal"), "SIM")
+
+        # 4. Endpoint Etapa 3 (pesquisa preenchida, autoriza_imagem=False, assinatura entregador salva, sem aceite/assinatura cliente)
+        r_e3 = ent_alfa.post(f"/entrega-digital/api/{eid}/gerar-sem-assinatura", json={
+            "origem": "etapa3",
+            "checklist": {"nota_fiscal": "SIM", "chaves": "SIM"},
+            "autoriza_imagem": False,
+            "pesquisa": {
+                "notas": {"satisfacao_concessionaria": 9},
+                "perguntas": {"teste_drive": "SIM"},
+                "comentario": "Tudo certo",
+            },
+            "usar_assinatura_salva": True,
+        })
+        self.assertEqual(r_e3.status_code, 200, r_e3.get_data(as_text=True))
+        d3 = r_e3.get_json()
+        self.assertEqual(d3["versao"], 3)
+        self.assertFalse(d3["estado"]["autoriza_imagem"])
+        self.assertEqual(d3["estado"]["pesquisa_status"], "preenchida_entrega")
+        dl3 = ent_alfa.get(d3["download_url"])
+        self.assertEqual(dl3.status_code, 200)
+        self.assertTrue(dl3.data.startswith(b"%PDF-"))
+
+        # 5. Imutabilidade: após finalizar termo assinado, gerar sem assinatura não o sobrescreve nem altera tem_assinado
+        r_fin = ent_alfa.post(f"/entrega-digital/api/{eid}/finalizar", json={
+            "km_entrega": "12",
+            "emplacamento_opcao": "emplacado",
+            "pular_checklist": False,
+            "checklist": {"nota_fiscal": "SIM"},
+            "pular_pesquisa": True,
+            "aceite_cliente": True,
+            "assinatura_cliente": _gerar_png_data_url(vazio=False),
+        })
+        self.assertEqual(r_fin.status_code, 200, r_fin.get_data(as_text=True))
+        fin = r_fin.get_json()
+        termo_id = fin["doc_id"]
+        termo_bytes_antes = ent_alfa.get(f"/entrega-digital/download/{termo_id}").data
+        versao_assinado_antes = fin["estado"]["versao_atual"]
+        status_antes = fin["estado"]["status"]
+
+        r_after = ent_alfa.post(f"/entrega-digital/api/{eid}/gerar-sem-assinatura", json={"origem": "etapa1"})
+        self.assertEqual(r_after.status_code, 200, r_after.get_data(as_text=True))
+        est_api = ent_alfa.get(f"/entrega-digital/api/{eid}").get_json()
+        termo_doc = next(d for d in est_api["documentos"] if d["id"] == termo_id)
+        self.assertEqual(termo_doc["status"], "ativo")
+        self.assertEqual(est_api["estado"]["status"], status_antes)
+        self.assertEqual(est_api["estado"]["versao_atual"], versao_assinado_antes)
+        self.assertEqual(ent_alfa.get(f"/entrega-digital/download/{termo_id}").data, termo_bytes_antes)
+
+        lista_2 = ent_alfa.get("/entregas/api/?status=agendado").get_json()
+        row_2 = next(r for r in lista_2 if r["id"] == eid)
+        self.assertTrue(row_2["entrega_digital"]["tem_assinado"])
+        self.assertTrue(row_2["entrega_digital"]["tem_checklist_pdf"])
+
+        # 6. RBAC e Anti-IDOR para vendedor
+        ok_v, msg_v = database.salvar_entrega({
+            "data_entrega": "2026-12-04",
+            "hora_entrega": "16:30",
+            "veiculo": "COMPASS",
+            "cor": "CINZA",
+            "chassi": "9BWZZZ377VTCHK002",
+            "tipo_proposta": "VD",
+            "proposta": "9300",
+            "vendedor": "Vendedor Alfa",
+            "nome": "CLIENTE VEND CHECKLIST",
+            "cpfcnpj": "333.444.555-66",
+            "telefone": "(21) 94444-5555",
+            "email": "vend_chk@example.com",
+            "loja": "LOJA ALFA",
+        }, "novo")
+        self.assertTrue(ok_v, msg_v)
+        eid_v = database.buscar_entregas(status="agendado", termo_busca="9BWZZZ377VTCHK002")[0][0]
+
+        rv = vend_alfa.post(f"/entrega-digital/api/{eid_v}/gerar-sem-assinatura", json={"origem": "etapa1"})
+        self.assertEqual(rv.status_code, 200, rv.get_data(as_text=True))
+        dv = rv.get_json()
+        self.assertEqual(database.buscar_registro_completo(eid_v)["status"], "agendado")
+        self.assertEqual(vend_alfa.post(f"/entregas/api/{eid_v}/entregar").status_code, 403)
+        self.assertEqual(vend_beta.post(f"/entrega-digital/api/{eid_v}/gerar-sem-assinatura", json={"origem": "etapa1"}).status_code, 403)
+        self.assertEqual(vend_beta.get(dv["download_url"]).status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

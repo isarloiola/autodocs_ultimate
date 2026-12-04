@@ -78,7 +78,7 @@ def salvar_entrega_digital(entrega_id: int, campos: dict) -> dict:
                 "emplacamento_opcao": "",
                 "app_status": "",
                 "rodas_tipo": "",
-                "autoriza_imagem": 0,
+                "autoriza_imagem": 1,
                 "ressalvas": "",
                 "regra_revisao_texto": "",
                 "checklist_status": "pendente",
@@ -221,6 +221,7 @@ def buscar_resumo_entregas_digitais(ids: list[int]) -> dict[int, dict]:
                     "versao_atual": int(ver or 0),
                     "total_docs": 0,
                     "tem_assinado": False,
+                    "tem_checklist_pdf": False,
                     "ultimo_doc_id": None,
                     "ultimo_doc_tipo": None,
                     "termo_assinado_id": None,
@@ -243,6 +244,7 @@ def buscar_resumo_entregas_digitais(ids: list[int]) -> dict[int, dict]:
                     "versao_atual": 0,
                     "total_docs": 0,
                     "tem_assinado": False,
+                    "tem_checklist_pdf": False,
                     "ultimo_doc_id": None,
                     "ultimo_doc_tipo": None,
                     "termo_assinado_id": None,
@@ -254,8 +256,13 @@ def buscar_resumo_entregas_digitais(ids: list[int]) -> dict[int, dict]:
                     item["tem_assinado"] = True
                     if item["termo_assinado_id"] is None and doc_status == "ativo":
                         item["termo_assinado_id"] = int(doc_id)
+                elif tipo == "checklist_sem_assinatura":
+                    item["tem_checklist_pdf"] = True
                 if doc_status == "ativo":
                     if tipo == "dossie_completo":
+                        item["ultimo_doc_id"] = int(doc_id)
+                        item["ultimo_doc_tipo"] = tipo
+                    elif tipo == "termo_assinado" and item["ultimo_doc_tipo"] != "dossie_completo":
                         item["ultimo_doc_id"] = int(doc_id)
                         item["ultimo_doc_tipo"] = tipo
                     elif item["ultimo_doc_id"] is None:
