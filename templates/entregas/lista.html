@@ -102,14 +102,14 @@
             <td x-text="r.hora"></td>
             <td x-text="r.data"></td>
             <td>
-              <div x-text="r.veiculo"></div>
+              <div class="priv-blur" x-text="r.veiculo"></div>
               {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') %}
               <div class="text-muted text-xs" x-show="r.loja" x-text="'🏪 ' + r.loja"></div>
               {% endif %}
             </td>
-            <td x-text="r.cliente"></td>
-            <td class="font-mono text-xs" x-text="r.chassi || '—'"></td>
-            <td x-text="r.vendedor || '—'"></td>
+            <td class="priv-blur" x-text="r.cliente"></td>
+            <td class="font-mono text-xs priv-blur" x-text="r.chassi || '—'"></td>
+            <td class="priv-blur" x-text="r.vendedor || '—'"></td>
             <td>
               <span class="badge"
                 :class="{
@@ -326,8 +326,8 @@
         <div class="flex items-start justify-between">
           <div>
             <span class="text-xs text-slate-500 font-mono" x-text="'#' + r.id"></span>
-            <div class="font-bold text-white text-base" x-text="r.cliente"></div>
-            <div class="text-sm text-slate-300 font-semibold" x-text="r.veiculo"></div>
+            <div class="font-bold text-white text-base priv-blur" x-text="r.cliente"></div>
+            <div class="text-sm text-slate-300 font-semibold priv-blur" x-text="r.veiculo"></div>
             {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') %}
             <div class="text-xs text-slate-400" x-show="r.loja" x-text="'🏪 ' + r.loja"></div>
             {% endif %}
@@ -348,7 +348,7 @@
           </div>
           <div>
             <span class="text-[#888888] block text-[10px] uppercase font-semibold">Chassi</span>
-            <span class="font-mono text-xs" x-text="r.chassi || '—'"></span>
+            <span class="font-mono text-xs priv-blur" x-text="r.chassi || '—'"></span>
           </div>
         </div>
 
@@ -543,7 +543,7 @@
           </div>
 
           <div x-show="xmlColarAberto" x-cloak class="mt-3 pt-3 border-t border-slate-700/80">
-            <textarea x-model="xmlTexto" rows="4"
+            <textarea class="priv-blur" x-model="xmlTexto" rows="4"
                       placeholder="Cole aqui o conteúdo do XML da NF-e (funciona mesmo copiado do navegador)..."
                       style="width:100%; font-family:monospace; font-size:11px; background:#0f1419; border:1px solid #3a424d; color:#e5e7eb; border-radius:6px; padding:8px;"></textarea>
             <div class="flex justify-end gap-2 mt-2">
@@ -585,7 +585,7 @@
           </div>
           <div class="form-row">
             <label>Veículo *</label>
-            <select x-model="modal.form.veiculo" required>
+            <select class="priv-blur" x-model="modal.form.veiculo" required>
               <option value="">Selecione...</option>
               <template x-for="v in veiculos" :key="v">
                 <option :value="v" x-text="v"></option>
@@ -594,7 +594,7 @@
           </div>
           <div class="form-row">
             <label>Cor</label>
-            <input type="text" x-model="modal.form.cor" placeholder="Ex: Branco Ártico">
+            <input type="text" class="priv-blur" x-model="modal.form.cor" placeholder="Ex: Branco Ártico">
           </div>
         </div>
 
@@ -604,11 +604,11 @@
           <div class="form-row">
             <label>Chassi (17 caracteres)</label>
             <input type="text" x-model="modal.form.chassi" maxlength="17"
-                   placeholder="9BW..." style="font-family:monospace;">
+                   class="priv-blur" placeholder="9BW..." style="font-family:monospace;">
           </div>
           <div class="form-row">
             <label>Tipo de Proposta</label>
-            <select x-model="modal.form.tipo_proposta">
+            <select class="priv-blur" x-model="modal.form.tipo_proposta">
               <option value="">Selecione...</option>
               {% for t in tipos_proposta %}
               <option value="{{ t }}">{{ t }}</option>
@@ -617,19 +617,20 @@
           </div>
           <div class="form-row">
             <label>Nº Proposta</label>
-            <input type="text" x-model="modal.form.proposta">
+            <input type="text" class="priv-blur" x-model="modal.form.proposta">
           </div>
           <div class="form-row">
             <label>Vendedor *</label>
             {% if session_nivel == 'vendedor' %}
             <input type="text" x-model="modal.form.vendedor" readonly required
-                   class="opacity-75 cursor-not-allowed" style="text-transform: uppercase;">
+                   class="opacity-75 cursor-not-allowed priv-blur" style="text-transform: uppercase;">
             {% else %}
             <input type="text"
                    x-model="modal.form.vendedor"
                    list="datalist-vendedores"
                    required
                    autocomplete="off"
+                   class="priv-blur"
                    placeholder="Selecione ou digite o nome do vendedor..."
                    style="text-transform: uppercase;">
             <datalist id="datalist-vendedores">
@@ -641,7 +642,7 @@
           </div>
           <div class="form-row">
             <label>VU (Veículo Usado)</label>
-            <input type="text" x-model="modal.form.vu" placeholder="Chassi ou placa">
+            <input type="text" class="priv-blur" x-model="modal.form.vu" placeholder="Chassi ou placa">
           </div>
           <div class="form-row">
             <label>Emplacamento</label>
@@ -652,7 +653,7 @@
           </div>
           <div class="form-row col-span-2">
             <label>Acessórios</label>
-            <input type="text" x-model="modal.form.acessorios">
+            <input type="text" class="priv-blur" x-model="modal.form.acessorios">
           </div>
         </div>
 
@@ -674,8 +675,8 @@
                        style="padding:8px 12px; cursor:pointer; border-bottom:1px solid var(--border);"
                        @mouseenter="$el.style.background='rgba(255,255,255,.05)'"
                        @mouseleave="$el.style.background=''">
-                    <div class="text-sm" x-text="c.nome + ' (' + c.tipo + ')'"></div>
-                    <div class="text-muted text-xs" x-text="(c.telefone || '') + (c.email ? ' — ' + c.email : '')"></div>
+                    <div class="text-sm priv-blur" x-text="c.nome + ' (' + c.tipo + ')'"></div>
+                    <div class="text-muted text-xs priv-blur" x-text="(c.telefone || '') + (c.email ? ' — ' + c.email : '')"></div>
                   </div>
                 </template>
               </div>
@@ -683,21 +684,21 @@
           </div>
           <div class="form-row col-span-2">
             <label>Nome Completo *</label>
-            <input type="text" x-model="modal.form.nome" required placeholder="Nome do cliente">
+            <input type="text" class="priv-blur" x-model="modal.form.nome" required placeholder="Nome do cliente">
           </div>
           <div class="form-row">
             <label>CPF / CNPJ</label>
-            <input type="text" x-model="modal.form.cpfcnpj" @input="onCpfCnpj($event)"
+            <input type="text" class="priv-blur" x-model="modal.form.cpfcnpj" @input="onCpfCnpj($event)"
                    placeholder="000.000.000-00">
           </div>
           <div class="form-row">
             <label>Telefone</label>
-            <input type="tel" x-model="modal.form.telefone" @input="onTelefone($event)"
+            <input type="tel" class="priv-blur" x-model="modal.form.telefone" @input="onTelefone($event)"
                    placeholder="(00) 00000-0000">
           </div>
           <div class="form-row col-span-2">
             <label>E-mail</label>
-            <input type="email" x-model="modal.form.email" placeholder="cliente@email.com">
+            <input type="email" class="priv-blur" x-model="modal.form.email" placeholder="cliente@email.com">
           </div>
         </div>
 
@@ -706,16 +707,16 @@
         <div class="form-grid mb-4">
           <div class="form-row col-span-2">
             <label>Logradouro</label>
-            <input type="text" x-model="modal.form.endereco" placeholder="Rua, número, complemento">
+            <input type="text" class="priv-blur" x-model="modal.form.endereco" placeholder="Rua, número, complemento">
           </div>
           <div class="form-row">
             <label>CEP</label>
-            <input type="text" x-model="modal.form.cep" @input="onCep($event)"
+            <input type="text" class="priv-blur" x-model="modal.form.cep" @input="onCep($event)"
                    placeholder="00000-000">
           </div>
           <div class="form-row">
             <label>Cidade</label>
-            <input type="text" x-model="modal.form.cidade">
+            <input type="text" class="priv-blur" x-model="modal.form.cidade">
           </div>
           <div class="form-row">
             <label>Estado (UF)</label>
@@ -731,7 +732,7 @@
         <!-- Observações -->
         <div class="form-row mb-4">
           <label>Observações</label>
-          <textarea x-model="modal.form.observacoes" rows="5"
+          <textarea class="priv-blur" x-model="modal.form.observacoes" rows="5"
                     style="min-height: 110px; font-size: 13px; line-height: 1.5;"
                     placeholder="Informações adicionais..."></textarea>
         </div>
@@ -767,7 +768,7 @@
       <form @submit.prevent="{% if 'editar_entrega' in session_perms %}salvarPendenciaModal(){% endif %}">
         <div class="form-row mb-4">
           <label>Descrição das Pendências</label>
-          <textarea x-model="pendenciaModal.texto" rows="7"
+          <textarea class="priv-blur" x-model="pendenciaModal.texto" rows="7"
                     {% if 'editar_entrega' not in session_perms %}readonly{% endif %}
                     style="min-height: 160px; font-size: 14px; line-height: 1.5;"
                     placeholder="{{ 'Escreva as pendências aqui...' if 'editar_entrega' in session_perms else 'Nenhuma pendência registrada.' }}"></textarea>
@@ -789,7 +790,7 @@
   <!-- ══ MODAL: Documentos ═══════════════════════════════════ -->
   <div x-show="docs.aberto" x-cloak class="modal-overlay" @click.self="docs.aberto = false">
     <div class="modal-box" style="max-width:540px;">
-      <div class="modal-title">📄 Documentos — <span x-text="docs.veiculo"></span></div>
+      <div class="modal-title">📄 Documentos — <span class="priv-blur" x-text="docs.veiculo"></span></div>
 
       <template x-if="docs.carregando">
         <p class="text-muted text-sm" style="padding:24px 0; text-align:center;">
@@ -865,8 +866,8 @@
                    style="padding:8px 12px; cursor:pointer; border-bottom:1px solid var(--border);"
                    @mouseenter="$el.style.background='rgba(255,255,255,.05)'"
                    @mouseleave="$el.style.background=''">
-                <div class="text-sm" x-text="c.nome + ' (' + c.tipo + ')'"></div>
-                <div class="text-muted text-xs" x-text="(c.telefone || '') + (c.email ? ' — ' + c.email : '')"></div>
+                <div class="text-sm priv-blur" x-text="c.nome + ' (' + c.tipo + ')'"></div>
+                <div class="text-muted text-xs priv-blur" x-text="(c.telefone || '') + (c.email ? ' — ' + c.email : '')"></div>
               </div>
             </template>
           </div>
@@ -882,8 +883,8 @@
         <div class="flex items-center gap-2 mb-2 p-2"
              style="background:var(--bg-card); border:1px solid var(--border); border-radius:6px;">
           <div style="flex:1;">
-            <div class="text-sm" x-text="c.nome"></div>
-            <div class="text-muted text-xs"
+            <div class="text-sm priv-blur" x-text="c.nome"></div>
+            <div class="text-muted text-xs priv-blur"
                  x-text="(c.telefone ? '📱 ' + c.telefone : 'sem telefone') + (c.email ? '  📧 ' + c.email : '')"></div>
           </div>
           <button @click="removerContato(idx)" class="btn btn-danger btn-xs" title="Remover">✕</button>
@@ -893,7 +894,7 @@
       <!-- Mensagem -->
       <div class="form-row mt-4 mb-4">
         <label>Mensagem</label>
-        <textarea x-model="conf.mensagem" rows="5"
+        <textarea class="priv-blur" x-model="conf.mensagem" rows="5"
                   placeholder="Digite a mensagem de confirmação..."></textarea>
       </div>
 
@@ -924,7 +925,7 @@
               <template x-for="h in conf.historico" :key="h.id">
                 <tr>
                   <td class="text-muted text-xs" x-text="h.enviado_em"></td>
-                  <td class="text-sm" x-text="h.contato_nome || '—'"></td>
+                  <td class="text-sm priv-blur" x-text="h.contato_nome || '—'"></td>
                   <td x-text="h.meio"></td>
                   <td>
                     <span class="badge"
@@ -936,7 +937,7 @@
                       x-text="h.status">
                     </span>
                   </td>
-                  <td class="text-muted" x-text="h.usuario"></td>
+                  <td class="text-muted priv-blur" x-text="h.usuario"></td>
                 </tr>
               </template>
             </tbody>
@@ -958,11 +959,11 @@
         <button type="button" @click="acessorioModal.aberto = false" class="btn btn-neutral btn-xs" title="Fechar">✕</button>
       </div>
       <p class="text-muted text-xs mb-3">
-        <strong x-text="acessorioModal.cliente"></strong> — <span x-text="acessorioModal.veiculo"></span>
+        <strong class="priv-blur" x-text="acessorioModal.cliente"></strong> — <span class="priv-blur" x-text="acessorioModal.veiculo"></span>
       </p>
       <div class="form-row mb-3">
         <label>Descrição dos Acessórios</label>
-        <textarea x-model="acessorioModal.acessorios" rows="3" placeholder="Ex: INSULFILME, SANTO ANTÔNIO, ENGATE..."></textarea>
+        <textarea class="priv-blur" x-model="acessorioModal.acessorios" rows="3" placeholder="Ex: INSULFILME, SANTO ANTÔNIO, ENGATE..."></textarea>
       </div>
       <div class="form-row mb-4" style="flex-direction:row; align-items:center; gap:8px;">
         <input type="checkbox" x-model="acessorioModal.acessorios_ok" id="acessorio-ok-check">
@@ -1006,7 +1007,7 @@
               <template x-for="t in migrarModal.temporarios" :key="t.nome">
                 <label style="display:flex; align-items:center; gap:8px; text-transform:none; font-size:13px; color:var(--text-main); cursor:pointer;">
                   <input type="checkbox" :value="t.nome" x-model="migrarModal.origens">
-                  <span x-text="t.nome" style="font-weight:600;"></span>
+                  <span class="priv-blur" x-text="t.nome" style="font-weight:600;"></span>
                   <span class="text-muted text-xs" style="margin-left:auto;" x-text="t.total + ' entrega(s)'"></span>
                 </label>
               </template>
@@ -1015,7 +1016,7 @@
 
           <div class="form-row mb-4">
             <label>Migrar para Vendedor com Conta *</label>
-            <select x-model="migrarModal.destinoId">
+            <select class="priv-blur" x-model="migrarModal.destinoId">
               <option value="">Selecione a conta de destino...</option>
               <template x-for="c in migrarModal.contas" :key="c.id">
                 <option :value="c.id" x-text="c.nome + ' (' + c.nivel + ')'"></option>
@@ -1054,12 +1055,12 @@
             <div class="detail-section-title">🚙 Veículo</div>
             <div class="detail-grid">
               <div class="detail-row"><span class="detail-label">Loja</span><span class="detail-value" x-text="detalhe.dados.loja || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Veículo</span><span class="detail-value" x-text="detalhe.dados.veiculo || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Cor</span><span class="detail-value" x-text="detalhe.dados.cor || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Chassi</span><span class="detail-value font-mono" x-text="detalhe.dados.chassi || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Proposta</span><span class="detail-value" x-text="(detalhe.dados.tipo_proposta ? detalhe.dados.tipo_proposta + ' ' : '') + (detalhe.dados.proposta || '—')"></span></div>
-              <div class="detail-row"><span class="detail-label">VU</span><span class="detail-value" x-text="detalhe.dados.vu || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Acessórios</span><span class="detail-value" x-text="detalhe.dados.acessorios || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Veículo</span><span class="detail-value priv-blur" x-text="detalhe.dados.veiculo || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Cor</span><span class="detail-value priv-blur" x-text="detalhe.dados.cor || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Chassi</span><span class="detail-value font-mono priv-blur" x-text="detalhe.dados.chassi || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Proposta</span><span class="detail-value priv-blur" x-text="(detalhe.dados.tipo_proposta ? detalhe.dados.tipo_proposta + ' ' : '') + (detalhe.dados.proposta || '—')"></span></div>
+              <div class="detail-row"><span class="detail-label">VU</span><span class="detail-value priv-blur" x-text="detalhe.dados.vu || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Acessórios</span><span class="detail-value priv-blur" x-text="detalhe.dados.acessorios || '—'"></span></div>
             </div>
           </div>
 
@@ -1068,7 +1069,7 @@
             <div class="detail-grid">
               <div class="detail-row"><span class="detail-label">Data</span><span class="detail-value" x-text="detalhe.dados.data_entrega || '—'"></span></div>
               <div class="detail-row"><span class="detail-label">Hora</span><span class="detail-value" x-text="detalhe.dados.hora || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Vendedor</span><span class="detail-value" x-text="detalhe.dados.vendedor || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Vendedor</span><span class="detail-value priv-blur" x-text="detalhe.dados.vendedor || '—'"></span></div>
               <div class="detail-row"><span class="detail-label">Emplacamento</span><span class="detail-value" x-text="detalhe.dados.emplacamento ? '✓ Sim' : 'Não'"></span></div>
               <div class="detail-row"><span class="detail-label" x-text="getAppName(detalhe.dados.loja)"></span><span class="detail-value" x-text="detalhe.dados.fordpass ? '✓ Sim' : 'Não'"></span></div>
             </div>
@@ -1077,11 +1078,11 @@
           <div class="detail-section">
             <div class="detail-section-title">👤 Cliente</div>
             <div class="detail-grid">
-              <div class="detail-row"><span class="detail-label">Nome</span><span class="detail-value" x-text="detalhe.dados.nome || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">CPF/CNPJ</span><span class="detail-value font-mono" x-text="detalhe.dados.cpfcnpj || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Telefone</span><span class="detail-value" x-text="detalhe.dados.telefone || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">E-mail</span><span class="detail-value" x-text="detalhe.dados.email || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Endereço</span><span class="detail-value" x-text="[detalhe.dados.endereco, detalhe.dados.cidade, detalhe.dados.estado].filter(Boolean).join(', ') || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Nome</span><span class="detail-value priv-blur" x-text="detalhe.dados.nome || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">CPF/CNPJ</span><span class="detail-value font-mono priv-blur" x-text="detalhe.dados.cpfcnpj || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Telefone</span><span class="detail-value priv-blur" x-text="detalhe.dados.telefone || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">E-mail</span><span class="detail-value priv-blur" x-text="detalhe.dados.email || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Endereço</span><span class="detail-value priv-blur" x-text="[detalhe.dados.endereco, detalhe.dados.cidade, detalhe.dados.estado].filter(Boolean).join(', ') || '—'"></span></div>
             </div>
           </div>
 
@@ -1090,10 +1091,10 @@
               <div class="detail-section-title">⚠️ Pendências / Observações</div>
               <div class="detail-grid">
                 <template x-if="detalhe.dados.observacoes">
-                  <div class="detail-row"><span class="detail-label">Observações</span><span class="detail-value" x-text="detalhe.dados.observacoes"></span></div>
+                  <div class="detail-row"><span class="detail-label">Observações</span><span class="detail-value priv-blur" x-text="detalhe.dados.observacoes"></span></div>
                 </template>
                 <template x-if="detalhe.dados.pendencias">
-                  <div class="detail-row"><span class="detail-label">Pendências</span><span class="detail-value" x-text="detalhe.dados.pendencias"></span></div>
+                  <div class="detail-row"><span class="detail-label">Pendências</span><span class="detail-value priv-blur" x-text="detalhe.dados.pendencias"></span></div>
                 </template>
                 <template x-if="detalhe.dados.pend_financeiro">
                   <div class="detail-row"><span class="detail-label">Fin.</span><span class="detail-value badge badge-cancelado">Pendente</span></div>
@@ -1119,7 +1120,7 @@
     <div class="modal-box" style="max-width:640px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--border);">
         <span class="modal-title" style="margin-bottom:0; border-bottom:none; padding-bottom:0;">
-          ✍️ Entrega Digital #<span x-text="digitalModal.id"></span> — <span x-text="digitalModal.cliente"></span>
+          ✍️ Entrega Digital #<span x-text="digitalModal.id"></span> — <span class="priv-blur" x-text="digitalModal.cliente"></span>
         </span>
         <button type="button" @click="digitalModal.aberto = false" class="btn btn-neutral btn-xs">✕</button>
       </div>
@@ -1180,7 +1181,7 @@
             <div class="p-3 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
               <div class="section-title mb-2" style="font-size:12px;">📧 Enviar PDF Atual por E-mail</div>
               <div class="flex gap-2">
-                <input type="email" x-model="digitalModal.email" placeholder="cliente@email.com" style="flex:1;">
+                <input type="email" class="priv-blur" x-model="digitalModal.email" placeholder="cliente@email.com" style="flex:1;">
                 <button type="button" @click="enviarEmailDigital()" :disabled="digitalModal.enviandoEmail" class="btn btn-blue btn-sm">
                   <span x-show="digitalModal.enviandoEmail" class="spinner"></span>
                   <span>Enviar</span>

@@ -79,16 +79,16 @@
               <div class="text-muted text-xs" x-text="r.hora"></div>
             </td>
             <td>
-              <div class="font-bold text-slate-200" x-text="r.veiculo"></div>
+              <div class="font-bold text-slate-200 priv-blur" x-text="r.veiculo"></div>
               {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') %}
               <div class="text-muted text-xs" x-show="r.loja" x-text="'🏪 ' + r.loja"></div>
               {% endif %}
             </td>
             <td>
-              <div x-text="r.nome"></div>
-              <div class="text-muted text-xs" x-text="r.vendedor"></div>
+              <div class="priv-blur" x-text="r.nome"></div>
+              <div class="text-muted text-xs priv-blur" x-text="r.vendedor"></div>
             </td>
-            <td class="font-mono text-xs" x-text="r.chassi || '—'"></td>
+            <td class="font-mono text-xs priv-blur" x-text="r.chassi || '—'"></td>
             <td>
               <span class="badge"
                 :class="{
@@ -98,7 +98,7 @@
                 x-text="r.status">
               </span>
             </td>
-            <td x-text="r.vendedor || '—'"></td>
+            <td class="priv-blur" x-text="r.vendedor || '—'"></td>
             <td>
               {% if 'editar_entrega' in session_perms %}
               <div class="flex flex-wrap gap-1.5 mb-2">
@@ -132,7 +132,7 @@
                 </button>
               </div>
               <div @click="abrirObsModal(r)"
-                   class="p-2 bg-slate-800/40 rounded border border-slate-700/60 cursor-pointer hover:bg-slate-800/80 transition text-sm text-slate-200 whitespace-pre-wrap"
+                   class="p-2 bg-slate-800/40 rounded border border-slate-700/60 cursor-pointer hover:bg-slate-800/80 transition text-sm text-slate-200 whitespace-pre-wrap priv-blur"
                    style="min-height: 44px;"
                    title="Clique para abrir editor amplo de observações/pendências"
                    x-text="r.pendencias_texto || 'Sem observação registrada. Clique para editar...'">
@@ -158,7 +158,7 @@
               </div>
               <div @click="r.pendencias_texto && abrirObsModal(r)"
                    :class="r.pendencias_texto ? 'cursor-pointer hover:bg-slate-800/80' : 'cursor-default text-slate-400'"
-                   class="p-2 bg-slate-800/40 rounded border border-slate-700/60 transition text-sm text-slate-200 whitespace-pre-wrap"
+                   class="p-2 bg-slate-800/40 rounded border border-slate-700/60 transition text-sm text-slate-200 whitespace-pre-wrap priv-blur"
                    style="min-height: 44px;"
                    x-text="r.pendencias_texto || 'Sem observação registrada.'">
               </div>
@@ -186,13 +186,13 @@
   <div x-show="modalObs.aberto" x-cloak class="modal-overlay">
     <div class="modal-box" style="max-width:680px; width:95%;">
       <div class="modal-title">
-        <span>📝 Observações / Pendências — <span class="text-gold" x-text="modalObs.titulo"></span></span>
+        <span>📝 Observações / Pendências — <span class="text-gold priv-blur" x-text="modalObs.titulo"></span></span>
         <button type="button" @click="modalObs.aberto = false" class="btn btn-neutral btn-xs">✕</button>
       </div>
       <form @submit.prevent="{% if 'editar_entrega' in session_perms %}salvarObsModal(){% endif %}">
         <div class="form-row mb-4">
           <label>Descrição detalhada da observação / pendência</label>
-          <textarea x-model="modalObs.texto" rows="8"
+          <textarea class="priv-blur" x-model="modalObs.texto" rows="8"
                     {% if 'editar_entrega' not in session_perms %}readonly{% endif %}
                     style="min-height: 180px; font-size: 14px; line-height: 1.5;"
                     placeholder="{{ 'Descreva os detalhes da pendência ou observação...' if 'editar_entrega' in session_perms else 'Nenhuma observação registrada.' }}"></textarea>

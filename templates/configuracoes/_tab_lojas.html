@@ -83,7 +83,7 @@
             <div class="form-grid mb-3">
               <div class="form-row">
                 <label>CNPJ da Concessionária (exclusão do extrator)</label>
-                <input type="text" x-model="loja.cnpj"
+                <input type="text" class="priv-blur" x-model="loja.cnpj"
                        :readonly="!podeConfigurarLojas || !loja.editavel"
                        :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
                        placeholder="00.000.000/0000-00"
@@ -91,7 +91,7 @@
               </div>
               <div class="form-row">
                 <label>Domínio de E-mail (exclusão do extrator)</label>
-                <input type="text" x-model="loja.dominio"
+                <input type="text" class="priv-blur" x-model="loja.dominio"
                        :readonly="!podeConfigurarLojas || !loja.editavel"
                        :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
                        placeholder="exemplo.com.br"
@@ -128,7 +128,7 @@
               </div>
               <div class="form-row">
                 <label>Telefone Pós-Venda (Opcional no Documento)</label>
-                <input type="text" x-model="loja.telefone_posvenda"
+                <input type="text" class="priv-blur" x-model="loja.telefone_posvenda"
                        :readonly="!podeConfigurarLojas || !loja.editavel"
                        :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
                        placeholder="(21) 0000-0000"
@@ -214,7 +214,7 @@
               </div>
               <div class="form-row col-span-2">
                 <label>Google Forms Submission URL</label>
-                <input type="url" x-model="loja.forms_url"
+                <input type="url" class="priv-blur" x-model="loja.forms_url"
                        :readonly="!podeConfigurarLojas || !loja.editavel"
                        :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
                        placeholder="https://docs.google.com/forms/d/e/.../formResponse"
@@ -222,7 +222,7 @@
               </div>
               <div class="form-row col-span-2">
                 <label>Google Forms Custom Mapping (JSON Opcional)</label>
-                <textarea x-model="loja.forms_mapping"
+                <textarea class="priv-blur" x-model="loja.forms_mapping"
                           :readonly="!podeConfigurarLojas || !loja.editavel"
                           :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
                           rows="2" style="font-family: monospace; font-size: 11px;"
@@ -235,7 +235,7 @@
             <div class="form-grid">
               <div class="form-row">
                 <label>SMTP Host</label>
-                <input type="text" x-model="loja.smtp_host"
+                <input type="text" class="priv-blur" x-model="loja.smtp_host"
                        :readonly="!podeConfigurarLojas || !loja.editavel"
                        :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
                        placeholder="smtp.gmail.com"
@@ -251,7 +251,7 @@
               </div>
               <div class="form-row">
                 <label>SMTP Usuário / E-mail</label>
-                <input type="text" x-model="loja.smtp_user"
+                <input type="text" class="priv-blur" x-model="loja.smtp_user"
                        :readonly="!podeConfigurarLojas || !loja.editavel"
                        :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
                        placeholder="filial@empresa.com"
@@ -280,7 +280,7 @@
               </div>
               <div class="form-row">
                 <label>E-mail Remetente (From Address)</label>
-                <input type="text" x-model="loja.smtp_from"
+                <input type="text" class="priv-blur" x-model="loja.smtp_from"
                        :readonly="!podeConfigurarLojas || !loja.editavel"
                        :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
                        placeholder="ford@empresa.com"

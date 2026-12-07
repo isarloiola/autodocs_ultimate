@@ -72,8 +72,8 @@
               <template x-for="e in hoje" :key="e.id">
                 <tr>
                   <td x-text="e.hora"></td>
-                  <td x-text="e.veiculo"></td>
-                  <td x-text="e.nome"></td>
+                  <td class="priv-blur" x-text="e.veiculo"></td>
+                  <td class="priv-blur" x-text="e.nome"></td>
                 </tr>
               </template>
             </tbody>
@@ -91,7 +91,7 @@
       <template x-for="([nome, qtd], idx) in (metricas.top_vendedores || [])" :key="nome || idx">
         <div class="flex items-center gap-3 mb-3">
           <span class="text-gold font-bold" style="width:20px;" x-text="idx + 1 + 'º'"></span>
-          <span class="text-sm flex-1" x-text="nome"></span>
+          <span class="text-sm flex-1 priv-blur" x-text="nome"></span>
           <span class="badge badge-entregue" x-text="qtd + ' entregas'"></span>
         </div>
       </template>
@@ -108,7 +108,7 @@
       <template x-for="([veiculo, qtd], idx) in (metricas.top_veiculos || [])" :key="(veiculo || '') + '-' + idx">
         <div class="card" style="min-width:160px; text-align:center;">
           <div class="text-gold font-bold" style="font-size:24px;" x-text="qtd"></div>
-          <div class="text-sm" x-text="veiculo"></div>
+          <div class="text-sm priv-blur" x-text="veiculo"></div>
         </div>
       </template>
     </div>
@@ -137,7 +137,7 @@
             <template x-for="(log, i) in logs" :key="i">
               <tr>
                 <td class="text-muted text-xs" x-text="log.timestamp"></td>
-                <td x-text="log.usuario"></td>
+                <td class="priv-blur" x-text="log.usuario"></td>
                 <td>
                   <span class="badge"
                     :class="{
@@ -149,7 +149,7 @@
                   </span>
                 </td>
                 <td class="text-muted" x-text="log.entrega_id || '—'"></td>
-                <td class="text-muted text-xs" x-text="log.detalhe || '—'"></td>
+                <td class="text-muted text-xs priv-blur" x-text="log.detalhe || '—'"></td>
               </tr>
             </template>
           </tbody>

@@ -51,15 +51,15 @@
         <template x-for="c in rows" :key="c.id">
           <tr>
             <td class="text-muted text-xs" x-text="c.id"></td>
-            <td x-text="c.nome"></td>
+            <td class="priv-blur" x-text="c.nome"></td>
             <td>
               <span class="badge badge-agendado" x-text="c.tipo"></span>
               <template x-if="c.tipo === 'Vendedor' && !c.tem_usuario">
                 <span class="badge badge-cancelado" style="background:#d32f2f; color:#fff; padding:2px 6px; margin-left:4px; cursor:default;" title="Vendedor sem conta de usuário cadastrada">⚠️ Sem conta</span>
               </template>
             </td>
-            <td class="font-mono text-xs" x-text="c.telefone || '—'"></td>
-            <td class="text-muted" x-text="c.email || '—'"></td>
+            <td class="font-mono text-xs priv-blur" x-text="c.telefone || '—'"></td>
+            <td class="text-muted priv-blur" x-text="c.email || '—'"></td>
             <td>
               <span class="badge"
                 :class="{
@@ -101,7 +101,7 @@
         <div class="form-grid mb-4">
           <div class="form-row col-span-2">
             <label>Nome Completo *</label>
-            <input type="text" x-model="vendedor.form.nome" required placeholder="Nome do vendedor"
+            <input type="text" class="priv-blur" x-model="vendedor.form.nome" required placeholder="Nome do vendedor"
                    @input="vendedor.form.login = sugerirLogin($event.target.value)">
           </div>
           <div class="form-row">
@@ -113,21 +113,21 @@
           </div>
           <div class="form-row">
             <label>CPF * (Apenas números)</label>
-            <input type="text" x-model="vendedor.form.cpf" required placeholder="000.000.000-00"
+            <input type="text" class="priv-blur" x-model="vendedor.form.cpf" required placeholder="000.000.000-00"
                    @input="vendedor.form.cpf = mascaraCPF($event.target.value)" maxlength="14">
           </div>
           <div class="form-row">
             <label>Telefone *</label>
-            <input type="tel" x-model="vendedor.form.telefone" required placeholder="(00) 00000-0000"
+            <input type="tel" class="priv-blur" x-model="vendedor.form.telefone" required placeholder="(00) 00000-0000"
                    @input="vendedor.form.telefone = mascaraTelefone($event.target.value)" maxlength="15">
           </div>
           <div class="form-row">
             <label>E-mail *</label>
-            <input type="email" x-model="vendedor.form.email" required placeholder="email@loja.com">
+            <input type="email" class="priv-blur" x-model="vendedor.form.email" required placeholder="email@loja.com">
           </div>
           <div class="form-row">
             <label>Login * (Sugestão automática)</label>
-            <input type="text" x-model="vendedor.form.login" required placeholder="nome.sobrenome">
+            <input type="text" class="priv-blur" x-model="vendedor.form.login" required placeholder="nome.sobrenome">
           </div>
           <div class="form-row col-span-2">
             <label>Senha * (mín. 8 caracteres)</label>
@@ -147,17 +147,17 @@
     <div class="modal-box" style="max-width:420px;">
       <div class="modal-title">👤 Criar Conta de Usuário</div>
       <p class="text-muted text-sm mb-4">
-        Crie um login de acesso para o vendedor <strong x-text="quickUser.form.nome"></strong>.
+        Crie um login de acesso para o vendedor <strong class="priv-blur" x-text="quickUser.form.nome"></strong>.
       </p>
       <form @submit.prevent="salvarQuickUser()">
         <div class="form-grid mb-4">
           <div class="form-row col-span-2">
             <label>Nome Completo (Contato)</label>
-            <input type="text" x-model="quickUser.form.nome" disabled style="background:#2a2d2e; cursor:not-allowed; border-color:#444; color:#888;">
+            <input type="text" class="priv-blur" x-model="quickUser.form.nome" disabled style="background:#2a2d2e; cursor:not-allowed; border-color:#444; color:#888;">
           </div>
           <div class="form-row col-span-2">
             <label>Login de Acesso *</label>
-            <input type="text" x-model="quickUser.form.login" required placeholder="nome.sobrenome">
+            <input type="text" class="priv-blur" x-model="quickUser.form.login" required placeholder="nome.sobrenome">
           </div>
           <div class="form-row col-span-2">
             <label>Senha Inicial * (mín. 8 caracteres)</label>
@@ -202,7 +202,7 @@
         <div class="form-grid mb-4">
           <div class="form-row col-span-2">
             <label>Nome *</label>
-            <input type="text" x-model="modal.form.nome" required placeholder="Nome completo">
+            <input type="text" class="priv-blur" x-model="modal.form.nome" required placeholder="Nome completo">
           </div>
           <div class="form-row">
             <label>Tipo</label>
@@ -228,12 +228,12 @@
           </div>
           <div class="form-row">
             <label>Telefone</label>
-            <input type="tel" x-model="modal.form.telefone" placeholder="(00) 00000-0000"
+            <input type="tel" class="priv-blur" x-model="modal.form.telefone" placeholder="(00) 00000-0000"
                    @input="modal.form.telefone = mascaraTelefone($event.target.value)" maxlength="15">
           </div>
           <div class="form-row">
             <label>E-mail</label>
-            <input type="email" x-model="modal.form.email" placeholder="contato@email.com">
+            <input type="email" class="priv-blur" x-model="modal.form.email" placeholder="contato@email.com">
           </div>
           
           <!-- Se for tipo Cliente, exibe dados adicionais e endereço -->
@@ -241,21 +241,21 @@
             <div style="grid-column: span 2; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; border-top: 1px solid #444; padding-top: 10px;">
               <div class="form-row">
                 <label>CPF/CNPJ</label>
-                <input type="text" x-model="modal.form.cpfcnpj" placeholder="000.000.000-00"
+                <input type="text" class="priv-blur" x-model="modal.form.cpfcnpj" placeholder="000.000.000-00"
                        @input="modal.form.cpfcnpj = mascaraCPF($event.target.value)">
               </div>
               <div class="form-row">
                 <label>CEP</label>
-                <input type="text" x-model="modal.form.cep" placeholder="00000-000"
+                <input type="text" class="priv-blur" x-model="modal.form.cep" placeholder="00000-000"
                        @input="modal.form.cep = mascaraCEP($event.target.value)" maxlength="9">
               </div>
               <div class="form-row" style="grid-column: span 2;">
                 <label>Endereço</label>
-                <input type="text" x-model="modal.form.endereco" placeholder="Rua, Número, Bairro">
+                <input type="text" class="priv-blur" x-model="modal.form.endereco" placeholder="Rua, Número, Bairro">
               </div>
               <div class="form-row">
                 <label>Cidade</label>
-                <input type="text" x-model="modal.form.cidade" placeholder="Cidade">
+                <input type="text" class="priv-blur" x-model="modal.form.cidade" placeholder="Cidade">
               </div>
               <div class="form-row">
                 <label>Estado</label>
@@ -266,7 +266,7 @@
           
           <div class="form-row col-span-2">
             <label>Observações</label>
-            <textarea x-model="modal.form.observacoes" rows="2"
+            <textarea class="priv-blur" x-model="modal.form.observacoes" rows="2"
                       placeholder="Informações adicionais..."></textarea>
           </div>
         </div>
@@ -302,7 +302,7 @@
       <!-- Seletor se houver múltiplos resultados -->
       <div x-show="importExterno.resultados.length > 1" class="mb-4">
         <label class="block text-xs font-bold mb-1">Vendedores Encontrados:</label>
-        <select @change="selecionarResult($event.target.value)" class="w-full">
+        <select @change="selecionarResult($event.target.value)" class="w-full priv-blur">
           <option value="">Selecione um vendedor...</option>
           <template x-for="r in importExterno.resultados" :key="r.id">
             <option :value="r.id" x-text="r.nome + ' (Loja: ' + r.loja + ' | CPF: ' + (r.cpf || 'N/D') + ')'"></option>
@@ -314,10 +314,10 @@
       <div x-show="importExterno.vendedorEncontrado" class="mb-4 p-3 rounded" style="background:#2a2d2e; border:1px solid #444;">
         <div class="font-bold text-gold mb-2">Vendedor com Conta Ativa:</div>
         <div class="text-sm space-y-1">
-          <div><strong>Nome:</strong> <span x-text="importExterno.vendedorEncontrado.nome"></span></div>
+          <div><strong>Nome:</strong> <span class="priv-blur" x-text="importExterno.vendedorEncontrado.nome"></span></div>
           <div><strong>Loja Atual:</strong> <span x-text="importExterno.vendedorEncontrado.loja"></span></div>
-          <div><strong>CPF:</strong> <span x-text="importExterno.vendedorEncontrado.cpf || 'NÃO CADASTRADO'"></span></div>
-          <div><strong>Login:</strong> <span x-text="importExterno.vendedorEncontrado.login"></span></div>
+          <div><strong>CPF:</strong> <span class="priv-blur" x-text="importExterno.vendedorEncontrado.cpf || 'NÃO CADASTRADO'"></span></div>
+          <div><strong>Login:</strong> <span class="priv-blur" x-text="importExterno.vendedorEncontrado.login"></span></div>
         </div>
 
         <!-- Se o vendedor não tem CPF, exige preencher agora -->
@@ -325,7 +325,7 @@
           <div class="mt-3 pt-3 border-t border-gray-700">
             <div class="text-gold text-xs font-bold mb-1">⚠️ Esta conta não possui CPF cadastrado. Insira o CPF obrigatório para importar:</div>
             <input type="text" x-model="importExterno.inputCpf" placeholder="000.000.000-00" 
-                   @input="importExterno.inputCpf = mascaraCPF($event.target.value)" maxlength="14" class="w-full">
+                   @input="importExterno.inputCpf = mascaraCPF($event.target.value)" maxlength="14" class="w-full priv-blur">
           </div>
         </template>
       </div>
@@ -338,21 +338,21 @@
         <div class="form-grid">
           <div class="form-row col-span-2">
             <label>Nome Completo *</label>
-            <input type="text" x-model="importExterno.form.nome" required placeholder="Nome do vendedor">
+            <input type="text" class="priv-blur" x-model="importExterno.form.nome" required placeholder="Nome do vendedor">
           </div>
           <div class="form-row">
             <label>CPF * (Único)</label>
-            <input type="text" x-model="importExterno.form.cpf" required placeholder="000.000.000-00"
+            <input type="text" class="priv-blur" x-model="importExterno.form.cpf" required placeholder="000.000.000-00"
                    @input="importExterno.form.cpf = mascaraCPF($event.target.value)" maxlength="14">
           </div>
           <div class="form-row">
             <label>Telefone</label>
-            <input type="tel" x-model="importExterno.form.telefone" placeholder="(00) 00000-0000"
+            <input type="tel" class="priv-blur" x-model="importExterno.form.telefone" placeholder="(00) 00000-0000"
                    @input="importExterno.form.telefone = mascaraTelefone($event.target.value)" maxlength="15">
           </div>
           <div class="form-row col-span-2">
             <label>E-mail</label>
-            <input type="email" x-model="importExterno.form.email" placeholder="email@loja.com">
+            <input type="email" class="priv-blur" x-model="importExterno.form.email" placeholder="email@loja.com">
           </div>
         </div>
       </div>

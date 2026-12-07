@@ -5,7 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>Entrega Digital #{{ entrega.id }} — AutoDocs</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/entrega_digital.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/entrega_digital.css', v='2') }}">
+  {% if session_nivel == 'admin' %}
+  <script src="{{ url_for('static', filename='js/core/privacy_mode.js', v='1') }}"></script>
+  {% endif %}
 </head>
 <body>
   <div id="ed-app" data-entrega-id="{{ entrega.id }}" data-modo="{{ modo_inicial }}">
@@ -18,9 +21,23 @@
           <div id="ed-store-sub" class="ed-brand-sub">Carregando...</div>
         </div>
       </div>
-      <button type="button" id="btn-voltar-painel" class="ed-btn ed-btn-neutral ed-btn-sm">
-        ← Voltar ao Painel
-      </button>
+      <div style="display:flex; align-items:center; gap:8px;">
+        {% if session_nivel == 'admin' %}
+        <button type="button"
+                id="btn-privacy-toggle"
+                data-privacy-toggle
+                class="ed-btn ed-btn-neutral ed-btn-sm"
+                aria-pressed="true"
+                aria-label="Alternar Modo Privacidade"
+                title="Modo Privacidade ATIVO (dados pessoais borrados) — clique para revelar (Alt+Shift+P)">
+          <span data-privacy-icon aria-hidden="true">🙈</span>
+          <span data-privacy-label>Privacidade</span>
+        </button>
+        {% endif %}
+        <button type="button" id="btn-voltar-painel" class="ed-btn ed-btn-neutral ed-btn-sm">
+          ← Voltar ao Painel
+        </button>
+      </div>
     </header>
 
     <main class="ed-container">
@@ -47,27 +64,27 @@
         <section class="ed-summary" aria-label="Resumo do veículo e cliente">
           <div>
             <div class="ed-summary-label">Cliente</div>
-            <div id="ed-sum-cliente" class="ed-summary-val">—</div>
+            <div id="ed-sum-cliente" class="ed-summary-val priv-blur">—</div>
           </div>
           <div>
             <div class="ed-summary-label">CPF / CNPJ</div>
-            <div id="ed-sum-cpf" class="ed-summary-val">—</div>
+            <div id="ed-sum-cpf" class="ed-summary-val priv-blur">—</div>
           </div>
           <div>
             <div class="ed-summary-label">Veículo / Cor</div>
-            <div id="ed-sum-veiculo" class="ed-summary-val">—</div>
+            <div id="ed-sum-veiculo" class="ed-summary-val priv-blur">—</div>
           </div>
           <div>
             <div class="ed-summary-label">Chassi</div>
-            <div id="ed-sum-chassi" class="ed-summary-val" style="font-family:monospace;">—</div>
+            <div id="ed-sum-chassi" class="ed-summary-val priv-blur" style="font-family:monospace;">—</div>
           </div>
           <div>
             <div class="ed-summary-label">Placa / VU</div>
-            <div id="ed-sum-placa" class="ed-summary-val">—</div>
+            <div id="ed-sum-placa" class="ed-summary-val priv-blur">—</div>
           </div>
           <div>
             <div class="ed-summary-label">Vendedor</div>
-            <div id="ed-sum-vendedor" class="ed-summary-val">—</div>
+            <div id="ed-sum-vendedor" class="ed-summary-val priv-blur">—</div>
           </div>
         </section>
 
@@ -137,7 +154,7 @@
 
             <div class="ed-field" style="margin-top:12px;">
               <label for="ed-ressalvas-input">Ressalvas / Observações da Vistoria</label>
-              <textarea id="ed-ressalvas-input" class="ed-textarea"
+              <textarea id="ed-ressalvas-input" class="ed-textarea priv-blur"
                         placeholder="Deixe em branco se não houver ressalvas na entrega..."></textarea>
             </div>
           </div>
@@ -170,7 +187,7 @@
             <div id="ed-pesquisa-perguntas" class="ed-grupo-box" style="margin-top:12px;"></div>
             <div class="ed-field" style="margin-top:12px;">
               <label for="ed-pesquisa-comentario">Sugestões ou Comentários (Opcional)</label>
-              <textarea id="ed-pesquisa-comentario" class="ed-textarea" placeholder="Espaço livre para o cliente..."></textarea>
+              <textarea id="ed-pesquisa-comentario" class="ed-textarea priv-blur" placeholder="Espaço livre para o cliente..."></textarea>
             </div>
             <label class="ed-radio-card" style="margin-top:14px;">
               <input type="checkbox" id="ed-autoriza-imagem-2" checked>
@@ -202,7 +219,7 @@
                 🔄 Atualizar Pré-visualização
               </button>
             </h2>
-            <div id="ed-preview-container" class="ed-preview-box"></div>
+            <div id="ed-preview-container" class="ed-preview-box priv-blur-img"></div>
           </div>
 
           <div id="ed-uso-img-step3-box" class="ed-card ed-hidden">
@@ -304,7 +321,7 @@
             <div class="ed-card" style="background:var(--ed-card); margin-bottom:14px;">
               <h3 class="ed-card-title" style="font-size:0.95rem;">📧 Enviar Cópia em PDF para o Cliente</h3>
               <div style="display:flex; flex-wrap:wrap; gap:10px;">
-                <input id="ed-done-email" type="email" class="ed-input" style="flex:1; min-width:220px;" placeholder="cliente@email.com">
+                <input id="ed-done-email" type="email" class="ed-input priv-blur" style="flex:1; min-width:220px;" placeholder="cliente@email.com">
                 <button type="button" id="btn-done-email" class="ed-btn ed-btn-blue">Enviar E-mail</button>
               </div>
             </div>

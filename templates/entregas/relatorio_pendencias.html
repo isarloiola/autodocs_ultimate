@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Relatório de Pendências — AutoDocs</title>
+  {% if session_nivel == 'admin' %}
+  <script src="{{ url_for('static', filename='js/core/privacy_mode.js', v='1') }}"></script>
+  {% endif %}
   <style>
     :root {
       --primary: #0f172a;
@@ -166,6 +169,18 @@
       background-color: #f1f5f9;
     }
 
+    html.privacy-mode .priv-blur {
+      filter: blur(6px);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .btn.privacy-btn-active {
+      border-color: #c5a880;
+      background-color: #fef3c7;
+      color: #92400e;
+    }
+
     footer {
       text-align: center;
       font-size: 11px;
@@ -200,6 +215,18 @@
 <body>
 
   <div class="print-actions">
+    {% if session_nivel == 'admin' %}
+    <button type="button"
+            id="btn-privacy-toggle"
+            data-privacy-toggle
+            class="btn btn-neutral"
+            aria-pressed="true"
+            aria-label="Alternar Modo Privacidade"
+            title="Modo Privacidade ATIVO (dados pessoais borrados) — clique para revelar (Alt+Shift+P)">
+      <span data-privacy-icon aria-hidden="true">🙈</span>
+      <span data-privacy-label>Privacidade</span>
+    </button>
+    {% endif %}
     <button onclick="window.close()" class="btn btn-neutral">✕ Fechar Janela</button>
     <button onclick="window.print()" class="btn btn-primary">🖨️ Imprimir / Salvar PDF</button>
   </div>
@@ -239,13 +266,13 @@
         <tr>
           <td class="font-mono text-muted">#{{ r.id }}</td>
           <td>{{ r.data_entrega }}<br><small style="color:#64748b;">{{ r.hora }}</small></td>
-          <td style="font-weight: 600; color: var(--primary);">{{ r.veiculo }}</td>
-          <td>{{ r.nome }}</td>
-          <td class="font-mono">{{ r.chassi or '—' }}</td>
+          <td style="font-weight: 600; color: var(--primary);"><span class="priv-blur">{{ r.veiculo }}</span></td>
+          <td><span class="priv-blur">{{ r.nome }}</span></td>
+          <td class="font-mono"><span class="priv-blur">{{ r.chassi or '—' }}</span></td>
           <td><strong>{{ r.status | upper }}</strong></td>
-          <td>{{ r.vendedor }}</td>
+          <td><span class="priv-blur">{{ r.vendedor }}</span></td>
           <td><span class="filter-badge" style="border:none; padding: 2px 6px;">{{ r.loja or '—' }}</span></td>
-          <td class="pendency-text">{{ r.pendencias }}</td>
+          <td class="pendency-text"><span class="priv-blur">{{ r.pendencias }}</span></td>
         </tr>
         {% else %}
         <tr>

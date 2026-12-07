@@ -88,16 +88,16 @@
               <div class="text-muted text-xs" x-text="r.hora"></div>
             </td>
             <td>
-              <div class="font-bold text-slate-200" x-text="r.veiculo"></div>
+              <div class="font-bold text-slate-200 priv-blur" x-text="r.veiculo"></div>
               {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') %}
               <div class="text-muted text-xs" x-show="r.loja" x-text="'🏪 ' + r.loja"></div>
               {% endif %}
             </td>
             <td>
-              <div x-text="r.nome"></div>
-              <div class="text-muted text-xs" x-text="r.cpfcnpj || ''"></div>
+              <div class="priv-blur" x-text="r.nome"></div>
+              <div class="text-muted text-xs priv-blur" x-text="r.cpfcnpj || ''"></div>
             </td>
-            <td class="font-mono text-xs" x-text="r.chassi || '—'"></td>
+            <td class="font-mono text-xs priv-blur" x-text="r.chassi || '—'"></td>
             <td>
               <span class="badge"
                 :class="{
@@ -107,8 +107,8 @@
                 x-text="r.status">
               </span>
             </td>
-            <td x-text="r.vendedor"></td>
-            <td class="text-muted text-xs" x-text="r.acessorios || '—'"></td>
+            <td class="priv-blur" x-text="r.vendedor"></td>
+            <td class="text-muted text-xs priv-blur" x-text="r.acessorios || '—'"></td>
             {% if 'editar_entrega' in session_perms %}
             <td class="text-center">
               <button @click="marcarRevisaoAgendada(r.id)" class="btn btn-gold btn-sm w-full" style="padding: 4px 12px;">
@@ -150,7 +150,7 @@
             📋 Copiar Texto
           </button>
         </div>
-        <textarea x-model="modalEmail.texto" rows="11"
+        <textarea class="priv-blur" x-model="modalEmail.texto" rows="11"
                   style="min-height: 220px; font-size: 13px; line-height: 1.5; font-family: monospace;"></textarea>
       </div>
 

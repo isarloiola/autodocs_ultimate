@@ -80,13 +80,13 @@
             <td x-text="r.hora"></td>
             <td x-text="r.data"></td>
             <td>
-              <div x-text="r.veiculo"></div>
+              <div class="priv-blur" x-text="r.veiculo"></div>
               {% if session_nivel in ('admin', 'admin-operacional', 'consultor', 'acessorio') %}
               <div class="text-muted text-xs" x-show="r.loja" x-text="'🏪 ' + r.loja"></div>
               {% endif %}
             </td>
-            <td x-text="r.cliente"></td>
-            <td class="font-mono text-xs" x-text="r.chassi || '—'"></td>
+            <td class="priv-blur" x-text="r.cliente"></td>
+            <td class="font-mono text-xs priv-blur" x-text="r.chassi || '—'"></td>
             <td>
               <span class="badge badge-entregue">Entregue</span>
               <span x-show="r.forms_enviado" class="badge" style="background:rgba(16,185,129,0.15);color:#34d399;margin-left:4px;">📋 Forms OK</span>
@@ -158,12 +158,12 @@
           <div class="detail-section">
             <div class="detail-section-title">🚙 Veículo</div>
             <div class="detail-grid">
-              <div class="detail-row"><span class="detail-label">Veículo</span><span class="detail-value" x-text="detalhe.dados.veiculo || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Cor</span><span class="detail-value" x-text="detalhe.dados.cor || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Chassi</span><span class="detail-value font-mono" x-text="detalhe.dados.chassi || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Proposta</span><span class="detail-value" x-text="(detalhe.dados.tipo_proposta ? detalhe.dados.tipo_proposta + ' ' : '') + (detalhe.dados.proposta || '—')"></span></div>
-              <div class="detail-row"><span class="detail-label">VU</span><span class="detail-value" x-text="detalhe.dados.vu || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Acessórios</span><span class="detail-value" x-text="detalhe.dados.acessorios || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Veículo</span><span class="detail-value priv-blur" x-text="detalhe.dados.veiculo || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Cor</span><span class="detail-value priv-blur" x-text="detalhe.dados.cor || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Chassi</span><span class="detail-value font-mono priv-blur" x-text="detalhe.dados.chassi || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Proposta</span><span class="detail-value priv-blur" x-text="(detalhe.dados.tipo_proposta ? detalhe.dados.tipo_proposta + ' ' : '') + (detalhe.dados.proposta || '—')"></span></div>
+              <div class="detail-row"><span class="detail-label">VU</span><span class="detail-value priv-blur" x-text="detalhe.dados.vu || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Acessórios</span><span class="detail-value priv-blur" x-text="detalhe.dados.acessorios || '—'"></span></div>
             </div>
           </div>
 
@@ -173,7 +173,7 @@
             <div class="detail-grid">
               <div class="detail-row"><span class="detail-label">Data</span><span class="detail-value" x-text="detalhe.dados.data_entrega || '—'"></span></div>
               <div class="detail-row"><span class="detail-label">Hora</span><span class="detail-value" x-text="detalhe.dados.hora || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Vendedor</span><span class="detail-value" x-text="detalhe.dados.vendedor || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Vendedor</span><span class="detail-value priv-blur" x-text="detalhe.dados.vendedor || '—'"></span></div>
               <div class="detail-row"><span class="detail-label">Emplacamento</span><span class="detail-value" x-text="detalhe.dados.emplacamento ? '✓ Sim' : 'Não'"></span></div>
               <div class="detail-row"><span class="detail-label" x-text="getAppName(detalhe.dados.loja)"></span><span class="detail-value" x-text="detalhe.dados.fordpass ? '✓ Sim' : 'Não'"></span></div>
             </div>
@@ -183,11 +183,11 @@
           <div class="detail-section">
             <div class="detail-section-title">👤 Cliente</div>
             <div class="detail-grid">
-              <div class="detail-row"><span class="detail-label">Nome</span><span class="detail-value" x-text="detalhe.dados.nome || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">CPF/CNPJ</span><span class="detail-value font-mono" x-text="detalhe.dados.cpfcnpj || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Telefone</span><span class="detail-value" x-text="detalhe.dados.telefone || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">E-mail</span><span class="detail-value" x-text="detalhe.dados.email || '—'"></span></div>
-              <div class="detail-row"><span class="detail-label">Endereço</span><span class="detail-value" x-text="[detalhe.dados.endereco, detalhe.dados.cidade, detalhe.dados.estado].filter(Boolean).join(', ') || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Nome</span><span class="detail-value priv-blur" x-text="detalhe.dados.nome || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">CPF/CNPJ</span><span class="detail-value font-mono priv-blur" x-text="detalhe.dados.cpfcnpj || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Telefone</span><span class="detail-value priv-blur" x-text="detalhe.dados.telefone || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">E-mail</span><span class="detail-value priv-blur" x-text="detalhe.dados.email || '—'"></span></div>
+              <div class="detail-row"><span class="detail-label">Endereço</span><span class="detail-value priv-blur" x-text="[detalhe.dados.endereco, detalhe.dados.cidade, detalhe.dados.estado].filter(Boolean).join(', ') || '—'"></span></div>
             </div>
           </div>
 
@@ -197,10 +197,10 @@
               <div class="detail-section-title">⚠️ Pendências / Observações</div>
               <div class="detail-grid">
                 <template x-if="detalhe.dados.observacoes">
-                  <div class="detail-row"><span class="detail-label">Observações</span><span class="detail-value" x-text="detalhe.dados.observacoes"></span></div>
+                  <div class="detail-row"><span class="detail-label">Observações</span><span class="detail-value priv-blur" x-text="detalhe.dados.observacoes"></span></div>
                 </template>
                 <template x-if="detalhe.dados.pendencias">
-                  <div class="detail-row"><span class="detail-label">Pendências</span><span class="detail-value" x-text="detalhe.dados.pendencias"></span></div>
+                  <div class="detail-row"><span class="detail-label">Pendências</span><span class="detail-value priv-blur" x-text="detalhe.dados.pendencias"></span></div>
                 </template>
                 <template x-if="detalhe.dados.pend_financeiro">
                   <div class="detail-row"><span class="detail-label">Fin.</span><span class="detail-value badge badge-cancelado">Pendente</span></div>
@@ -231,17 +231,17 @@
           <button type="button" @click="!modalForms.enviando && (modalForms.aberto = false)" class="btn btn-neutral btn-xs">✕</button>
         </div>
 
-        <p class="text-xs text-muted mb-3" x-text="modalForms.resumo"></p>
+        <p class="text-xs text-muted mb-3 priv-blur" x-text="modalForms.resumo"></p>
 
         <form @submit.prevent="enviarFormsSubmit()">
           <div class="form-grid mb-3">
             <div class="form-row">
               <label>Responsável pela Entrega / Pesquisa *</label>
-              <input type="text" x-model="modalForms.entregador" required placeholder="Nome do entregador">
+              <input type="text" class="priv-blur" x-model="modalForms.entregador" required placeholder="Nome do entregador">
             </div>
             <div class="form-row">
               <label>Telefone de Contato *</label>
-              <input type="text" x-model="modalForms.telefone_entregador" placeholder="(21) 99999-9999">
+              <input type="text" class="priv-blur" x-model="modalForms.telefone_entregador" placeholder="(21) 99999-9999">
             </div>
             <div class="form-row">
               <label>Gênero do Cliente</label>
@@ -319,7 +319,7 @@
     <div class="modal-box" style="max-width:640px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; padding-bottom:10px; border-bottom:1px solid var(--border);">
         <span class="modal-title" style="margin-bottom:0; border-bottom:none; padding-bottom:0;">
-          ✍️ Entrega Digital #<span x-text="digitalModal.id"></span> — <span x-text="digitalModal.cliente"></span>
+          ✍️ Entrega Digital #<span x-text="digitalModal.id"></span> — <span class="priv-blur" x-text="digitalModal.cliente"></span>
         </span>
         <button type="button" @click="digitalModal.aberto = false" class="btn btn-neutral btn-xs">✕</button>
       </div>
@@ -377,7 +377,7 @@
             <div class="p-3 rounded" style="background:var(--bg-card); border:1px solid var(--border);">
               <div class="section-title mb-2" style="font-size:12px;">📧 Enviar PDF Atual por E-mail</div>
               <div class="flex gap-2">
-                <input type="email" x-model="digitalModal.email" placeholder="cliente@email.com" style="flex:1;">
+                <input type="email" class="priv-blur" x-model="digitalModal.email" placeholder="cliente@email.com" style="flex:1;">
                 <button type="button" @click="enviarEmailDigital()" :disabled="digitalModal.enviandoEmail" class="btn btn-blue btn-sm">
                   <span x-show="digitalModal.enviandoEmail" class="spinner"></span>
                   <span>Enviar</span>

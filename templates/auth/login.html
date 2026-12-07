@@ -11,7 +11,7 @@
       <p class="text-muted text-sm mt-1">Sistema de Gestão de Entregas</p>
     </div>
 
-    <div x-data="loginForm()">
+    <div x-data="loginForm($el.dataset.centralTiUrl)" data-central-ti-url="{{ central_ti_url or '' }}">
       <div class="form-row mb-4">
         <label>Login</label>
         <input type="text" x-model="form.login" @keyup.enter="submit()"
@@ -40,6 +40,21 @@
           <span x-text="conviteCopiado ? '✓ Link de Convite Copiado!' : '📋 Copiar Link de Convite'"></span>
         </button>
       </div>
+
+      {% if central_ti_ativo %}
+      <div class="mt-4 pt-4 text-center" style="border-top: 1px solid var(--border);">
+        <p class="text-muted text-xs mb-2">Precisa de suporte técnico ou ajuda com acesso?</p>
+        <a id="btn-abrir-chamado-ti"
+           :href="centralTiUrl"
+           href="{{ central_ti_url or 'https://localhost:9090/#/tickets' }}"
+           target="_blank"
+           rel="noopener noreferrer"
+           class="btn btn-neutral btn-full"
+           title="Abrir chamado de suporte na Central TI (abre em nova aba)">
+          🎫 Abrir Chamado no Central TI
+        </a>
+      </div>
+      {% endif %}
     </div>
 
   </div>
@@ -47,5 +62,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/pages/login.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/login.js', v='2') }}"></script>
 {% endblock %}

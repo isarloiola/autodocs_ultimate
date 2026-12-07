@@ -193,9 +193,9 @@
       <template x-for="s in sessoes" :key="s.id">
         <div class="sidebar-item" :class="{ active: s.id === sessaoAtual }">
           <div class="sidebar-item-body" @click="trocarSessao(s.id)">
-            <div class="sidebar-item-name"
+            <div class="sidebar-item-name priv-blur"
                  x-text="s.nome_cliente || 'Novo agendamento'"></div>
-            <div class="sidebar-item-sub" x-text="s.veiculo || ''"></div>
+            <div class="sidebar-item-sub priv-blur" x-text="s.veiculo || ''"></div>
             <span class="sidebar-badge"
                   :class="_badgeSessao(s.step)"
                   x-text="_labelSessao(s.step)"></span>
@@ -248,7 +248,7 @@
     <!-- Painel Colar XML -->
     <div x-show="xmlModalAberto" x-cloak
          style="padding:10px 14px; background:#141a14; border-bottom:1px solid var(--border);">
-      <textarea x-model="xmlTexto" rows="4"
+      <textarea class="priv-blur" x-model="xmlTexto" rows="4"
                 placeholder="Cole aqui o conteúdo do XML da NF-e..."
                 style="width:100%; font-family:monospace; font-size:11px; background:#0f1410; border:1px solid #3a424d; color:#e5e7eb; border-radius:6px; padding:8px;"></textarea>
       <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:6px;">
@@ -267,7 +267,7 @@
 
       <template x-for="(msg, i) in messages" :key="i">
         <div :class="msg.role === 'user' ? 'msg-bubble msg-user' : 'msg-bubble msg-bot'">
-          <template x-if="msg.role === 'user'"><span x-text="msg.text"></span></template>
+          <template x-if="msg.role === 'user'"><span class="priv-blur" x-text="msg.text"></span></template>
           <template x-if="msg.role !== 'user'"><span x-html="msg.text"></span></template>
           <span class="msg-ts" x-text="msg.ts"></span>
         </div>

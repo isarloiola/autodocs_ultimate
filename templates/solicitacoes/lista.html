@@ -68,12 +68,12 @@
           <template x-for="r in rows" :key="r.id">
             <tr>
               <td class="text-muted text-xs" x-text="r.id"></td>
-              <td x-text="r.nome_vendedor || r.criado_por"></td>
+              <td class="priv-blur" x-text="r.nome_vendedor || r.criado_por"></td>
               <td>
-                <div x-text="r.nome_cliente"></div>
-                <div class="text-muted text-xs" x-text="r.cpfcnpj || ''"></div>
+                <div class="priv-blur" x-text="r.nome_cliente"></div>
+                <div class="text-muted text-xs priv-blur" x-text="r.cpfcnpj || ''"></div>
               </td>
-              <td x-text="r.veiculo"></td>
+              <td class="priv-blur" x-text="r.veiculo"></td>
               <td x-text="r.data_desejada"></td>
               <td x-text="r.hora_desejada"></td>
               <td>
@@ -139,11 +139,11 @@
             <tr>
               <td class="text-muted text-xs" x-text="v.id"></td>
               <td>
-                <div x-text="v.nome_vendedor"></div>
-                <div class="text-muted text-xs" x-text="v.login_vendedor || ''"></div>
+                <div class="priv-blur" x-text="v.nome_vendedor"></div>
+                <div class="text-muted text-xs priv-blur" x-text="v.login_vendedor || ''"></div>
               </td>
-              <td class="font-mono text-xs" x-text="v.cpf_vendedor || '—'"></td>
-              <td x-text="v.nome_gerente"></td>
+              <td class="font-mono text-xs priv-blur" x-text="v.cpf_vendedor || '—'"></td>
+              <td class="priv-blur" x-text="v.nome_gerente"></td>
               <td x-text="v.loja"></td>
               <td x-text="v.criado_em"></td>
               <td>
@@ -164,7 +164,7 @@
                     <button @click="recusarVinculo(v.id)" class="btn btn-danger btn-sm" title="Recusar Vínculo">✕</button>
                   </template>
                   <template x-if="v.status !== 'pendente'">
-                    <span class="text-muted text-xs" x-text="'Resolvido por ' + v.respondido_por"></span>
+                    <span class="text-muted text-xs priv-blur" x-text="'Resolvido por ' + v.respondido_por"></span>
                   </template>
                 </div>
               </td>
@@ -181,27 +181,27 @@
       <div class="modal-title">📋 Detalhes da Solicitação #<span x-text="detalhes.row?.id"></span></div>
       <template x-if="detalhes.row">
         <div class="flex flex-col gap-2 text-sm" style="padding: 4px 0 12px;">
-          <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Vendedor:</span><span x-text="detalhes.row.nome_vendedor || detalhes.row.criado_por"></span></div>
-          <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Cliente:</span><span x-text="detalhes.row.nome_cliente"></span></div>
-          <div class="flex gap-2" x-show="detalhes.row.cpfcnpj"><span class="text-muted" style="min-width:130px;">CPF/CNPJ:</span><span x-text="detalhes.row.cpfcnpj"></span></div>
-          <div class="flex gap-2" x-show="detalhes.row.telefone"><span class="text-muted" style="min-width:130px;">Telefone:</span><span x-text="detalhes.row.telefone"></span></div>
-          <div class="flex gap-2" x-show="detalhes.row.email"><span class="text-muted" style="min-width:130px;">E-mail:</span><span x-text="detalhes.row.email"></span></div>
+          <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Vendedor:</span><span class="priv-blur" x-text="detalhes.row.nome_vendedor || detalhes.row.criado_por"></span></div>
+          <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Cliente:</span><span class="priv-blur" x-text="detalhes.row.nome_cliente"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.cpfcnpj"><span class="text-muted" style="min-width:130px;">CPF/CNPJ:</span><span class="priv-blur" x-text="detalhes.row.cpfcnpj"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.telefone"><span class="text-muted" style="min-width:130px;">Telefone:</span><span class="priv-blur" x-text="detalhes.row.telefone"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.email"><span class="text-muted" style="min-width:130px;">E-mail:</span><span class="priv-blur" x-text="detalhes.row.email"></span></div>
           <div class="flex gap-2">
             <span class="text-muted" style="min-width:130px;">Veículo:</span>
             <span>
-              <span x-text="detalhes.row.veiculo"></span>
+              <span class="priv-blur" x-text="detalhes.row.veiculo"></span>
               <template x-if="detalhes.row.veiculo_bruto && detalhes.row.veiculo_bruto !== detalhes.row.veiculo">
-                <span class="text-xs text-muted" x-text="' (' + detalhes.row.veiculo_bruto + ')'"></span>
+                <span class="text-xs text-muted priv-blur" x-text="' (' + detalhes.row.veiculo_bruto + ')'"></span>
               </template>
             </span>
           </div>
-          <div class="flex gap-2" x-show="detalhes.row.cor"><span class="text-muted" style="min-width:130px;">Cor:</span><span x-text="detalhes.row.cor"></span></div>
-          <div class="flex gap-2" x-show="detalhes.row.chassi"><span class="text-muted" style="min-width:130px;">Chassi:</span><span x-text="detalhes.row.chassi"></span></div>
-          <div class="flex gap-2" x-show="detalhes.row.proposta"><span class="text-muted" style="min-width:130px;">Proposta:</span><span x-text="detalhes.row.proposta"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.cor"><span class="text-muted" style="min-width:130px;">Cor:</span><span class="priv-blur" x-text="detalhes.row.cor"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.chassi"><span class="text-muted" style="min-width:130px;">Chassi:</span><span class="priv-blur" x-text="detalhes.row.chassi"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.proposta"><span class="text-muted" style="min-width:130px;">Proposta:</span><span class="priv-blur" x-text="detalhes.row.proposta"></span></div>
           <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Data Desejada:</span><span x-text="detalhes.row.data_desejada"></span></div>
           <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Hora Desejada:</span><span x-text="detalhes.row.hora_desejada"></span></div>
-          <div class="flex gap-2" x-show="detalhes.row.observacao"><span class="text-muted" style="min-width:130px;">Observação:</span><span x-text="detalhes.row.observacao"></span></div>
-          <div class="flex gap-2" x-show="detalhes.row.acessorios"><span class="text-muted" style="min-width:130px;">Acessórios:</span><span x-text="detalhes.row.acessorios"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.observacao"><span class="text-muted" style="min-width:130px;">Observação:</span><span class="priv-blur" x-text="detalhes.row.observacao"></span></div>
+          <div class="flex gap-2" x-show="detalhes.row.acessorios"><span class="text-muted" style="min-width:130px;">Acessórios:</span><span class="priv-blur" x-text="detalhes.row.acessorios"></span></div>
           <hr style="margin:8px 0; border-color: var(--border);">
           <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Status:</span>
             <span class="badge"
@@ -215,7 +215,7 @@
           </div>
           <template x-if="detalhes.row.status === 'confirmado'">
             <div>
-              <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Confirmado por:</span><span x-text="detalhes.row.confirmado_por"></span></div>
+              <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Confirmado por:</span><span class="priv-blur" x-text="detalhes.row.confirmado_por"></span></div>
               <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Data Confirmada:</span><span x-text="detalhes.row.data_confirmada"></span></div>
               <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Hora Confirmada:</span><span x-text="detalhes.row.hora_confirmada"></span></div>
               <div class="flex gap-2" x-show="detalhes.row.motivo_alteracao"><span class="text-muted" style="min-width:130px;">Motivo alteração:</span><span class="text-gold" x-text="detalhes.row.motivo_alteracao"></span></div>
@@ -223,7 +223,7 @@
           </template>
           <template x-if="detalhes.row.status === 'recusado'">
             <div>
-              <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Recusado por:</span><span x-text="detalhes.row.confirmado_por"></span></div>
+              <div class="flex gap-2"><span class="text-muted" style="min-width:130px;">Recusado por:</span><span class="priv-blur" x-text="detalhes.row.confirmado_por"></span></div>
               <div class="flex gap-2" x-show="detalhes.row.motivo_recusa"><span class="text-muted" style="min-width:130px;">Motivo:</span><span x-text="detalhes.row.motivo_recusa"></span></div>
             </div>
           </template>
@@ -254,7 +254,7 @@
       <div class="card mb-4" style="background:var(--bg-card); font-size:12px;">
         <div class="flex gap-2 mb-1">
           <span class="text-muted" style="min-width:90px;">Cliente:</span>
-          <b x-text="confirmar.row?.nome_cliente"></b>
+          <b class="priv-blur" x-text="confirmar.row?.nome_cliente"></b>
         </div>
         <div class="flex gap-2 mb-1">
           <span class="text-muted" style="min-width:90px;">Solicitado:</span>
@@ -263,9 +263,9 @@
         <div class="flex gap-2">
           <span class="text-muted" style="min-width:90px;">Veículo req.:</span>
           <span>
-            <span x-text="confirmar.row?.veiculo"></span>
+            <span class="priv-blur" x-text="confirmar.row?.veiculo"></span>
             <template x-if="confirmar.row?.veiculo_bruto && confirmar.row?.veiculo_bruto !== confirmar.row?.veiculo">
-              <span class="text-xs text-muted" x-text="' (' + confirmar.row.veiculo_bruto + ')'"></span>
+              <span class="text-xs text-muted priv-blur" x-text="' (' + confirmar.row.veiculo_bruto + ')'"></span>
             </template>
           </span>
         </div>
@@ -274,7 +274,7 @@
       <!-- Veículo confirmado -->
       <div class="form-row mb-3">
         <label>Veículo *</label>
-        <select x-model="confirmar.veiculo">
+        <select class="priv-blur" x-model="confirmar.veiculo">
           <option value="">-- Selecione --</option>
           <template x-for="v in veiculos" :key="v">
             <option :value="v" x-text="v"></option>
@@ -324,8 +324,8 @@
         <button type="button" @click="!recusar.salvando && (recusar.aberto=false)" :disabled="recusar.salvando" class="btn btn-neutral btn-xs" title="Fechar">✕</button>
       </div>
       <p class="text-sm text-muted mb-3">
-        Recusar solicitação de <b x-text="recusar.row?.nome_cliente"></b>
-        — <span x-text="recusar.row?.veiculo"></span>
+        Recusar solicitação de <b class="priv-blur" x-text="recusar.row?.nome_cliente"></b>
+        — <span class="priv-blur" x-text="recusar.row?.veiculo"></span>
       </p>
       <div class="form-row mb-4">
         <label>Motivo (opcional)</label>
@@ -358,8 +358,8 @@
                    style="padding:8px 12px; cursor:pointer; border-bottom:1px solid var(--border);"
                    @mouseenter="$el.style.background='rgba(255,255,255,.05)'"
                    @mouseleave="$el.style.background=''">
-                <div class="text-sm" x-text="c.nome + ' (' + c.tipo + ')'"></div>
-                <div class="text-muted text-xs" x-text="(c.telefone || '') + (c.email ? ' — ' + c.email : '')"></div>
+                <div class="text-sm priv-blur" x-text="c.nome + ' (' + c.tipo + ')'"></div>
+                <div class="text-muted text-xs priv-blur" x-text="(c.telefone || '') + (c.email ? ' — ' + c.email : '')"></div>
               </div>
             </template>
           </div>
@@ -375,8 +375,8 @@
         <div class="flex items-center gap-2 mb-2 p-2"
              style="background:var(--bg-card); border:1px solid var(--border); border-radius:6px;">
           <div style="flex:1;">
-            <div class="text-sm" x-text="c.nome"></div>
-            <div class="text-muted text-xs"
+            <div class="text-sm priv-blur" x-text="c.nome"></div>
+            <div class="text-muted text-xs priv-blur"
                  x-text="(c.telefone ? '📱 ' + c.telefone : 'sem telefone') + (c.email ? '  📧 ' + c.email : '')"></div>
           </div>
           <button @click="removerContato(idx)" class="btn btn-danger btn-xs" title="Remover">✕</button>
@@ -386,7 +386,7 @@
       <!-- Mensagem -->
       <div class="form-row mt-4 mb-4">
         <label>Mensagem</label>
-        <textarea x-model="conf.mensagem" rows="5"
+        <textarea class="priv-blur" x-model="conf.mensagem" rows="5"
                   placeholder="Digite a mensagem de confirmação..."></textarea>
       </div>
 
@@ -417,7 +417,7 @@
               <template x-for="h in conf.historico" :key="h.id">
                 <tr>
                   <td class="text-muted text-xs" x-text="h.enviado_em"></td>
-                  <td class="text-sm" x-text="h.contato_nome || '—'"></td>
+                  <td class="text-sm priv-blur" x-text="h.contato_nome || '—'"></td>
                   <td x-text="h.meio"></td>
                   <td>
                     <span class="badge"
@@ -429,7 +429,7 @@
                       x-text="h.status">
                     </span>
                   </td>
-                  <td class="text-muted" x-text="h.usuario"></td>
+                  <td class="text-muted priv-blur" x-text="h.usuario"></td>
                 </tr>
               </template>
             </tbody>

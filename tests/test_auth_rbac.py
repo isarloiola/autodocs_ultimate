@@ -774,6 +774,78 @@ class AuthRbacTestCase(AutoDocsBaseTestCase):
                 f"Contrato criação de loja falhou para {perfil}: {r_loja.status_code}",
             )
 
+    def test_login_exibe_botao_central_ti_configuravel(self):
+        anon = self.app.test_client()
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AUTODOCS_CENTRAL_TI_URL", None)
+            with anon.get("/auth/login") as r_padrao:
+                self.assertEqual(r_padrao.status_code, 200)
+                html_padrao = r_padrao.get_data(as_text=True)
+            self.assertIn('id="btn-abrir-chamado-ti"', html_padrao)
+            self.assertIn("Abrir Chamado no Central TI", html_padrao)
+            self.assertIn('target="_blank"', html_padrao)
+            self.assertIn('rel="noopener noreferrer"', html_padrao)
+
+        with patch.dict(os.environ, {"AUTODOCS_CENTRAL_TI_URL": "https://suporte.exemplo.com/#/tickets"}):
+            with anon.get("/auth/login") as r_custom:
+                self.assertEqual(r_custom.status_code, 200)
+                html_custom = r_custom.get_data(as_text=True)
+            self.assertIn("https://suporte.exemplo.com/#/tickets", html_custom)
+
+        with patch.dict(os.environ, {"AUTODOCS_CENTRAL_TI_URL": "off"}):
+            with anon.get("/auth/login") as r_off:
+                self.assertEqual(r_off.status_code, 200)
+                html_off = r_off.get_data(as_text=True)
+            self.assertNotIn('id="btn-abrir-chamado-ti"', html_off)
+
+    def test_modo_privacidade_exclusivo_admin(self):
+        """Botão e script do modo privacidade devem ser carregados exclusivamente para admin."""
+        perfis = ("vendedor", "acessorio", "consultor", "entrega-tecnica", "admin-operacional", "admin")
+        clientes_web = {}
+
+        for perfil in perfis:
+            login_u = f"priv_{perfil.replace('-', '_')}"
+            ok, msg = auth.criar_usuario(f"Priv {perfil}", login_u, "SenhaPriv123!", perfil, loja="LOJA PRIV")
+            self.assertTrue(ok, msg)
+
+        with get_db_conn(self.db_path) as conn:
+            for perfil in perfis:
+                login_u = f"priv_{perfil.replace('-', '_')}"
+                conn.execute("UPDATE usuarios SET senha_padrao = 0 WHERE login = ?", (login_u,))
+
+        for idx, perfil in enumerate(perfis):
+            login_u = f"priv_{perfil.replace('-', '_')}"
+            c = self.app.test_client()
+            with c.post(
+                "/auth/login",
+                json={"login": login_u, "senha": "SenhaPriv123!"},
+                environ_base={"REMOTE_ADDR": f"10.252.0.{10 + idx}"},
+            ) as r_login:
+                self.assertEqual(r_login.status_code, 200, r_login.get_data(as_text=True))
+            clientes_web[perfil] = c
+
+        # Admin: script, botão e marcador priv-blur carregados em todas as rotas principais
+        for rota in ("/entregas/", "/dashboard/", "/usuarios/"):
+            with clientes_web["admin"].get(rota) as resp:
+                self.assertEqual(resp.status_code, 200)
+                html = resp.get_data(as_text=True)
+            self.assertIn("privacy_mode.js", html)
+            self.assertIn('id="btn-privacy-toggle"', html)
+            self.assertIn("data-privacy-toggle", html)
+            self.assertIn("priv-blur", html)
+
+        # Demais perfis: nenhum carregamento do script ou botão do modo privacidade
+        for perfil in perfis:
+            if perfil == "admin":
+                continue
+            with clientes_web[perfil].get("/entregas/") as resp:
+                self.assertEqual(resp.status_code, 200)
+                html = resp.get_data(as_text=True)
+            self.assertNotIn("privacy_mode.js", html)
+            self.assertNotIn('id="btn-privacy-toggle"', html)
+            self.assertNotIn("data-privacy-toggle", html)
+
 
 if __name__ == "__main__":
     unittest.main()

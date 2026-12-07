@@ -53,8 +53,8 @@
           <template x-for="u in filtrados" :key="u.id">
             <tr>
               <td class="text-muted text-xs" x-text="u.id"></td>
-              <td x-text="u.nome"></td>
-              <td class="font-mono text-xs" x-text="u.login"></td>
+              <td class="priv-blur" x-text="u.nome"></td>
+              <td class="font-mono text-xs priv-blur" x-text="u.login"></td>
               <td>
                 <span class="badge"
                   :class="{
@@ -67,7 +67,7 @@
                 </span>
               </td>
               <td class="text-muted text-xs" x-text="u.loja === '*' ? 'Todas as Lojas (*)' : (u.loja ? u.loja.split(',').join(', ') : '—')"></td>
-              <td class="text-muted text-xs"
+              <td class="text-muted text-xs priv-blur"
                   x-text="u.gerentes_nomes || (u.nivel === 'vendedor' ? '⚠ Sem Entrega Técnica' : '—')"></td>
               <td>
                 <span class="badge"
@@ -122,7 +122,7 @@
           <template x-for="(l, i) in logs" :key="i">
             <tr>
               <td class="text-muted text-xs" x-text="l.timestamp"></td>
-              <td class="font-mono" x-text="l.login"></td>
+              <td class="font-mono priv-blur" x-text="l.login"></td>
               <td>
                 <span class="badge"
                   :class="{
@@ -133,7 +133,7 @@
                   x-text="l.acao">
                 </span>
               </td>
-              <td class="text-muted text-xs" x-text="l.detalhe || '—'"></td>
+              <td class="text-muted text-xs priv-blur" x-text="l.detalhe || '—'"></td>
             </tr>
           </template>
         </tbody>
@@ -154,12 +154,12 @@
         <div class="form-grid mb-4">
           <div class="form-row col-span-2">
             <label>Nome Completo *</label>
-            <input type="text" x-model="modal.form.nome" required
+            <input type="text" class="priv-blur" x-model="modal.form.nome" required
                    placeholder="Nome do usuário">
           </div>
           <div class="form-row">
             <label>Login *</label>
-            <input type="text" x-model="modal.form.login" required
+            <input type="text" class="priv-blur" x-model="modal.form.login" required
                    :disabled="!!modal.id"
                    placeholder="nome.sobrenome">
           </div>
@@ -221,8 +221,7 @@
                   <input type="checkbox"
                          :checked="(modal.form.gerente_ids || []).includes(g.id)"
                          @change="toggleGerente(g.id, $event.target.checked)">
-                  <span class="text-sm"
-                        x-text="g.nome + (g.loja ? ' (' + g.loja + ')' : (g.nivel === 'admin' ? ' (Admin)' : (g.nivel === 'admin-operacional' ? ' (Admin Operacional)' : '')))"></span>
+                  <span class="text-sm"><span class="priv-blur" x-text="g.nome"></span><span x-text="g.loja ? ' (' + g.loja + ')' : (g.nivel === 'admin' ? ' (Admin)' : (g.nivel === 'admin-operacional' ? ' (Admin Operacional)' : ''))"></span></span>
                 </label>
               </template>
             </div>
@@ -262,7 +261,7 @@
     <div class="modal-box" style="max-width:400px;">
       <div class="modal-title">🔑 Redefinir Senha</div>
       <p class="text-muted text-sm mb-4">
-        Definindo nova senha para: <strong x-text="redef.nome"></strong>
+        Definindo nova senha para: <strong class="priv-blur" x-text="redef.nome"></strong>
       </p>
       <form @submit.prevent="confirmarRedefinirSenha()">
         <div class="form-row mb-3">

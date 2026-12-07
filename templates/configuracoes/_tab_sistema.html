@@ -82,7 +82,7 @@
                   <div class="font-mono text-muted" style="font-size:10px;" x-text="q.arquivo"></div>
                 </td>
                 <td class="text-muted text-xs" x-text="q.excluida_em"></td>
-                <td class="text-xs" x-text="q.excluida_por"></td>
+                <td class="text-xs priv-blur" x-text="q.excluida_por"></td>
                 <td class="text-muted text-xs" x-text="q.modelos_qtd + ' modelo(s), ' + q.templates_qtd + ' template(s)'"></td>
                 <td class="text-muted text-xs" x-text="formatarTamanho(q.tamanho)"></td>
                 <td class="text-center">
@@ -113,7 +113,7 @@
         <div class="form-grid mb-4" style="max-width:700px;">
           <div class="form-row">
             <label>Servidor SMTP</label>
-            <input type="text" x-model="form.smtp_host" placeholder="smtp.gmail.com">
+            <input type="text" class="priv-blur" x-model="form.smtp_host" placeholder="smtp.gmail.com">
           </div>
           <div class="form-row">
             <label>Porta</label>
@@ -121,7 +121,7 @@
           </div>
           <div class="form-row">
             <label>Usuário / E-mail remetente</label>
-            <input type="email" x-model="form.smtp_user" placeholder="noreply@empresa.com">
+            <input type="email" class="priv-blur" x-model="form.smtp_user" placeholder="noreply@empresa.com">
           </div>
           <div class="form-row">
             <label>Senha do SMTP</label>
@@ -130,7 +130,7 @@
           </div>
           <div class="form-row col-span-2">
             <label>Nome / E-mail do remetente (From)</label>
-            <input type="text" x-model="form.smtp_from" placeholder="AutoDocs">
+            <input type="text" class="priv-blur" x-model="form.smtp_from" placeholder="AutoDocs">
           </div>
         </div>
         <div class="flex flex-wrap gap-3">

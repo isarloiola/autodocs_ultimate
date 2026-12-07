@@ -449,3 +449,29 @@ html, body {
 }
 
 .ed-hidden { display: none !important; }
+
+/* ── Modo Privacidade / Gravação (Exclusivo Admin) ── */
+html.privacy-mode .priv-blur {
+  filter: blur(6px);
+  user-select: none;
+  -webkit-user-select: none;
+  transition: filter 0.15s ease;
+}
+
+html.privacy-mode .priv-blur-img {
+  filter: blur(10px);
+  transition: filter 0.15s ease;
+}
+
+.ed-btn.privacy-btn-active {
+  background: rgba(212, 175, 55, 0.22);
+  border-color: var(--ed-gold);
+  color: var(--ed-gold);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.privacy-mode .priv-blur,
+  html.privacy-mode .priv-blur-img {
+    transition: none;
+  }
+}

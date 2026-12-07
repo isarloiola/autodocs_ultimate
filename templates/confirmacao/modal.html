@@ -10,11 +10,11 @@
     <div class="grid-3">
       <div class="form-row">
         <label>Cliente</label>
-        <span>{{ entrega.nome or '—' }}</span>
+        <span class="priv-blur">{{ entrega.nome or '—' }}</span>
       </div>
       <div class="form-row">
         <label>Veículo</label>
-        <span>{{ entrega.veiculo or '—' }}</span>
+        <span class="priv-blur">{{ entrega.veiculo or '—' }}</span>
       </div>
       <div class="form-row">
         <label>Data / Hora</label>
@@ -22,11 +22,11 @@
       </div>
       <div class="form-row">
         <label>Chassi</label>
-        <span class="font-mono text-xs">{{ entrega.chassi or '—' }}</span>
+        <span class="font-mono text-xs priv-blur">{{ entrega.chassi or '—' }}</span>
       </div>
       <div class="form-row">
         <label>Vendedor</label>
-        <span>{{ entrega.vendedor or '—' }}</span>
+        <span class="priv-blur">{{ entrega.vendedor or '—' }}</span>
       </div>
       <div class="form-row">
         <label>Status</label>
@@ -55,17 +55,17 @@
     <div class="form-grid mb-4">
       <div class="form-row">
         <label>Telefone (WhatsApp)</label>
-        <input type="tel" x-model="telefone" placeholder="(00) 00000-0000">
+        <input type="tel" class="priv-blur" x-model="telefone" placeholder="(00) 00000-0000">
       </div>
       <div class="form-row">
         <label>E-mail</label>
-        <input type="email" x-model="email" placeholder="cliente@email.com">
+        <input type="email" class="priv-blur" x-model="email" placeholder="cliente@email.com">
       </div>
     </div>
 
     <div class="form-row mb-4">
       <label>Mensagem</label>
-      <textarea x-model="mensagem" rows="7"
+      <textarea class="priv-blur" x-model="mensagem" rows="7"
                 placeholder="Digite a mensagem de confirmação..."></textarea>
     </div>
 
@@ -117,8 +117,8 @@
                     x-text="h.status">
                   </span>
                 </td>
-                <td class="text-muted" x-text="h.usuario"></td>
-                <td class="text-muted text-xs" x-text="(h.mensagem || '').slice(0, 60) + (h.mensagem?.length > 60 ? '...' : '')"></td>
+                <td class="text-muted priv-blur" x-text="h.usuario"></td>
+                <td class="text-muted text-xs priv-blur" x-text="(h.mensagem || '').slice(0, 60) + (h.mensagem?.length > 60 ? '...' : '')"></td>
               </tr>
             </template>
           </tbody>

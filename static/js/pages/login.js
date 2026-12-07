@@ -1,10 +1,16 @@
 /* static/js/pages/login.js — extraído de templates/auth/login.html */
-function loginForm() {
+function loginForm(centralTiUrlConfig = '') {
   return {
     form: { login: '', senha: '' },
     erro: '',
     carregando: false,
     conviteCopiado: false,
+    centralTiUrl: (function () {
+      const cfg = (centralTiUrlConfig || '').trim();
+      if (cfg) return cfg;
+      const host = window.location.hostname || 'localhost';
+      return `https://${host}:9090/#/tickets`;
+    })(),
 
     async copiarConvite() {
       const link = window.location.origin + '/auth/cadastrar';

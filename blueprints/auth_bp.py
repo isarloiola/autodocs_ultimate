@@ -1,6 +1,8 @@
 """
 blueprints/auth_bp.py — Autenticação e controle de sessão web
 """
+import os
+
 from flask import (Blueprint, request, jsonify, session,
                    redirect, url_for, render_template)
 from core.extensions import limiter
@@ -37,11 +39,26 @@ def verificar_senha_padrao():
 
 # ── Rotas ─────────────────────────────────────────────────────────────
 
+def _resolver_url_central_ti() -> tuple[bool, str]:
+    """Resolve visibilidade e URL opcional do atalho para abertura de chamados na Central TI."""
+    raw = os.getenv("AUTODOCS_CENTRAL_TI_URL", "").strip()
+    if raw.lower() in ("off", "false", "0", "none", "disabled"):
+        return False, ""
+    if raw.startswith(("http://", "https://")):
+        return True, raw
+    return True, ""
+
+
 @auth_bp.get("/login")
 def login_page():
     if "usuario_id" in session:
         return redirect(url_for("entregas.lista"))
-    return render_template("auth/login.html")
+    central_ti_ativo, central_ti_url = _resolver_url_central_ti()
+    return render_template(
+        "auth/login.html",
+        central_ti_ativo=central_ti_ativo,
+        central_ti_url=central_ti_url,
+    )
 
 
 @auth_bp.post("/login")

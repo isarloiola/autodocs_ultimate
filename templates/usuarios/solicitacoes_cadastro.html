@@ -62,8 +62,8 @@
         <template x-for="r in rows" :key="r.id">
           <tr>
             <td class="text-muted text-xs" x-text="r.id"></td>
-            <td class="font-semibold text-white" x-text="r.nome"></td>
-            <td class="font-mono text-xs text-slate-300" x-text="r.login"></td>
+            <td class="font-semibold text-white priv-blur" x-text="r.nome"></td>
+            <td class="font-mono text-xs text-slate-300 priv-blur" x-text="r.login"></td>
             <td>
               <span class="badge"
                 :class="{
@@ -75,10 +75,10 @@
               </span>
             </td>
             <td x-text="r.loja === '*' ? 'Todas as Lojas (*)' : (r.loja ? r.loja.split(',').join(', ') : '—')"></td>
-            <td class="font-mono text-xs" x-text="r.cpf || '—'"></td>
+            <td class="font-mono text-xs priv-blur" x-text="r.cpf || '—'"></td>
             <td>
-              <div x-text="r.telefone || '—'"></div>
-              <div class="text-muted text-xs" x-text="r.email || ''"></div>
+              <div class="priv-blur" x-text="r.telefone || '—'"></div>
+              <div class="text-muted text-xs priv-blur" x-text="r.email || ''"></div>
             </td>
             <td class="text-xs text-muted" x-text="r.criado_em.substring(0, 16).replace('T', ' ')"></td>
             <td class="text-center">
@@ -91,7 +91,7 @@
                 </template>
                 <template x-if="status_filtro !== 'pendente'">
                   <div class="text-muted text-xs flex flex-col items-center">
-                    <span x-text="'Resolvido por ' + (r.processado_por || 'admin')"></span>
+                    <span class="priv-blur" x-text="'Resolvido por ' + (r.processado_por || 'admin')"></span>
                     <span style="font-size: 10px;" x-text="r.processado_em ? r.processado_em.substring(0, 10) : ''"></span>
                   </div>
                 </template>
@@ -111,7 +111,7 @@
       <form @submit.prevent="confirmarAprovacao()">
         <div class="form-row mb-3">
           <label>Nome Completo</label>
-          <input type="text" x-model="modalForm.nome" required placeholder="Nome completo...">
+          <input type="text" class="priv-blur" x-model="modalForm.nome" required placeholder="Nome completo...">
         </div>
 
         <div class="form-row mb-3">
@@ -160,17 +160,17 @@
 
         <div class="form-row mb-3">
           <label>CPF</label>
-          <input type="text" x-model="modalForm.cpf" placeholder="CPF...">
+          <input type="text" class="priv-blur" x-model="modalForm.cpf" placeholder="CPF...">
         </div>
 
         <div class="form-row mb-3">
           <label>E-mail</label>
-          <input type="email" x-model="modalForm.email" placeholder="E-mail...">
+          <input type="email" class="priv-blur" x-model="modalForm.email" placeholder="E-mail...">
         </div>
 
         <div class="form-row mb-4">
           <label>Telefone/WhatsApp</label>
-          <input type="text" x-model="modalForm.telefone" placeholder="WhatsApp...">
+          <input type="text" class="priv-blur" x-model="modalForm.telefone" placeholder="WhatsApp...">
         </div>
 
         <div class="modal-footer">
