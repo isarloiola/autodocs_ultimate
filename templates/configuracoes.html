@@ -75,5 +75,5 @@ const podeSistemaBackups = {{ 'true' if 'configurar_sistema' in session_perms el
 const podeGerenciarDocPadrao = {{ 'true' if 'gerenciar_doc_padrao' in session_perms else 'false' }};
 const podeEditarDocPadraoLoja = {{ 'true' if ('gerenciar_doc_padrao' in session_perms or 'editar_doc_padrao_loja' in session_perms) else 'false' }};
 </script>
-<script src="{{ url_for('static', filename='js/pages/configuracoes.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/configuracoes.js', v='2') }}"></script>
 {% endblock %}

@@ -6,7 +6,7 @@
   <title>{% block title %}AutoDocs{% endblock %}</title>
   <script src="{{ url_for('static', filename='vendor/tailwindcss-play.js') }}"></script>
   <script defer src="{{ url_for('static', filename='vendor/alpine.min.js') }}"></script>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/autodocs.css', v='2') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/autodocs.css', v='3') }}">
   {% if session_nivel == 'admin' %}
   <script src="{{ url_for('static', filename='js/core/privacy_mode.js', v='1') }}"></script>
   {% endif %}

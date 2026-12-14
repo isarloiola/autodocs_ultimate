@@ -92,10 +92,15 @@ class AuthRbacTestCase(AutoDocsBaseTestCase):
         resp_sol = client.get("/solicitacoes/api/")
         self.assertEqual(resp_sol.status_code, 200)
 
-        # Verifica /docs/relatorio com XSS escapado
+        # Verifica /docs/relatorio com XSS escapado e renderizador offline em Canvas 2D
         resp_rel = client.get("/docs/relatorio?data=2026-05-25")
         self.assertEqual(resp_rel.status_code, 200)
         self.assertNotIn(b"<script>alert(1)</script>", resp_rel.data)
+        html_rel = resp_rel.get_data(as_text=True)
+        self.assertNotIn("cdnjs.cloudflare.com", html_rel)
+        self.assertNotIn("html2canvas", html_rel)
+        for marcador in ("renderizarRelatorioCanvas", "copiarImagem", "baixarImagem", "img-fallback-modal"):
+            self.assertIn(marcador, html_rel)
 
     def test_role_isolation_entregador_loja_and_consultor(self):
         client = self.app.test_client()

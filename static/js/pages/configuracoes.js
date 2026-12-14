@@ -1,6 +1,85 @@
 /* static/js/pages/configuracoes.js — Lógica Alpine da tela de Configurações.
    Depende das constantes globais podeConfigurarLojas, podeConsultarParams,
    podeSistemaBackups, podeGerenciarDocPadrao e podeEditarDocPadraoLoja definidas no template. */
+const _SMTP_EMAIL_RE = /^[^@\s<>"',;]+@[^@\s<>"',;]+\.[^@\s<>"',;]{2,}$/;
+
+function _normalizarSegurancaSmtpJs(sec, porta) {
+  const raw = String(sec || '').trim().toLowerCase();
+  if (raw === 'starttls' || raw === 'tls') return 'STARTTLS';
+  if (raw === 'ssl' || raw === 'smtps') return 'SSL';
+  if (raw === 'nenhuma' || raw === 'none' || raw === 'plain' || raw === 'sem') return 'Nenhuma';
+  return String(porta || '').trim() === '465' ? 'SSL' : 'STARTTLS';
+}
+
+function _parseListaEmailsJs(raw) {
+  const tokens = Array.isArray(raw) ? raw : String(raw || '').split(/[;,\s]+/);
+  const validos = [];
+  const invalidos = [];
+  const vistos = new Set();
+  for (const item of tokens) {
+    const tok = String(item || '').trim();
+    if (!tok) continue;
+    const low = tok.toLowerCase();
+    if (_SMTP_EMAIL_RE.test(tok)) {
+      if (!vistos.has(low)) {
+        vistos.add(low);
+        validos.push(tok);
+      }
+    } else {
+      invalidos.push(tok);
+    }
+  }
+  return { validos, invalidos };
+}
+
+function _criarEstadoLoja(nome, cfg = {}, resLoja = {}) {
+  const ccInicial = Array.isArray(cfg.smtp_cc_lista) ? cfg.smtp_cc_lista : cfg.smtp_cc;
+  const { validos: ccLista } = _parseListaEmailsJs(ccInicial);
+  const portaStr = (cfg.smtp_port !== undefined && cfg.smtp_port !== null) ? String(cfg.smtp_port) : '';
+  return {
+    nome,
+    aberto: false,
+    veiculos: [],
+    veiculosCarregados: false,
+    modelos_qtd: Number(resLoja.modelos_qtd ?? cfg.modelos_qtd ?? 0),
+    novoVeiculo: '',
+    cnpj: cfg.cnpj || '',
+    dominio: cfg.dominio || '',
+    forms_url: cfg.forms_url || '',
+    forms_mapping: cfg.forms_mapping || '',
+    smtp_host: cfg.smtp_host || '',
+    smtp_port: portaStr,
+    smtp_security: _normalizarSegurancaSmtpJs(cfg.smtp_security, portaStr),
+    smtp_user: cfg.smtp_user || '',
+    smtp_pass: '',
+    smtp_pass_definida: Boolean(cfg.smtp_pass_definida),
+    smtp_from: cfg.smtp_from || '',
+    smtp_nome: cfg.smtp_nome || '',
+    smtp_cc: ccLista.join(', '),
+    smtp_cc_lista: ccLista,
+    smtp_cc_input: '',
+    smtp_cc_erro: '',
+    smtp_mostrar_senha: false,
+    smtp_teste_dest: '',
+    smtpResultado: null,
+    salvandoSmtp: false,
+    testandoSmtpLoja: false,
+    app_name: cfg.app_name || 'App Cliente',
+    tem_app: Boolean(cfg.tem_app),
+    nome_exibicao_doc: cfg.nome_exibicao_doc || '',
+    cidade_doc: cfg.cidade_doc || '',
+    regra_revisao: cfg.regra_revisao || '',
+    regras_revisao_modelos: cfg.regras_revisao_modelos || resLoja.regras_revisao_modelos || {},
+    telefone_posvenda: cfg.telefone_posvenda || '',
+    exibir_pesquisa_entrega: cfg.exibir_pesquisa_entrega !== false,
+    vendedor_pode_agendar: Boolean(cfg.vendedor_pode_agendar ?? resLoja.vendedor_pode_agendar ?? false),
+    tem_logo: Boolean(cfg.tem_logo || resLoja.tem_logo),
+    tem_doc_override: Boolean(cfg.tem_doc_override || resLoja.tem_doc_override),
+    logoVersao: Date.now(),
+    editavel: false,
+  };
+}
+
 function configPage() {
   let countdownTimer = null;
 
@@ -117,20 +196,177 @@ function configPage() {
       }
     },
 
-    async testarSmtp(lojaNome = '') {
+    async _executarTesteSmtp(lojaNome = '', lojaObj = null, extra = {}) {
       this.testandoSmtp = true;
+      if (lojaObj) {
+        lojaObj.testandoSmtpLoja = true;
+        lojaObj.smtpResultado = null;
+      }
       try {
+        if (lojaObj && lojaObj.editavel) {
+          const salvo = await this.salvarLojaParams(lojaObj, { silencioso: true });
+          if (!salvo) return;
+        }
+        const payload = { ...(lojaNome ? { loja: lojaNome } : {}), ...extra };
         const res = await fetch('/configuracoes/api/testar-smtp', {
           method: 'POST',
           headers: jsonHeaders(),
-          body: JSON.stringify(lojaNome ? { loja: lojaNome } : {}),
+          body: JSON.stringify(payload),
         });
         const data = await res.json();
-        toast(data.msg || (data.ok ? 'Conexão SMTP OK!' : 'Falha no SMTP.'), data.ok ? 'success' : 'error');
+        const ok = Boolean(data.ok);
+        const msg = data.msg || (ok ? 'Conexão SMTP OK!' : 'Falha no SMTP.');
+        if (lojaObj) {
+          lojaObj.smtpResultado = { ok, msg };
+        }
+        toast(msg, ok ? 'success' : 'error');
       } catch(e) {
-        toast('Erro de rede ao testar SMTP.', 'error');
+        const msgRede = 'Erro de rede ao testar SMTP.';
+        if (lojaObj) {
+          lojaObj.smtpResultado = { ok: false, msg: msgRede };
+        }
+        toast(msgRede, 'error');
       } finally {
         this.testandoSmtp = false;
+        if (lojaObj) {
+          lojaObj.testandoSmtpLoja = false;
+        }
+      }
+    },
+
+    async testarSmtp(lojaNome = '', lojaObj = null) {
+      await this._executarTesteSmtp(lojaNome, lojaObj, {});
+    },
+
+    async enviarEmailTesteLoja(loja) {
+      if (!loja) return;
+      const destRaw = String(loja.smtp_teste_dest || '').trim();
+      if (destRaw) {
+        const { validos, invalidos } = _parseListaEmailsJs(destRaw);
+        if (invalidos.length || !validos.length) {
+          const msg = `Destinatário(s) de teste inválido(s): ${(invalidos.length ? invalidos : [destRaw]).join(', ')}`;
+          loja.smtpResultado = { ok: false, msg };
+          toast(msg, 'error');
+          return;
+        }
+      }
+      await this._executarTesteSmtp(loja.nome, loja, {
+        enviar_teste: true,
+        destinatario: destRaw,
+      });
+    },
+
+    smtpLojaCompleto(loja) {
+      if (!loja) return false;
+      const host = Boolean((loja.smtp_host || '').trim());
+      if (!host) return false;
+      const seg = _normalizarSegurancaSmtpJs(loja.smtp_security, loja.smtp_port);
+      if (seg === 'Nenhuma') return true;
+      const user = Boolean((loja.smtp_user || '').trim());
+      const pass = Boolean((loja.smtp_pass || '').trim() || loja.smtp_pass_definida);
+      return user && pass;
+    },
+
+    smtpLojaParcial(loja) {
+      if (!loja || this.smtpLojaCompleto(loja)) return false;
+      return Boolean(
+        (loja.smtp_host || '').trim() ||
+        (loja.smtp_user || '').trim() ||
+        (loja.smtp_pass || '').trim() ||
+        loja.smtp_pass_definida ||
+        (loja.smtp_from || '').trim()
+      );
+    },
+
+    aplicarPresetSmtp(loja, preset) {
+      if (!loja || !podeConfigurarLojas || !loja.editavel) return;
+      if (preset === 'outlook') {
+        loja.smtp_host = 'smtp.office365.com';
+        loja.smtp_port = '587';
+        loja.smtp_security = 'STARTTLS';
+      } else if (preset === 'gmail') {
+        loja.smtp_host = 'smtp.gmail.com';
+        loja.smtp_port = '587';
+        loja.smtp_security = 'STARTTLS';
+      } else if (preset === 'yahoo') {
+        loja.smtp_host = 'smtp.mail.yahoo.com';
+        loja.smtp_port = '587';
+        loja.smtp_security = 'STARTTLS';
+      } else if (preset === 'ssl465') {
+        loja.smtp_port = '465';
+        loja.smtp_security = 'SSL';
+      }
+      loja.smtpResultado = null;
+      this.salvarLojaParams(loja);
+    },
+
+    adicionarCcLoja(loja, opcoes = {}) {
+      if (!loja) return true;
+      const raw = String(loja.smtp_cc_input || '').trim();
+      if (!raw) {
+        loja.smtp_cc_erro = '';
+        return true;
+      }
+      const { validos, invalidos } = _parseListaEmailsJs(raw);
+      if (!Array.isArray(loja.smtp_cc_lista)) {
+        loja.smtp_cc_lista = [];
+      }
+      const vistos = new Set(loja.smtp_cc_lista.map(e => String(e).toLowerCase()));
+      let adicionou = false;
+      for (const em of validos) {
+        const low = em.toLowerCase();
+        if (!vistos.has(low)) {
+          vistos.add(low);
+          loja.smtp_cc_lista.push(em);
+          adicionou = true;
+        }
+      }
+      loja.smtp_cc = loja.smtp_cc_lista.join(', ');
+      if (invalidos.length) {
+        loja.smtp_cc_input = invalidos.join(', ');
+        loja.smtp_cc_erro = `E-mail(s) inválido(s): ${invalidos.join(', ')}`;
+        return false;
+      }
+      loja.smtp_cc_input = '';
+      loja.smtp_cc_erro = '';
+      if (adicionou && !opcoes.naoSalvar && podeConfigurarLojas && loja.editavel) {
+        this.salvarLojaParams(loja);
+      }
+      return true;
+    },
+
+    colarCcLoja(loja, e) {
+      if (!loja) return;
+      const pasted = e.clipboardData ? (e.clipboardData.getData('text') || '') : '';
+      if (/[;,\s]/.test(pasted)) {
+        e.preventDefault();
+        loja.smtp_cc_input = [String(loja.smtp_cc_input || '').trim(), pasted].filter(Boolean).join(' ');
+        this.adicionarCcLoja(loja);
+      }
+    },
+
+    removerCcLoja(loja, idx) {
+      if (!loja || !podeConfigurarLojas || !loja.editavel) return;
+      if (!Array.isArray(loja.smtp_cc_lista)) return;
+      loja.smtp_cc_lista.splice(idx, 1);
+      loja.smtp_cc = loja.smtp_cc_lista.join(', ');
+      loja.smtp_cc_erro = '';
+      this.salvarLojaParams(loja);
+    },
+
+    async limparSenhaSmtpLoja(loja) {
+      if (!loja || !podeConfigurarLojas || !loja.editavel) return;
+      loja.smtp_pass = '';
+      await this.salvarLojaParams(loja, { limpar_smtp_pass: true });
+    },
+
+    async salvarSmtpLoja(loja) {
+      if (!loja || !podeConfigurarLojas) return false;
+      loja.salvandoSmtp = true;
+      try {
+        return await this.salvarLojaParams(loja);
+      } finally {
+        loja.salvandoSmtp = false;
       }
     },
 
@@ -215,38 +451,7 @@ function configPage() {
           const lojaUp = nome.toUpperCase();
           const cfg = paramsMap[lojaUp] || {};
           const resLoja = resumoMap[lojaUp] || {};
-          return {
-            nome,
-            aberto: false,
-            veiculos: [],
-            veiculosCarregados: false,
-            modelos_qtd: Number(resLoja.modelos_qtd ?? cfg.modelos_qtd ?? 0),
-            novoVeiculo: '',
-            cnpj: cfg.cnpj || '',
-            dominio: cfg.dominio || '',
-            forms_url: cfg.forms_url || '',
-            forms_mapping: cfg.forms_mapping || '',
-            smtp_host: cfg.smtp_host || '',
-            smtp_port: cfg.smtp_port || '',
-            smtp_user: cfg.smtp_user || '',
-            smtp_pass: '',
-            smtp_pass_definida: Boolean(cfg.smtp_pass_definida),
-            smtp_from: cfg.smtp_from || '',
-            smtp_nome: cfg.smtp_nome || '',
-            app_name: cfg.app_name || '',
-            tem_app: Boolean(cfg.tem_app),
-            nome_exibicao_doc: cfg.nome_exibicao_doc || '',
-            cidade_doc: cfg.cidade_doc || '',
-            regra_revisao: cfg.regra_revisao || '',
-            regras_revisao_modelos: cfg.regras_revisao_modelos || resLoja.regras_revisao_modelos || {},
-            telefone_posvenda: cfg.telefone_posvenda || '',
-            exibir_pesquisa_entrega: cfg.exibir_pesquisa_entrega !== false,
-            vendedor_pode_agendar: Boolean(cfg.vendedor_pode_agendar ?? resLoja.vendedor_pode_agendar ?? false),
-            tem_logo: Boolean(cfg.tem_logo || resLoja.tem_logo),
-            tem_doc_override: Boolean(cfg.tem_doc_override || resLoja.tem_doc_override),
-            logoVersao: Date.now(),
-            editavel: false,
-          };
+          return _criarEstadoLoja(nome, cfg, resLoja);
         });
       } catch(e) {
         toast('Erro ao carregar lojas.', 'error');
@@ -255,7 +460,15 @@ function configPage() {
       }
     },
 
-    async salvarLojaParams(loja) {
+    async salvarLojaParams(loja, opcoes = {}) {
+      if (String(loja.smtp_cc_input || '').trim()) {
+        const okCc = this.adicionarCcLoja(loja, { naoSalvar: true });
+        if (!okCc) {
+          toast(loja.smtp_cc_erro || 'E-mail em cópia inválido.', 'error');
+          return false;
+        }
+      }
+      const { validos: ccLista } = _parseListaEmailsJs(loja.smtp_cc_lista || []);
       try {
         const res = await fetch('/configuracoes/lojas/api/params', {
           method: 'POST',
@@ -268,10 +481,14 @@ function configPage() {
             forms_mapping: loja.forms_mapping,
             smtp_host: loja.smtp_host,
             smtp_port: loja.smtp_port,
+            smtp_security: _normalizarSegurancaSmtpJs(loja.smtp_security, loja.smtp_port),
             smtp_user: loja.smtp_user,
-            smtp_pass: loja.smtp_pass,
+            smtp_pass: opcoes.limpar_smtp_pass ? '' : loja.smtp_pass,
+            limpar_smtp_pass: Boolean(opcoes.limpar_smtp_pass),
             smtp_from: loja.smtp_from,
             smtp_nome: loja.smtp_nome,
+            smtp_cc: ccLista.join(', '),
+            smtp_cc_lista: ccLista,
             app_name: loja.app_name,
             tem_app: Boolean(loja.tem_app),
             nome_exibicao_doc: loja.nome_exibicao_doc,
@@ -284,16 +501,30 @@ function configPage() {
         });
         const data = await res.json();
         if (data.ok) {
-          if (loja.smtp_pass) {
+          if (opcoes.limpar_smtp_pass) {
+            loja.smtp_pass_definida = false;
+            loja.smtp_pass = '';
+          } else if (loja.smtp_pass) {
             loja.smtp_pass_definida = true;
             loja.smtp_pass = '';
+          } else if (typeof data.smtp_pass_definida === 'boolean') {
+            loja.smtp_pass_definida = data.smtp_pass_definida;
           }
-          toast('Parâmetros salvos para ' + loja.nome, 'success');
-        } else {
-          toast(data.msg || 'Erro ao salvar parâmetros da loja.', 'error');
+          if (data.smtp_security) loja.smtp_security = data.smtp_security;
+          if (Array.isArray(data.smtp_cc_lista)) {
+            loja.smtp_cc_lista = data.smtp_cc_lista;
+            loja.smtp_cc = data.smtp_cc || data.smtp_cc_lista.join(', ');
+          }
+          if (!opcoes.silencioso) {
+            toast('Parâmetros salvos para ' + loja.nome, 'success');
+          }
+          return true;
         }
+        toast(data.msg || 'Erro ao salvar parâmetros da loja.', 'error');
+        return false;
       } catch(e) {
         toast('Erro de rede ao salvar configurações.', 'error');
+        return false;
       }
     },
 
@@ -599,16 +830,7 @@ function configPage() {
       });
       const data = await res.json();
       if (data.ok) {
-        this.lojas.push({
-          nome: data.nome, aberto: false, veiculos: [], veiculosCarregados: false, modelos_qtd: 0, novoVeiculo: '',
-          cnpj: '', dominio: '', forms_url: '', forms_mapping: '',
-          smtp_host: '', smtp_port: '', smtp_user: '', smtp_pass: '',
-          smtp_pass_definida: false, smtp_from: '', smtp_nome: '',
-          app_name: 'App Cliente', tem_app: false,
-          nome_exibicao_doc: '', cidade_doc: '', regra_revisao: '', regras_revisao_modelos: {}, telefone_posvenda: '',
-          exibir_pesquisa_entrega: true, vendedor_pode_agendar: false, tem_logo: false, tem_doc_override: false,
-          logoVersao: Date.now(), editavel: false,
-        });
+        this.lojas.push(_criarEstadoLoja(data.nome));
         this.lojas.sort((a, b) => a.nome.localeCompare(b.nome));
         this.novaLoja = '';
         toast('Loja "' + data.nome + '" criada.', 'success');

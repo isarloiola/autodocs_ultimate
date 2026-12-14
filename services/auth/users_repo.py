@@ -16,7 +16,10 @@ from services.auth.rbac import (
     Sessao,
     formatar_lojas_usuario,
 )
-from services.auth.vinculos_repo import sincronizar_gerentes_do_vendedor
+from services.auth.vinculos_repo import (
+    get_lojas_efetivas_usuario,
+    sincronizar_gerentes_do_vendedor,
+)
 
 
 def setup_auth_db():
@@ -357,28 +360,14 @@ def criar_usuario(
         logger.info(f"Usuário criado: {login} [{nivel}]")
 
         if nivel in ("vendedor", "consultor"):
-            try:
-                from services.contacts_db import atualizar_contato, inserir_contato, listar_contatos
-                tipo_contato = "Vendedor" if nivel == "vendedor" else "Consultor"
-                existentes = listar_contatos(tipo=tipo_contato, termo=nome)
-                exatos = [c for c in existentes if c["nome"].upper() == nome.upper()]
-                if exatos:
-                    c = exatos[0]
-                    atualizar_contato(
-                        c["id"], nome, tipo_contato,
-                        telefone or c["telefone"], email or c["email"],
-                        c["preferencia"], c["observacoes"],
-                        cpf.strip(), c["endereco"], c["cep"],
-                        c["cidade"], c["estado"],
-                    )
-                else:
-                    inserir_contato(
-                        nome=nome, tipo=tipo_contato, telefone=telefone, email=email,
-                        preferencia="Ambos", observacoes="Sincronizado automaticamente do sistema",
-                        cpfcnpj=cpf.strip(),
-                    )
-            except Exception as e:
-                logger.warning(f"Falha ao sincronizar contato do vendedor/consultor '{nome}': {e}")
+            _sincronizar_contato_usuario(
+                nome=nome,
+                nivel=nivel,
+                telefone=telefone,
+                email=email,
+                cpf=cpf,
+                loja=loja,
+            )
 
         return True, "Usuário criado com sucesso."
     except sqlite3.IntegrityError:
@@ -386,6 +375,69 @@ def criar_usuario(
     except Exception:
         logger.exception("Erro ao criar usuário")
         return False, "Erro interno ao criar usuário."
+
+
+def _sincronizar_contato_usuario(
+    nome: str,
+    nivel: str,
+    telefone: str = "",
+    email: str = "",
+    cpf: str = "",
+    loja: str = "",
+    nome_anterior: str = "",
+) -> None:
+    """Sincroniza contato espelho de vendedores/consultores preservando escopo de loja."""
+    try:
+        from services.contacts_db import atualizar_contato, inserir_contato, listar_contatos
+
+        tipo_contato = "Vendedor" if nivel == "vendedor" else "Consultor"
+        loja_norm = str(loja or "").strip().upper()
+        if loja_norm in ("*", "TODAS"):
+            loja_norm = ""
+
+        candidatos = []
+        if nome_anterior:
+            candidatos.append(nome_anterior)
+        if not candidatos or nome.upper() != (nome_anterior or "").upper():
+            candidatos.append(nome)
+
+        alvo = None
+        for termo_busca in candidatos:
+            existentes = listar_contatos(tipo=tipo_contato, termo=termo_busca)
+            exatos = [c for c in existentes if c["nome"].upper() == termo_busca.upper()]
+            if exatos:
+                alvo = exatos[0]
+                break
+
+        if alvo:
+            atualizar_contato(
+                alvo["id"],
+                nome=nome,
+                tipo=tipo_contato,
+                telefone=telefone or alvo["telefone"],
+                email=email or alvo["email"],
+                preferencia=alvo["preferencia"],
+                observacoes=alvo["observacoes"],
+                cpfcnpj=cpf.strip() or alvo.get("cpfcnpj", ""),
+                endereco=alvo["endereco"],
+                cep=alvo["cep"],
+                cidade=alvo["cidade"],
+                estado=alvo["estado"],
+                loja=(loja_norm if loja_norm and not alvo.get("loja") else None),
+            )
+        else:
+            inserir_contato(
+                nome=nome,
+                tipo=tipo_contato,
+                telefone=telefone,
+                email=email,
+                preferencia="Ambos",
+                observacoes="Sincronizado automaticamente do sistema",
+                cpfcnpj=cpf.strip(),
+                loja=loja_norm,
+            )
+    except Exception as e:
+        logger.warning(f"Falha ao sincronizar contato do vendedor/consultor '{nome}': {e}")
 
 
 def alterar_senha(id_usuario: int, nova_senha: str) -> tuple[bool, str]:
@@ -493,41 +545,15 @@ def atualizar_usuario(
             sincronizar_gerentes_do_vendedor(id_usuario, gerente_ids)
 
         if nivel in ("vendedor", "consultor"):
-            try:
-                from services.contacts_db import atualizar_contato, inserir_contato, listar_contatos
-                tipo_contato = "Vendedor" if nivel == "vendedor" else "Consultor"
-                busca_nome = old_nome if old_nome else nome
-                existentes = listar_contatos(tipo=tipo_contato, termo=busca_nome)
-                exatos = [c for c in existentes if c["nome"].upper() == busca_nome.upper()]
-                if exatos:
-                    c = exatos[0]
-                    atualizar_contato(
-                        c["id"], nome, tipo_contato,
-                        telefone or c["telefone"], email or c["email"],
-                        c["preferencia"], c["observacoes"],
-                        cpf.strip(), c["endereco"], c["cep"],
-                        c["cidade"], c["estado"],
-                    )
-                else:
-                    existentes_novos = listar_contatos(tipo=tipo_contato, termo=nome)
-                    exatos_novos = [c for c in existentes_novos if c["nome"].upper() == nome.upper()]
-                    if exatos_novos:
-                        c = exatos_novos[0]
-                        atualizar_contato(
-                            c["id"], nome, tipo_contato,
-                            telefone or c["telefone"], email or c["email"],
-                            c["preferencia"], c["observacoes"],
-                            cpf.strip(), c["endereco"], c["cep"],
-                            c["cidade"], c["estado"],
-                        )
-                    else:
-                        inserir_contato(
-                            nome=nome, tipo=tipo_contato, telefone=telefone, email=email,
-                            preferencia="Ambos", observacoes="Sincronizado automaticamente do sistema",
-                            cpfcnpj=cpf.strip(),
-                        )
-            except Exception as e:
-                logger.warning(f"Falha ao sincronizar contato do vendedor/consultor '{nome}' na atualização: {e}")
+            _sincronizar_contato_usuario(
+                nome=nome,
+                nivel=nivel,
+                telefone=telefone,
+                email=email,
+                cpf=cpf,
+                loja=loja,
+                nome_anterior=old_nome or "",
+            )
 
         return True, "Usuário atualizado."
     except Exception:
@@ -643,8 +669,19 @@ def listar_nomes_vendedores_usuarios() -> set[str]:
         return {row[0] for row in cur.fetchall() if row[0]}
 
 
-def buscar_usuarios_para_autocomplete(termo: str) -> list[dict]:
+def buscar_usuarios_para_autocomplete(termo: str, lojas: list[str] | None = None) -> list[dict]:
     """Busca usuários ativos por nome, login ou e-mail para autocomplete de contatos."""
+    if lojas is not None:
+        escopo = {
+            str(l).strip().upper()
+            for l in lojas
+            if str(l or "").strip() and str(l).strip().upper() not in ("*", "TODAS")
+        }
+        if not escopo:
+            return []
+    else:
+        escopo = None
+
     like = f"%{termo}%"
     mapa_tipos = {
         "admin": "Administrador",
@@ -652,31 +689,42 @@ def buscar_usuarios_para_autocomplete(termo: str) -> list[dict]:
         "vendedor": "Vendedor",
         "entrega-tecnica": "Entrega Técnica",
         "consultor": "Consultor",
+        "acessorio": "Acessórios",
     }
     with _conn() as conn:
         cur = conn.cursor()
         cur.execute(
-            "SELECT id, nome, nivel, telefone, email FROM usuarios "
+            "SELECT id, nome, nivel, telefone, email, loja FROM usuarios "
             "WHERE (nome LIKE ? OR login LIKE ? OR email LIKE ?) AND ativo = 1",
             (like, like, like),
         )
-        resultados = []
-        for u_id, u_nome, u_nivel, u_tel, u_email in cur.fetchall():
-            resultados.append({
-                "id": f"usr_{u_id}",
-                "nome": u_nome,
-                "tipo": mapa_tipos.get(u_nivel, "Outro"),
-                "telefone": u_tel or "",
-                "email": u_email or "",
-                "preferencia": "Ambos",
-                "observacoes": f"Usuário registrado com nível {u_nivel}",
-                "cpfcnpj": "",
-                "endereco": "",
-                "cep": "",
-                "cidade": "",
-                "estado": "",
-            })
-        return resultados
+        rows = cur.fetchall()
+
+    resultados = []
+    for u_id, u_nome, u_nivel, u_tel, u_email, u_loja in rows:
+        lojas_u = get_lojas_efetivas_usuario(u_id, u_nivel, u_loja or "")
+        if escopo is not None:
+            if u_nivel in NIVEIS_ADMIN:
+                continue
+            if lojas_u is None or not bool(set(lojas_u) & escopo):
+                continue
+        resultados.append({
+            "id": f"usr_{u_id}",
+            "nome": u_nome,
+            "tipo": mapa_tipos.get(u_nivel, "Outro"),
+            "telefone": u_tel or "",
+            "email": u_email or "",
+            "preferencia": "Ambos",
+            "observacoes": f"Usuário registrado com nível {u_nivel}",
+            "cpfcnpj": "",
+            "endereco": "",
+            "cep": "",
+            "cidade": "",
+            "estado": "",
+            "loja": (lojas_u[0] if lojas_u else ""),
+            "lojas": lojas_u or [],
+        })
+    return resultados
 
 
 def buscar_usuario_para_zero_trust(usuario_id: int) -> dict | None:

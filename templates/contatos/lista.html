@@ -9,12 +9,24 @@
     <div class="flex gap-3 flex-wrap items-center">
       <input type="text" x-model="q" @input.debounce.400ms="carregar()"
              placeholder="Buscar por nome, telefone ou e-mail..." style="flex:1; min-width:200px;">
-      <select x-model="tipo" @change="carregar()" style="min-width:160px;">
+      <select x-model="tipo" @change="carregar()" style="min-width:160px;" aria-label="Filtrar por tipo de contato">
         <option value="">Todos os tipos</option>
         {% for t in tipos %}
         <option value="{{ t }}">{{ t }}</option>
         {% endfor %}
       </select>
+      {% if session_nivel in ('admin', 'admin-operacional') %}
+      <select x-model="lojaFiltro" @change="carregar()" style="min-width:170px;" aria-label="Filtrar por loja">
+        <option value="">Todas as lojas</option>
+        <template x-for="l in lojasDisponiveis" :key="l">
+          <option :value="l" x-text="l"></option>
+        </template>
+      </select>
+      {% elif session_nivel == 'entrega-tecnica' %}
+      <span class="badge badge-agendado" title="Exibindo apenas contatos vinculados à sua loja">
+        🏪 Loja: {{ session_loja or '—' }}
+      </span>
+      {% endif %}
       <div style="margin-left:auto; display:flex; gap:8px;">
         <button @click="abrirModalImportarExterno()" class="btn btn-neutral btn-sm"
                 title="Importar vendedor de outra loja por nome ou CPF">📥 Importar Vendedor de Outra Loja</button>
@@ -34,6 +46,9 @@
           <th>#</th>
           <th>Nome</th>
           <th>Tipo</th>
+          {% if session_nivel in ('admin', 'admin-operacional') %}
+          <th>Loja(s)</th>
+          {% endif %}
           <th>Telefone</th>
           <th>E-mail</th>
           <th>Preferência</th>
@@ -43,8 +58,8 @@
       <tbody>
         <template x-if="rows.length === 0">
           <tr>
-            <td colspan="7" class="text-center text-muted" style="padding:24px;">
-              Nenhum contato cadastrado.
+            <td colspan="{{ 8 if session_nivel in ('admin', 'admin-operacional') else 7 }}" class="text-center text-muted" style="padding:24px;">
+              Nenhum contato cadastrado para os filtros selecionados.
             </td>
           </tr>
         </template>
@@ -58,6 +73,20 @@
                 <span class="badge badge-cancelado" style="background:#d32f2f; color:#fff; padding:2px 6px; margin-left:4px; cursor:default;" title="Vendedor sem conta de usuário cadastrada">⚠️ Sem conta</span>
               </template>
             </td>
+            {% if session_nivel in ('admin', 'admin-operacional') %}
+            <td>
+              <template x-if="c.lojas && c.lojas.length">
+                <div class="flex gap-1 flex-wrap">
+                  <template x-for="lj in c.lojas" :key="lj">
+                    <span class="badge badge-agendado" x-text="lj"></span>
+                  </template>
+                </div>
+              </template>
+              <template x-if="!c.lojas || !c.lojas.length">
+                <span class="text-muted">—</span>
+              </template>
+            </td>
+            {% endif %}
             <td class="font-mono text-xs priv-blur" x-text="c.telefone || '—'"></td>
             <td class="text-muted priv-blur" x-text="c.email || '—'"></td>
             <td>
@@ -235,6 +264,17 @@
             <label>E-mail</label>
             <input type="email" class="priv-blur" x-model="modal.form.email" placeholder="contato@email.com">
           </div>
+          {% if session_nivel in ('admin', 'admin-operacional') %}
+          <div class="form-row col-span-2">
+            <label>Loja (Opcional — escopo principal)</label>
+            <select x-model="modal.form.loja">
+              <option value="">Sem loja fixa (vínculo automático por entregas/usuário)</option>
+              <template x-for="l in lojasDisponiveis" :key="l">
+                <option :value="l" x-text="l"></option>
+              </template>
+            </select>
+          </div>
+          {% endif %}
           
           <!-- Se for tipo Cliente, exibe dados adicionais e endereço -->
           <template x-if="modal.form.tipo === 'Cliente'">

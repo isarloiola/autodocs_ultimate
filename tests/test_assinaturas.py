@@ -703,6 +703,7 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
             "003_entrega_digital_e_assinaturas",
             "004_exclusoes_loja_config",
             "005_indices_compostos_e_jobs",
+            "006_contatos_escopo_loja",
         ])
 
         # Fachadas preservam referências públicas esperadas
@@ -741,6 +742,7 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
             "/usuarios/solicitacoes",
             "/dashboard/",
             "/configuracoes/",
+            "/docs/relatorio",
         ]
         rotas_publicas = [
             "/auth/login",
@@ -1336,6 +1338,181 @@ class EntregaDigitalAssinaturasTestCase(unittest.TestCase):
         self.assertEqual(vend_alfa.post(f"/entregas/api/{eid_v}/entregar").status_code, 403)
         self.assertEqual(vend_beta.post(f"/entrega-digital/api/{eid_v}/gerar-sem-assinatura", json={"origem": "etapa1"}).status_code, 403)
         self.assertEqual(vend_beta.get(dv["download_url"]).status_code, 403)
+
+    def test_pesquisa_em_branco_ao_pular_ou_sem_respostas(self):
+        ent_alfa = self._clients["ent_alfa"]
+        ent_beta = self._clients["ent_beta"]
+
+        # 1. Entrega na LOJA ALFA (exibir_pesquisa_entrega=True) -> Pular Pesquisa deve gerar bloco em branco no Preview, Termo Assinado e Sem Assinatura (Etapa 3)
+        ok_a, msg_a = database.salvar_entrega({
+            "data_entrega": "2026-12-14",
+            "hora_entrega": "10:00",
+            "veiculo": "COMPASS",
+            "cor": "PRETO",
+            "chassi": "9BWZZZ377VTPESQ01",
+            "tipo_proposta": "VD",
+            "proposta": "9501",
+            "vendedor": "Vendedor Alfa",
+            "nome": "CLIENTE PESQUISA PULADA",
+            "cpfcnpj": "111.222.333-01",
+            "telefone": "(21) 95555-0001",
+            "email": "pesq1@example.com",
+            "loja": "LOJA ALFA",
+        }, "novo")
+        self.assertTrue(ok_a, msg_a)
+        eid_a = database.buscar_entregas(status="agendado", termo_busca="9BWZZZ377VTPESQ01")[0][0]
+
+        import services.assinatura_service as asvc
+        with patch.object(asvc, "construir_docx_termo_entrega", wraps=asvc.construir_docx_termo_entrega) as spy_docx:
+            r_prev = ent_alfa.post(f"/entrega-digital/api/{eid_a}/preview", json={
+                "km_entrega": "10",
+                "emplacamento_opcao": "emplacado",
+                "pular_checklist": False,
+                "checklist": {"nota_fiscal": "SIM"},
+                "pular_pesquisa": True,
+                "pesquisa": {},
+            })
+            self.assertEqual(r_prev.status_code, 200, r_prev.get_data(as_text=True))
+            _, kwargs_prev = spy_docx.call_args
+            self.assertTrue(kwargs_prev["incluir_pesquisa"])
+            self.assertTrue(kwargs_prev["pesquisa_em_branco"])
+
+        r_fin = ent_alfa.post(f"/entrega-digital/api/{eid_a}/finalizar", json={
+            "km_entrega": "10",
+            "emplacamento_opcao": "emplacado",
+            "pular_checklist": False,
+            "checklist": {"nota_fiscal": "SIM"},
+            "pular_pesquisa": True,
+            "pesquisa": {},
+            "aceite_cliente": True,
+            "assinatura_cliente": _gerar_png_data_url(vazio=False),
+        })
+        self.assertEqual(r_fin.status_code, 200, r_fin.get_data(as_text=True))
+        fin = r_fin.get_json()
+        self.assertEqual(fin["estado"]["status"], "assinado_parcial")
+        self.assertEqual(fin["estado"]["pesquisa_status"], "pulada")
+
+        dl_fin = ent_alfa.get(f"/entrega-digital/download/{fin['doc_id']}")
+        self.assertEqual(dl_fin.status_code, 200)
+        txt_fin = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(dl_fin.data)).pages)
+        self.assertIn("PESQUISA DE SATISFAÇÃO DO CLIENTE", txt_fin)
+        self.assertIn("_____ / 10", txt_fin)
+        self.assertIn("Comentários do Cliente", txt_fin)
+
+        # Etapa 3 sem assinatura também mantém pesquisa em branco quando pulada
+        r_e3 = ent_alfa.post(f"/entrega-digital/api/{eid_a}/gerar-sem-assinatura", json={
+            "origem": "etapa3",
+            "pular_pesquisa": True,
+            "pesquisa": {},
+        })
+        self.assertEqual(r_e3.status_code, 200, r_e3.get_data(as_text=True))
+        dl_e3 = ent_alfa.get(r_e3.get_json()["download_url"])
+        txt_e3 = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(dl_e3.data)).pages)
+        self.assertIn("_____ / 10", txt_e3)
+
+        # 2. Entrega na LOJA ALFA avançando sem preencher (pular_pesquisa=False, pesquisa={}) -> também sai em branco
+        ok_a2, _ = database.salvar_entrega({
+            "data_entrega": "2026-12-14",
+            "hora_entrega": "11:00",
+            "veiculo": "COMPASS",
+            "cor": "BRANCO",
+            "chassi": "9BWZZZ377VTPESQ02",
+            "tipo_proposta": "VD",
+            "proposta": "9502",
+            "vendedor": "Vendedor Alfa",
+            "nome": "CLIENTE PESQUISA VAZIA",
+            "cpfcnpj": "111.222.333-02",
+            "telefone": "(21) 95555-0002",
+            "email": "pesq2@example.com",
+            "loja": "LOJA ALFA",
+        }, "novo")
+        self.assertTrue(ok_a2)
+        eid_a2 = database.buscar_entregas(status="agendado", termo_busca="9BWZZZ377VTPESQ02")[0][0]
+        r_fin2 = ent_alfa.post(f"/entrega-digital/api/{eid_a2}/finalizar", json={
+            "km_entrega": "5",
+            "emplacamento_opcao": "emplacado",
+            "pular_checklist": True,
+            "pular_pesquisa": False,
+            "pesquisa": {},
+            "aceite_cliente": True,
+            "assinatura_cliente": _gerar_png_data_url(vazio=False),
+        })
+        self.assertEqual(r_fin2.status_code, 200, r_fin2.get_data(as_text=True))
+        dl_fin2 = ent_alfa.get(f"/entrega-digital/download/{r_fin2.get_json()['doc_id']}")
+        txt_fin2 = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(dl_fin2.data)).pages)
+        self.assertIn("_____ / 10", txt_fin2)
+
+        # 3. Quando preenchida, exibe notas/respostas preenchidas e NÃO placeholders em branco
+        ok_a3, _ = database.salvar_entrega({
+            "data_entrega": "2026-12-14",
+            "hora_entrega": "12:00",
+            "veiculo": "COMPASS",
+            "cor": "PRATA",
+            "chassi": "9BWZZZ377VTPESQ03",
+            "tipo_proposta": "VD",
+            "proposta": "9503",
+            "vendedor": "Vendedor Alfa",
+            "nome": "CLIENTE PESQUISA PREENCHIDA",
+            "cpfcnpj": "111.222.333-03",
+            "telefone": "(21) 95555-0003",
+            "email": "pesq3@example.com",
+            "loja": "LOJA ALFA",
+        }, "novo")
+        self.assertTrue(ok_a3)
+        eid_a3 = database.buscar_entregas(status="agendado", termo_busca="9BWZZZ377VTPESQ03")[0][0]
+        r_fin3 = ent_alfa.post(f"/entrega-digital/api/{eid_a3}/finalizar", json={
+            "km_entrega": "5",
+            "emplacamento_opcao": "emplacado",
+            "pular_checklist": True,
+            "pular_pesquisa": False,
+            "pesquisa": {
+                "notas": {"satisfacao_concessionaria": 10},
+                "perguntas": {"teste_drive": "SIM"},
+                "comentario": "Atendimento excelente!",
+            },
+            "aceite_cliente": True,
+            "assinatura_cliente": _gerar_png_data_url(vazio=False),
+        })
+        self.assertEqual(r_fin3.status_code, 200, r_fin3.get_data(as_text=True))
+        dl_fin3 = ent_alfa.get(f"/entrega-digital/download/{r_fin3.get_json()['doc_id']}")
+        txt_fin3 = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(dl_fin3.data)).pages)
+        self.assertIn("10 / 10", txt_fin3)
+        self.assertIn("Atendimento excelente!", txt_fin3)
+        self.assertNotIn("_____ / 10", txt_fin3)
+
+        # 4. LOJA BETA tem exibir_pesquisa_entrega=False -> não exibe pesquisa mesmo pulada
+        ok_b, _ = database.salvar_entrega({
+            "data_entrega": "2026-12-14",
+            "hora_entrega": "13:00",
+            "veiculo": "BRONCO",
+            "cor": "AZUL",
+            "chassi": "9BWZZZ377VTPESQ04",
+            "tipo_proposta": "VD",
+            "proposta": "9504",
+            "vendedor": "Vendedor Beta",
+            "nome": "CLIENTE BETA SEM PESQUISA",
+            "cpfcnpj": "111.222.333-04",
+            "telefone": "(21) 95555-0004",
+            "email": "pesq4@example.com",
+            "loja": "LOJA BETA",
+        }, "novo")
+        self.assertTrue(ok_b)
+        eid_b = database.buscar_entregas(status="agendado", termo_busca="9BWZZZ377VTPESQ04")[0][0]
+        r_fin_b = ent_beta.post(f"/entrega-digital/api/{eid_b}/finalizar", json={
+            "km_entrega": "8",
+            "emplacamento_opcao": "emplacado",
+            "pular_checklist": True,
+            "pular_pesquisa": True,
+            "aceite_cliente": True,
+            "assinatura_cliente": _gerar_png_data_url(vazio=False),
+        })
+        self.assertEqual(r_fin_b.status_code, 200, r_fin_b.get_data(as_text=True))
+        fin_b = r_fin_b.get_json()
+        self.assertEqual(fin_b["estado"]["pesquisa_status"], "nao_aplicavel")
+        dl_b = ent_beta.get(f"/entrega-digital/download/{fin_b['doc_id']}")
+        txt_b = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(dl_b.data)).pages)
+        self.assertNotIn("PESQUISA DE SATISFAÇÃO DO CLIENTE", txt_b)
+        self.assertNotIn("_____ / 10", txt_b)
 
 
 if __name__ == "__main__":

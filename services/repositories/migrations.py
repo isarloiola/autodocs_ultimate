@@ -21,6 +21,10 @@ BASELINE_MIGRATIONS: tuple[tuple[str, str], ...] = (
         "005_indices_compostos_e_jobs",
         "Índices compostos de performance (entregas, entrega digital, log_acesso) e tabela background_jobs",
     ),
+    (
+        "006_contatos_escopo_loja",
+        "Coluna loja e índice de escopo multi-loja na tabela contatos",
+    ),
 )
 
 

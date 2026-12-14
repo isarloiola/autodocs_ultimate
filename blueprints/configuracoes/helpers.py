@@ -16,7 +16,7 @@ configuracoes_bp = Blueprint("configuracoes", __name__, url_prefix="/configuraco
 
 _CHAVES = [
     "forms_url",
-    "smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from",
+    "smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_pass", "smtp_from",
 ]
 _CHAVES_PUBLICAS = {"forms_url"}
 _MAX_LOGO_BYTES = 2 * 1024 * 1024

@@ -15,7 +15,7 @@ from blueprints.configuracoes.helpers import (
 )
 from core.security import get_current_user, is_api_request
 from services.database import fazer_backup, get_config, listar_backups, set_config
-from services.email_sender import testar_conexao_smtp
+from services.email_sender import enviar_email_teste_smtp, testar_conexao_smtp
 
 
 @configuracoes_bp.get("/")
@@ -70,7 +70,12 @@ def api_salvar():
 def api_testar_smtp():
     dados = request.get_json(silent=True) or {}
     loja = (dados.get("loja") or "").strip() or None
-    ok, msg = testar_conexao_smtp(get_config, loja=loja)
+    enviar_teste = bool(dados.get("enviar_teste"))
+    destinatario = (dados.get("destinatario") or "").strip()
+    if enviar_teste:
+        ok, msg = enviar_email_teste_smtp(get_config, destinatario, loja=loja)
+    else:
+        ok, msg = testar_conexao_smtp(get_config, loja=loja)
     return jsonify({"ok": ok, "msg": msg}), (200 if ok else 400)
 
 

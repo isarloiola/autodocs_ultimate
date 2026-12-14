@@ -525,3 +525,118 @@ html.privacy-mode .priv-blur-img {
   }
 }
 
+/* ── SMTP POR LOJA: CHIPS DE CÓPIA (CC), PRESETS E DIAGNÓSTICO ───────── */
+.smtp-store-box {
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.smtp-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid rgba(212, 175, 55, 0.38);
+  background: rgba(212, 175, 55, 0.08);
+  color: var(--jeep-gold);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.smtp-preset-btn:hover {
+  background: rgba(212, 175, 55, 0.2);
+  border-color: var(--jeep-gold);
+}
+
+.smtp-preset-btn:focus-visible {
+  outline: 2px solid var(--jeep-gold);
+  outline-offset: 2px;
+}
+
+.smtp-chips-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(2, 6, 23, 0.55);
+}
+
+.smtp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.16);
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  color: #dbeafe;
+  font-size: 12px;
+  font-weight: 500;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.smtp-chip-rm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #bfdbfe;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.smtp-chip-rm:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fecaca;
+}
+
+.smtp-chip-rm:focus-visible {
+  outline: 2px solid var(--jeep-gold);
+  outline-offset: 2px;
+}
+
+.smtp-chips-empty {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.smtp-result-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid transparent;
+}
+
+.smtp-result-ok {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+}
+
+.smtp-result-err {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+

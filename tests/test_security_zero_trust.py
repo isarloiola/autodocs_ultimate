@@ -7,10 +7,11 @@ from datetime import datetime, timedelta
 import io
 import json
 import os
+import smtplib
 import sqlite3
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from docx import Document
 
@@ -466,6 +467,219 @@ class SecurityZeroTrustTestCase(AutoDocsBaseTestCase):
         with patch.object(cfg_mod.ProductionConfig, "SECRET_KEY", ""):
             with self.assertRaises(RuntimeError):
                 create_app("production")
+
+    def test_smtp_por_loja_seguranca_cc_e_envio_teste(self):
+        client = self.app.test_client()
+        ok, msg = auth.criar_usuario("Admin SMTP", "adm_smtp", "SenhaSmtpAdm123!", "admin", "")
+        self.assertTrue(ok, msg)
+        ok_l, msg_l = auth.autenticar("adm_smtp", "SenhaSmtpAdm123!")
+        self.assertTrue(ok_l, msg_l)
+        uid_adm = auth.Sessao.usuario_id()
+        auth.Sessao.encerrar()
+        udb = auth.buscar_usuario_para_zero_trust(uid_adm)
+        with self.app.app_context():
+            tok_adm = gerar_api_token(udb["id"], udb["senha_hash"])
+        hdr = {"Authorization": f"Bearer {tok_adm}"}
+
+        # 1. Parser de múltiplos e-mails
+        validos, invalidos = email_sender.parse_lista_emails(
+            "cli1@emp.com; CLI1@EMP.COM,\n cli2@emp.com invalido@ semarroba"
+        )
+        self.assertEqual(validos, ["cli1@emp.com", "cli2@emp.com"])
+        self.assertEqual(invalidos, ["invalido@", "semarroba"])
+
+        with tempfile.TemporaryDirectory() as loja_tmp:
+            with patch.object(paths, "PASTA_ARQUIVOS", loja_tmp), \
+                 patch.object(database, "PASTA_ARQUIVOS", loja_tmp), \
+                 patch.object(docs_bp, "PASTA_ARQ", loja_tmp), \
+                 patch.object(cfg_bp, "PASTA_ARQ", loja_tmp), \
+                 patch.object(ent_bp, "PASTA_ARQ", loja_tmp):
+
+                # Rejeições 400 para porta, segurança, from e CC inválidos
+                for campo_bad in (
+                    {"smtp_port": "99999"},
+                    {"smtp_security": "TLS_DESCONHECIDO"},
+                    {"smtp_from": "remetente_invalido"},
+                    {"smtp_cc_lista": ["ok@teste.com", "invalido@"]},
+                ):
+                    r_bad = client.post(
+                        "/configuracoes/lojas/api/params",
+                        json={"loja": "LOJA SMTP", **campo_bad},
+                        headers=hdr,
+                    )
+                    self.assertEqual(r_bad.status_code, 400, campo_bad)
+
+                # Salvar SMTP com segurança explícita e CC em lista (deduplicado)
+                r_ok = client.post(
+                    "/configuracoes/lojas/api/params",
+                    json={
+                        "loja": "LOJA SMTP",
+                        "smtp_host": "smtp.office365.com",
+                        "smtp_port": "587",
+                        "smtp_security": "STARTTLS",
+                        "smtp_user": "entregas@loja.com.br",
+                        "smtp_pass": "SenhaApp123",
+                        "smtp_from": "entregas@loja.com.br",
+                        "smtp_nome": "Loja SMTP",
+                        "smtp_cc_lista": ["copia1@loja.com.br", "COPIA1@LOJA.COM.BR", "copia2@loja.com.br"],
+                    },
+                    headers=hdr,
+                )
+                self.assertEqual(r_ok.status_code, 200, r_ok.get_json())
+                d_ok = r_ok.get_json()
+                self.assertTrue(d_ok["smtp_pass_definida"])
+                self.assertEqual(d_ok["smtp_security"], "STARTTLS")
+                self.assertEqual(d_ok["smtp_cc_lista"], ["copia1@loja.com.br", "copia2@loja.com.br"])
+
+                r_get = client.get("/configuracoes/lojas/api/params", headers=hdr).get_json()
+                self.assertEqual(r_get["LOJA SMTP"]["smtp_pass"], "")
+                self.assertTrue(r_get["LOJA SMTP"]["smtp_pass_definida"])
+                self.assertEqual(r_get["LOJA SMTP"]["smtp_security"], "STARTTLS")
+                self.assertEqual(r_get["LOJA SMTP"]["smtp_cc_lista"], ["copia1@loja.com.br", "copia2@loja.com.br"])
+
+                # Envio STARTTLS com múltiplos destinatários + CC (deduplicando copia1) e 2º ehlo()
+                fake_srv = MagicMock()
+                fake_srv.sendmail.return_value = {}
+                fake_ctx = MagicMock()
+                fake_ctx.__enter__.return_value = fake_srv
+                fake_ctx.__exit__.return_value = False
+
+                with patch.object(email_sender.smtplib, "SMTP", return_value=fake_ctx):
+                    ok_send, msg_send = email_sender.enviar_email(
+                        destinatario_email="cli1@teste.com; copia1@loja.com.br",
+                        assunto="Confirmação",
+                        corpo="Olá",
+                        get_config_fn=database.get_config,
+                        loja="LOJA SMTP",
+                    )
+                    self.assertTrue(ok_send, msg_send)
+                    self.assertGreaterEqual(fake_srv.ehlo.call_count, 2)
+                    fake_srv.starttls.assert_called_once()
+                    _, to_addrs, raw_msg = fake_srv.sendmail.call_args.args
+                    self.assertEqual(to_addrs, ["cli1@teste.com", "copia1@loja.com.br", "copia2@loja.com.br"])
+                    self.assertIn("To: cli1@teste.com, copia1@loja.com.br", raw_msg)
+                    self.assertIn("Cc: copia2@loja.com.br", raw_msg)
+
+                # Teste de recusa parcial no SMTP
+                fake_srv.sendmail.return_value = {"copia2@loja.com.br": (550, b"Mailbox unavailable")}
+                with patch.object(email_sender.smtplib, "SMTP", return_value=fake_ctx):
+                    ok_parcial, msg_parcial = email_sender.enviar_email(
+                        destinatario_email="cli1@teste.com",
+                        assunto="Teste",
+                        corpo="Olá",
+                        get_config_fn=database.get_config,
+                        loja="LOJA SMTP",
+                    )
+                    self.assertFalse(ok_parcial)
+                    self.assertIn("recusou", msg_parcial)
+
+                # Endpoint testar-smtp com envio real de teste
+                fake_srv.sendmail.return_value = {}
+                with patch.object(email_sender.smtplib, "SMTP", return_value=fake_ctx):
+                    r_test_env = client.post(
+                        "/configuracoes/api/testar-smtp",
+                        json={"loja": "LOJA SMTP", "enviar_teste": True, "destinatario": "teste@loja.com.br"},
+                        headers=hdr,
+                    )
+                    self.assertEqual(r_test_env.status_code, 200, r_test_env.get_json())
+                    self.assertIn("E-mail de teste enviado", r_test_env.get_json()["msg"])
+                    # Envio de teste não inclui CC automático
+                    _, to_addrs_teste, _ = fake_srv.sendmail.call_args.args
+                    self.assertEqual(to_addrs_teste, ["teste@loja.com.br"])
+
+                # Diagnóstico amigável: erro 535 e SendAsDenied
+                fake_srv.login.side_effect = smtplib.SMTPAuthenticationError(535, b"5.7.3 Authentication unsuccessful")
+                with patch.object(email_sender.smtplib, "SMTP", return_value=fake_ctx):
+                    r_auth_err = client.post(
+                        "/configuracoes/api/testar-smtp",
+                        json={"loja": "LOJA SMTP"},
+                        headers=hdr,
+                    )
+                    self.assertEqual(r_auth_err.status_code, 400)
+                    self.assertIn("535", r_auth_err.get_json()["msg"])
+
+                fake_srv.login.side_effect = None
+                fake_srv.sendmail.side_effect = smtplib.SMTPDataError(
+                    554, b"5.2.252 SendAsDenied; entregas@loja.com.br not allowed to send as outro@loja.com.br"
+                )
+                with patch.object(email_sender.smtplib, "SMTP", return_value=fake_ctx):
+                    r_send_as = client.post(
+                        "/configuracoes/api/testar-smtp",
+                        json={"loja": "LOJA SMTP", "enviar_teste": True, "destinatario": "teste@loja.com.br"},
+                        headers=hdr,
+                    )
+                    self.assertEqual(r_send_as.status_code, 400)
+                    self.assertIn("SendAsDenied", r_send_as.get_json()["msg"])
+
+                # Modo SSL e Nenhuma + limpar_smtp_pass
+                fake_srv.sendmail.side_effect = None
+                r_ssl = client.post(
+                    "/configuracoes/lojas/api/params",
+                    json={
+                        "loja": "LOJA SSL",
+                        "smtp_host": "smtp.ssl.local",
+                        "smtp_port": "465",
+                        "smtp_security": "SSL",
+                        "smtp_user": "ssl@loja.com.br",
+                        "smtp_pass": "PassSSL",
+                    },
+                    headers=hdr,
+                )
+                self.assertEqual(r_ssl.status_code, 200)
+                with patch.object(email_sender.smtplib, "SMTP_SSL", return_value=fake_ctx) as mock_ssl:
+                    ok_ssl, msg_ssl = email_sender.enviar_email(
+                        destinatario_email="cli@teste.com",
+                        assunto="SSL",
+                        corpo="Corpo",
+                        get_config_fn=database.get_config,
+                        loja="LOJA SSL",
+                    )
+                    self.assertTrue(ok_ssl, msg_ssl)
+                    mock_ssl.assert_called_once()
+
+                r_relay = client.post(
+                    "/configuracoes/lojas/api/params",
+                    json={
+                        "loja": "LOJA RELAY",
+                        "smtp_host": "relay.interno.local",
+                        "smtp_port": "25",
+                        "smtp_security": "Nenhuma",
+                        "smtp_user": "",
+                        "smtp_from": "autodocs@empresa.com.br",
+                    },
+                    headers=hdr,
+                )
+                self.assertEqual(r_relay.status_code, 200)
+                fake_srv.reset_mock()
+                with patch.object(email_sender.smtplib, "SMTP", return_value=fake_ctx):
+                    ok_rel, msg_rel = email_sender.enviar_email(
+                        destinatario_email="cli@teste.com",
+                        assunto="Relay",
+                        corpo="Corpo",
+                        get_config_fn=database.get_config,
+                        loja="LOJA RELAY",
+                    )
+                    self.assertTrue(ok_rel, msg_rel)
+                    fake_srv.starttls.assert_not_called()
+                    fake_srv.login.assert_not_called()
+
+                # limpar_smtp_pass remove senha salva
+                r_clr = client.post(
+                    "/configuracoes/lojas/api/params",
+                    json={
+                        "loja": "LOJA SMTP",
+                        "smtp_host": "smtp.office365.com",
+                        "smtp_port": "587",
+                        "smtp_security": "STARTTLS",
+                        "smtp_user": "entregas@loja.com.br",
+                        "smtp_pass": "",
+                        "limpar_smtp_pass": True,
+                    },
+                    headers=hdr,
+                )
+                self.assertEqual(r_clr.status_code, 200)
+                self.assertFalse(r_clr.get_json()["smtp_pass_definida"])
+                self.assertEqual(database.carregar_configs_lojas()["LOJA SMTP"]["smtp_pass"], "")
 
 
 if __name__ == "__main__":

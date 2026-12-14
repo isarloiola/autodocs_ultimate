@@ -447,6 +447,22 @@ def _normalizar_estado_rascunho_ou_envio(
     }
 
 
+def _resolver_opcoes_pesquisa_doc(config_loja: dict, estado: dict) -> tuple[bool, bool]:
+    """
+    Retorna `(incluir_pesquisa, pesquisa_em_branco)` para geração do Termo/Checklist:
+    sempre que a pesquisa estiver habilitada na loja e ainda não possuir respostas
+    (pendente ou pulada), ela é exibida em branco para preenchimento manual.
+    """
+    if not bool(config_loja.get("exibir_pesquisa_entrega", True)):
+        return False, False
+    pesq_dict = estado.get("pesquisa") or {}
+    pesq_preenchida = bool(
+        estado.get("pesquisa_status") in ("preenchida_entrega", "preenchida_posterior")
+        and (pesq_dict.get("notas") or pesq_dict.get("perguntas") or pesq_dict.get("comentario"))
+    )
+    return True, (not pesq_preenchida)
+
+
 def gerar_preview_termo(dados_entrega: dict, payload: dict, user: dict) -> dict:
     """Gera preview PNG das páginas do termo atual (sem gravar documento assinado)."""
     config_loja = resolver_config_loja_documento(
@@ -476,6 +492,7 @@ def gerar_preview_termo(dados_entrega: dict, payload: dict, user: dict) -> dict:
         "ip": "tablet-loja",
     }
 
+    incluir_pesq, pesq_branco = _resolver_opcoes_pesquisa_doc(config_loja, estado)
     docx_bytes = construir_docx_termo_entrega(
         dados_entrega,
         config_loja,
@@ -484,7 +501,8 @@ def gerar_preview_termo(dados_entrega: dict, payload: dict, user: dict) -> dict:
         assinatura_entregador_png=ass_ent_png,
         auditoria=auditoria,
         incluir_checklist=(estado["checklist_status"] != "pulado"),
-        incluir_pesquisa=(estado["pesquisa_status"] != "pulada"),
+        incluir_pesquisa=incluir_pesq,
+        pesquisa_em_branco=pesq_branco,
     )
     pdf_principal = converter_bytes_para_pdf(
         docx_bytes,
@@ -587,6 +605,7 @@ def finalizar_termo_assinado(
         "ip": ip_cliente or "rede-local",
     }
 
+    incluir_pesq, pesq_branco = _resolver_opcoes_pesquisa_doc(config_loja, estado_salvo)
     docx_bytes = construir_docx_termo_entrega(
         dados_entrega,
         config_loja,
@@ -595,7 +614,8 @@ def finalizar_termo_assinado(
         assinatura_entregador_png=ass_ent_png,
         auditoria=auditoria,
         incluir_checklist=(estado_salvo["checklist_status"] != "pulado"),
-        incluir_pesquisa=(estado_salvo["pesquisa_status"] != "pulada"),
+        incluir_pesquisa=incluir_pesq,
+        pesquisa_em_branco=pesq_branco,
     )
     pdf_principal = converter_bytes_para_pdf(
         docx_bytes,
@@ -886,13 +906,7 @@ def gerar_checklist_sem_assinatura(
     else:
         incluir_chk = estado_salvo.get("checklist_status") != "pulado"
         forcar_chk_branco = incluir_chk
-        pesq_dict = estado_salvo.get("pesquisa") or {}
-        pesq_preenchida = bool(
-            estado_salvo.get("pesquisa_status") in ("preenchida_entrega", "preenchida_posterior")
-            and (pesq_dict.get("notas") or pesq_dict.get("perguntas") or pesq_dict.get("comentario"))
-        )
-        incluir_pesq = exibe_pesq
-        pesq_branco = exibe_pesq and not pesq_preenchida
+        incluir_pesq, pesq_branco = _resolver_opcoes_pesquisa_doc(config_loja, estado_salvo)
         img_branco = False
         estado_pdf = estado_salvo
 

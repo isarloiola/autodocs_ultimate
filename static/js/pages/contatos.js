@@ -3,11 +3,13 @@ function contatos() {
   return {
     q:    '',
     tipo: '',
+    lojaFiltro: '',
+    lojasDisponiveis: [],
     rows: [],
     modal: {
       aberto: false,
       id:     null,
-      form:   { tipo: 'Outro', preferencia: 'Ambos' },
+      form:   { tipo: 'Outro', preferencia: 'Ambos', loja: '' },
     },
     vendedor: {
       aberto: false,
@@ -30,23 +32,52 @@ function contatos() {
     },
 
     async init() {
+      if (PAGE.isAdmin) {
+        await this.carregarLojasDisponiveis();
+      }
       await this.carregar();
+    },
+
+    async carregarLojasDisponiveis() {
+      if (this.lojasDisponiveis.length) return this.lojasDisponiveis;
+      try {
+        const res = await fetch('/contatos/api/lojas');
+        const lista = await res.json();
+        this.lojasDisponiveis = Array.isArray(lista) ? lista : [];
+      } catch (e) {
+        console.error("Erro ao carregar lojas", e);
+      }
+      return this.lojasDisponiveis;
     },
 
     async carregar() {
       const p = new URLSearchParams();
-      if (this.q)    p.set('q',    this.q);
-      if (this.tipo) p.set('tipo', this.tipo);
+      if (this.q)          p.set('q',    this.q);
+      if (this.tipo)       p.set('tipo', this.tipo);
+      if (this.lojaFiltro) p.set('loja', this.lojaFiltro);
       const res  = await fetch('/contatos/api/?' + p.toString());
       this.rows  = await res.json();
     },
 
     abrirModal(c = null) {
       if (c) {
-        this.modal = { aberto: true, id: c.id, form: { ...c } };
+        this.modal = { aberto: true, id: c.id, form: { loja: c.loja || '', ...c } };
       } else {
         const defaultTipo = PAGE.nivel === 'entrega-tecnica' ? 'Cliente' : 'Outro';
-        this.modal = { aberto: true, id: null, form: { tipo: defaultTipo, preferencia: 'Ambos', cpfcnpj: '', endereco: '', cep: '', cidade: '', estado: '' } };
+        this.modal = {
+          aberto: true,
+          id: null,
+          form: {
+            tipo: defaultTipo,
+            preferencia: 'Ambos',
+            cpfcnpj: '',
+            endereco: '',
+            cep: '',
+            cidade: '',
+            estado: '',
+            loja: PAGE.isAdmin ? '' : (PAGE.loja || ''),
+          },
+        };
       }
     },
 
@@ -78,9 +109,13 @@ function contatos() {
         method: 'DELETE',
         headers: { 'X-CSRFToken': csrfToken() },
       });
-      const data = await res.json();
-      if (data.ok) { toast('Contato excluído.', 'success'); this.carregar(); }
-      else toast('Erro ao excluir.', 'error');
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        toast('Contato excluído.', 'success');
+        this.carregar();
+      } else {
+        toast(data.msg || 'Erro ao excluir.', 'error');
+      }
     },
 
     abrirModalVendedor() {
@@ -293,12 +328,7 @@ function contatos() {
     },
 
     async carregarLojas() {
-      try {
-        const res = await fetch('/contatos/api/lojas');
-        this.quickUser.lojas = await res.json();
-      } catch (e) {
-        console.error("Erro ao carregar lojas", e);
-      }
+      this.quickUser.lojas = await this.carregarLojasDisponiveis();
     },
 
     async salvarQuickUser() {

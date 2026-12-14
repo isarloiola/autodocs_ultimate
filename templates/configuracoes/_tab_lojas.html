@@ -45,7 +45,8 @@
             <span x-show="loja.tem_doc_override" class="badge" style="background:rgba(59,130,246,0.16); color:#93c5fd;">📄 Modelo Próprio</span>
             <span x-show="loja.vendedor_pode_agendar" class="badge" style="background:rgba(16,185,129,0.18); color:#6ee7b7;">📅 Vendedor Agenda</span>
             <span x-show="loja.forms_url" class="badge badge-entregue">Forms OK</span>
-            <span x-show="loja.smtp_host && loja.smtp_user" class="badge badge-agendado">SMTP OK</span>
+            <span x-show="smtpLojaCompleto(loja)" class="badge badge-entregue">📧 SMTP Próprio</span>
+            <span x-show="smtpLojaParcial(loja)" class="badge badge-agendado">⚠️ SMTP Incompleto</span>
           </div>
           {% elif pode_editar_doc_padrao_loja %}
           <div style="margin-left:auto; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
@@ -231,73 +232,213 @@
               </div>
             </div>
 
-            <div class="section-title mb-3 mt-4" style="font-size: 13px; color: var(--jeep-gold);">📧 Configurações SMTP Próprias da Loja (Opcional)</div>
-            <div class="form-grid">
-              <div class="form-row">
-                <label>SMTP Host</label>
-                <input type="text" class="priv-blur" x-model="loja.smtp_host"
-                       :readonly="!podeConfigurarLojas || !loja.editavel"
-                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
-                       placeholder="smtp.gmail.com"
-                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
-              </div>
-              <div class="form-row">
-                <label>SMTP Porta</label>
-                <input type="text" x-model="loja.smtp_port"
-                       :readonly="!podeConfigurarLojas || !loja.editavel"
-                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
-                       placeholder="587"
-                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
-              </div>
-              <div class="form-row">
-                <label>SMTP Usuário / E-mail</label>
-                <input type="text" class="priv-blur" x-model="loja.smtp_user"
-                       :readonly="!podeConfigurarLojas || !loja.editavel"
-                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
-                       placeholder="filial@empresa.com"
-                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
-              </div>
-              <div class="form-row">
-                <label>SMTP Senha</label>
+            <div class="smtp-store-box mt-4">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div class="flex flex-wrap items-center gap-2">
+                  <div class="section-title" style="margin-bottom:0; font-size: 13px; color: var(--jeep-gold);">📧 Configurações de E-mail (SMTP) da Loja</div>
+                  <span x-show="smtpLojaCompleto(loja)" class="badge badge-entregue" style="font-size:10px;">Próprio ativo</span>
+                  <span x-show="smtpLojaParcial(loja)" class="badge badge-agendado" style="font-size:10px;">Incompleto</span>
+                  <span x-show="!smtpLojaCompleto(loja) && !smtpLojaParcial(loja)" class="badge" style="background:rgba(148,163,184,0.16); color:#cbd5e1; font-size:10px;">Usando Fallback Global</span>
+                </div>
                 {% if pode_configurar_lojas %}
-                <input type="password" x-model="loja.smtp_pass"
-                       :readonly="!loja.editavel"
-                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}"
-                       :placeholder="loja.smtp_pass_definida ? '•••••••• (salva — deixe em branco para manter)' : '••••••••'"
-                       @change="loja.editavel && salvarLojaParams(loja)">
-                {% else %}
-                <input type="text" readonly class="opacity-75 cursor-not-allowed bg-slate-950"
-                       :value="loja.smtp_pass_definida ? '•••••••• (definida)' : 'Não configurada'">
+                <div x-show="loja.editavel" class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-muted text-xs" style="margin-right:2px;">Presets:</span>
+                  <button type="button" @click="aplicarPresetSmtp(loja, 'outlook')" class="smtp-preset-btn">Microsoft 365 / Outlook</button>
+                  <button type="button" @click="aplicarPresetSmtp(loja, 'gmail')" class="smtp-preset-btn">Gmail</button>
+                  <button type="button" @click="aplicarPresetSmtp(loja, 'yahoo')" class="smtp-preset-btn">Yahoo</button>
+                  <button type="button" @click="aplicarPresetSmtp(loja, 'ssl465')" class="smtp-preset-btn">SSL (465)</button>
+                </div>
                 {% endif %}
               </div>
-              <div class="form-row">
-                <label>Nome de Exibição (From Name)</label>
-                <input type="text" x-model="loja.smtp_nome"
-                       :readonly="!podeConfigurarLojas || !loja.editavel"
-                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
-                       placeholder="AutoDocs Ford"
-                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+
+              <div class="text-muted text-xs mb-3 p-2 rounded" style="background:rgba(30,41,59,0.55); border:1px solid rgba(71,85,105,0.45); line-height:1.45;">
+                <strong>Dica:</strong> para Microsoft 365 e Gmail, use porta <code>587</code> (<code>STARTTLS</code>) e uma <em>Senha de Aplicativo</em> se houver MFA.
+                Deixe o campo <strong>From Address</strong> vazio ou igual ao <strong>Usuário SMTP</strong> para evitar bloqueio <code>SendAsDenied</code>.
               </div>
-              <div class="form-row">
-                <label>E-mail Remetente (From Address)</label>
-                <input type="text" class="priv-blur" x-model="loja.smtp_from"
-                       :readonly="!podeConfigurarLojas || !loja.editavel"
-                       :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
-                       placeholder="ford@empresa.com"
-                       @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+
+              <div class="form-grid">
+                <div class="form-row">
+                  <label>Servidor SMTP (Host)</label>
+                  <input type="text" class="priv-blur" x-model="loja.smtp_host"
+                         :readonly="!podeConfigurarLojas || !loja.editavel"
+                         :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                         placeholder="smtp.office365.com ou smtp.gmail.com"
+                         @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+                </div>
+                <div class="form-row">
+                  <label>Porta / Segurança</label>
+                  <div class="flex gap-2">
+                    <input type="number" min="1" max="65535" x-model="loja.smtp_port"
+                           style="max-width:110px;"
+                           :readonly="!podeConfigurarLojas || !loja.editavel"
+                           :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                           placeholder="587"
+                           @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+                    <select x-model="loja.smtp_security"
+                            style="flex:1;"
+                            :disabled="!podeConfigurarLojas || !loja.editavel"
+                            :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                            @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+                      <option value="STARTTLS">STARTTLS (587)</option>
+                      <option value="SSL">SSL / TLS (465)</option>
+                      <option value="Nenhuma">Nenhuma (Relay)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label>Usuário SMTP / E-mail</label>
+                  <input type="text" class="priv-blur" x-model="loja.smtp_user"
+                         :readonly="!podeConfigurarLojas || !loja.editavel"
+                         :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                         placeholder="filial@empresa.com.br"
+                         @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+                </div>
+                <div class="form-row">
+                  <label class="flex items-center justify-between gap-2">
+                    <span>SMTP Senha</span>
+                    <span x-show="loja.smtp_pass_definida" class="badge badge-entregue" style="font-size:10px; padding:1px 6px;">salva</span>
+                  </label>
+                  {% if pode_configurar_lojas %}
+                  <div class="flex gap-1.5 items-center">
+                    <input :type="loja.smtp_mostrar_senha ? 'text' : 'password'"
+                           x-model="loja.smtp_pass"
+                           style="flex:1;"
+                           autocomplete="new-password"
+                           :readonly="!loja.editavel"
+                           :class="{'opacity-75 cursor-not-allowed bg-slate-950': !loja.editavel}"
+                           :placeholder="loja.smtp_pass_definida ? '•••••••• (salva — deixe vazio para manter)' : 'Senha ou Senha de Aplicativo'"
+                           @change="loja.editavel && salvarLojaParams(loja)">
+                    <button type="button"
+                            @click="loja.smtp_mostrar_senha = !loja.smtp_mostrar_senha"
+                            class="btn btn-xs btn-neutral"
+                            :aria-label="loja.smtp_mostrar_senha ? 'Ocultar senha SMTP' : 'Mostrar senha SMTP'"
+                            :title="loja.smtp_mostrar_senha ? 'Ocultar senha' : 'Mostrar senha'">
+                      <span x-text="loja.smtp_mostrar_senha ? '🙈' : '👁️'"></span>
+                    </button>
+                    <button type="button"
+                            x-show="loja.smtp_pass_definida && loja.editavel"
+                            @click="limparSenhaSmtpLoja(loja)"
+                            class="btn btn-xs btn-danger"
+                            title="Remover senha salva da loja">
+                      🗑️ Limpar
+                    </button>
+                  </div>
+                  {% else %}
+                  <input type="text" readonly class="opacity-75 cursor-not-allowed bg-slate-950"
+                         :value="loja.smtp_pass_definida ? '•••••••• (definida)' : 'Não configurada'">
+                  {% endif %}
+                </div>
+                <div class="form-row">
+                  <label>Nome de Exibição (From Name)</label>
+                  <input type="text" x-model="loja.smtp_nome"
+                         :readonly="!podeConfigurarLojas || !loja.editavel"
+                         :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                         placeholder="AutoDocs Filial"
+                         @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+                </div>
+                <div class="form-row">
+                  <label>E-mail Remetente (From Address — opcional)</label>
+                  <input type="email" class="priv-blur" x-model="loja.smtp_from"
+                         :readonly="!podeConfigurarLojas || !loja.editavel"
+                         :class="{'opacity-75 cursor-not-allowed bg-slate-950': !podeConfigurarLojas || !loja.editavel}"
+                         placeholder="Mesmo do Usuário SMTP (recomendado)"
+                         @change="podeConfigurarLojas && loja.editavel && salvarLojaParams(loja)">
+                </div>
+
+                <!-- Cópia Automática (CC) da Loja -->
+                <div class="form-row col-span-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <label style="margin-bottom:0;">Cópia Automática (CC) para a Loja (Opcional)</label>
+                    <span class="badge" style="background:rgba(59,130,246,0.16); color:#93c5fd; font-size:10px;"
+                          x-text="(loja.smtp_cc_lista ? loja.smtp_cc_lista.length : 0) === 1 ? '1 em cópia' : ((loja.smtp_cc_lista ? loja.smtp_cc_lista.length : 0) + ' em cópia')"></span>
+                  </div>
+                  <div class="smtp-chips-box mb-2" aria-live="polite">
+                    <template x-if="!loja.smtp_cc_lista || loja.smtp_cc_lista.length === 0">
+                      <span class="smtp-chips-empty">Nenhum e-mail em cópia automática configurado.</span>
+                    </template>
+                    <template x-for="(ccEmail, ccIdx) in (loja.smtp_cc_lista || [])" :key="ccEmail + '-' + ccIdx">
+                      <span class="smtp-chip">
+                        <span class="priv-blur" x-text="ccEmail"></span>
+                        <template x-if="podeConfigurarLojas && loja.editavel">
+                          <button type="button"
+                                  class="smtp-chip-rm"
+                                  @click="removerCcLoja(loja, ccIdx)"
+                                  :aria-label="'Remover ' + ccEmail"
+                                  :title="'Remover ' + ccEmail">×</button>
+                        </template>
+                      </span>
+                    </template>
+                  </div>
+                  {% if pode_configurar_lojas %}
+                  <div x-show="loja.editavel" class="flex gap-2 items-center">
+                    <input type="text"
+                           class="priv-blur"
+                           style="flex:1;"
+                           autocomplete="off"
+                           x-model="loja.smtp_cc_input"
+                           @keydown.enter.prevent="adicionarCcLoja(loja)"
+                           @keydown="if ($event.key === ',' || $event.key === ';') { $event.preventDefault(); adicionarCcLoja(loja); }"
+                           @paste="colarCcLoja(loja, $event)"
+                           placeholder="copia@empresa.com.br (Enter, vírgula ou cole vários)">
+                    <button type="button" @click="adicionarCcLoja(loja)" class="btn btn-neutral btn-xs">+ Adicionar</button>
+                  </div>
+                  {% endif %}
+                  <div class="text-muted text-xs mt-1">
+                    Confirmações e envios da Entrega Digital (PDF) desta loja enviam cópia automática (CC) para estes endereços.
+                  </div>
+                  <div x-show="loja.smtp_cc_erro" class="text-xs mt-1" style="color:#fca5a5;" x-text="loja.smtp_cc_erro" role="alert"></div>
+                </div>
+              </div>
+
+              {% if pode_configurar_lojas %}
+              <div class="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3" style="border-top:1px solid rgba(71,85,105,0.45);">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button type="button"
+                          x-show="loja.editavel"
+                          @click="salvarSmtpLoja(loja)"
+                          :disabled="loja.salvandoSmtp"
+                          class="btn btn-xs btn-primary">
+                    <span x-show="loja.salvandoSmtp" class="spinner"></span>
+                    <span>💾 Salvar SMTP</span>
+                  </button>
+                  <button type="button"
+                          @click="testarSmtp(loja.nome, loja)"
+                          :disabled="testandoSmtp || loja.testandoSmtpLoja"
+                          class="btn btn-xs btn-gold">
+                    <span x-show="loja.testandoSmtpLoja" class="spinner"></span>
+                    <span>🔌 Testar Conexão</span>
+                  </button>
+                  <div class="flex items-center gap-1.5">
+                    <input type="text"
+                           class="priv-blur"
+                           style="width:230px; max-width:58vw; font-size:12px; padding:4px 8px;"
+                           x-model="loja.smtp_teste_dest"
+                           @keyup.enter="enviarEmailTesteLoja(loja)"
+                           placeholder="Destinatário(s) do teste (padrão: usuário SMTP)">
+                    <button type="button"
+                            @click="enviarEmailTesteLoja(loja)"
+                            :disabled="testandoSmtp || loja.testandoSmtpLoja"
+                            class="btn btn-xs btn-blue">
+                      <span>📨 Enviar Teste</span>
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <span class="text-muted text-xs" x-show="loja.editavel">💾 Campos também salvam ao sair ou ao testar.</span>
+                  <span class="text-muted text-xs text-amber-400/90" x-show="!loja.editavel">🔒 Edição travada. Clique em "Desbloquear para Edição" para alterar.</span>
+                </div>
+              </div>
+              {% endif %}
+
+              <div x-show="loja.smtpResultado && loja.smtpResultado.msg"
+                   class="smtp-result-banner mt-3"
+                   :class="(loja.smtpResultado && loja.smtpResultado.ok) ? 'smtp-result-ok' : 'smtp-result-err'"
+                   role="status"
+                   aria-live="polite">
+                <span x-text="loja.smtpResultado ? loja.smtpResultado.msg : ''"></span>
+                <button type="button" @click="loja.smtpResultado = null" class="btn btn-xs btn-neutral" aria-label="Fechar resultado do teste">✕</button>
               </div>
             </div>
-            {% if pode_configurar_lojas %}
-            <div class="flex flex-wrap items-center justify-between gap-2 mt-3">
-              <button type="button" @click="testarSmtp(loja.nome)" :disabled="testandoSmtp" class="btn btn-xs btn-gold">
-                🔌 Testar SMTP da Loja
-              </button>
-              <div>
-                <span class="text-muted text-xs" x-show="loja.editavel">💾 Alterações salvas automaticamente ao sair do campo.</span>
-                <span class="text-muted text-xs text-amber-400/90" x-show="!loja.editavel">🔒 Edição desativada por segurança. Clique em "Desbloquear para Edição" se precisar alterar.</span>
-              </div>
-            </div>
-            {% endif %}
           </div>
           <hr class="divider mb-4" style="border-color: var(--border);">
           {% elif pode_editar_doc_padrao_loja %}

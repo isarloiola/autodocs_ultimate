@@ -361,6 +361,8 @@ def templates_download(loja, veiculo, nome):
 @configuracoes_bp.get("/lojas/api/params")
 @perm_required("consultar_lojas")
 def lojas_get_params():
+    from services.email_sender import _normalizar_seguranca_smtp, _parse_porta_smtp, parse_lista_emails
+
     configs = carregar_configs_lojas() or {}
     seguro = {}
     for nome, cfg in configs.items():
@@ -370,6 +372,15 @@ def lojas_get_params():
         copia = dict(cfg)
         copia["smtp_pass_definida"] = bool((copia.get("smtp_pass") or "").strip())
         copia["smtp_pass"] = ""
+        porta_loja = _parse_porta_smtp(copia.get("smtp_port"), 587) if str(copia.get("smtp_port") or "").strip() else 587
+        copia["smtp_security"] = _normalizar_seguranca_smtp(
+            copia.get("smtp_security"),
+            porta=porta_loja,
+            tls_flag=(str(copia.get("smtp_tls")).strip() if str(copia.get("smtp_tls") or "").strip() else None),
+        )
+        cc_validos, _ = parse_lista_emails(copia.get("smtp_cc"), max_len=None)
+        copia["smtp_cc_lista"] = cc_validos
+        copia["smtp_cc"] = ", ".join(cc_validos)
         copia["tem_logo"] = bool(resolver_logo_loja_path(loja_up))
         copia["modelos_qtd"] = _contar_modelos_loja(loja_up)
         copia["tem_doc_override"] = bool(
@@ -395,6 +406,8 @@ def lojas_get_params():
 @configuracoes_bp.post("/lojas/api/params")
 @perm_required("configurar_lojas")
 def lojas_salvar_params():
+    from services.email_sender import _EMAIL_RE, _normalizar_seguranca_smtp, parse_lista_emails
+
     d = request.get_json() or {}
     loja = (d.get("loja") or "").strip().upper()
     if not loja or not _validar_nome(loja):
@@ -411,6 +424,37 @@ def lojas_salvar_params():
                     existente = dict(v)
                     break
 
+    smtp_port_str = str(d.get("smtp_port") or "").strip()
+    porta_num = 587
+    if smtp_port_str:
+        try:
+            porta_num = int(smtp_port_str)
+            if not (1 <= porta_num <= 65535):
+                raise ValueError
+            smtp_port_str = str(porta_num)
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "msg": "Porta SMTP inválida (use um número entre 1 e 65535)."}), 400
+
+    smtp_sec_raw = str(d.get("smtp_security") or "").strip()
+    if smtp_sec_raw and smtp_sec_raw.lower() not in ("starttls", "tls", "ssl", "smtps", "nenhuma", "none", "plain", "sem"):
+        return jsonify({"ok": False, "msg": "Segurança SMTP inválida (use STARTTLS, SSL ou Nenhuma)."}), 400
+    smtp_security = _normalizar_seguranca_smtp(smtp_sec_raw, porta=porta_num)
+
+    smtp_from_str = (d.get("smtp_from") or "").strip()
+    if smtp_from_str and not _EMAIL_RE.match(smtp_from_str):
+        return jsonify({"ok": False, "msg": "E-mail Remetente (From Address) inválido."}), 400
+
+    raw_cc = d.get("smtp_cc_lista") if isinstance(d.get("smtp_cc_lista"), list) else d.get("smtp_cc")
+    try:
+        cc_validos, cc_invalidos = parse_lista_emails(raw_cc, max_len=2000)
+    except ValueError as e:
+        return jsonify({"ok": False, "msg": str(e)}), 400
+    if cc_invalidos:
+        return jsonify({
+            "ok": False,
+            "msg": f"E-mail(s) em cópia (CC) inválido(s): {', '.join(cc_invalidos[:5])}",
+        }), 400
+
     smtp_pass_novo = (d.get("smtp_pass") or "").strip()
     if not smtp_pass_novo and not d.get("limpar_smtp_pass"):
         smtp_pass_final = (existente.get("smtp_pass") or "").strip()
@@ -424,11 +468,13 @@ def lojas_salvar_params():
         "forms_url": (d.get("forms_url") or "").strip(),
         "forms_mapping": (d.get("forms_mapping") or "").strip(),
         "smtp_host": (d.get("smtp_host") or "").strip(),
-        "smtp_port": (d.get("smtp_port") or "").strip(),
+        "smtp_port": smtp_port_str,
+        "smtp_security": smtp_security,
         "smtp_user": (d.get("smtp_user") or "").strip(),
         "smtp_pass": smtp_pass_final,
-        "smtp_from": (d.get("smtp_from") or "").strip(),
+        "smtp_from": smtp_from_str,
         "smtp_nome": (d.get("smtp_nome") or "").strip(),
+        "smtp_cc": ", ".join(cc_validos),
         "app_name": (d.get("app_name") or "").strip(),
     })
     if "tem_app" in d:
@@ -447,7 +493,13 @@ def lojas_salvar_params():
         merged["regras_revisao_modelos"] = _normalizar_regras_modelos(d.get("regras_revisao_modelos"))
 
     salvar_config_loja(loja, merged)
-    return jsonify({"ok": True})
+    return jsonify({
+        "ok": True,
+        "smtp_pass_definida": bool(smtp_pass_final),
+        "smtp_security": smtp_security,
+        "smtp_cc": ", ".join(cc_validos),
+        "smtp_cc_lista": cc_validos,
+    })
 
 
 def _obter_config_loja_dict(configs_exist: dict | None, loja_up: str) -> dict:

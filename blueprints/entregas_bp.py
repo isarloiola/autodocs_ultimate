@@ -48,26 +48,40 @@ def _sincronizar_contato(dados: dict):
         cep      = (dados.get("cep")      or "").strip()
         cidade   = (dados.get("cidade")   or "").strip()
         estado   = (dados.get("estado")   or "").strip()
+        loja_ent = (dados.get("loja")     or "").strip().upper()
         existentes = listar_contatos(tipo="Cliente", termo=nome)
         exatos = [c for c in existentes if c["nome"].upper() == nome.upper()]
         if exatos:
             c = exatos[0]
             atualizar_contato(
-                c["id"], nome, "Cliente",
-                telefone or c["telefone"],
-                email    or c["email"],
-                c["preferencia"], c.get("observacoes", ""),
-                endereco or c.get("endereco", ""),
-                cep      or c.get("cep", ""),
-                cidade   or c.get("cidade", ""),
-                estado   or c.get("estado", ""),
-                cpfcnpj  or c.get("cpfcnpj", ""),
+                c["id"],
+                nome=nome,
+                tipo="Cliente",
+                telefone=telefone or c["telefone"],
+                email=email or c["email"],
+                preferencia=c["preferencia"],
+                observacoes=c.get("observacoes", ""),
+                cpfcnpj=cpfcnpj or c.get("cpfcnpj", ""),
+                endereco=endereco or c.get("endereco", ""),
+                cep=cep or c.get("cep", ""),
+                cidade=cidade or c.get("cidade", ""),
+                estado=estado or c.get("estado", ""),
+                loja=(loja_ent if not c.get("loja") else None),
             )
         else:
-            inserir_contato(nome=nome, tipo="Cliente", telefone=telefone,
-                            email=email, preferencia="Ambos",
-                            endereco=endereco, cep=cep, cidade=cidade, estado=estado,
-                            cpfcnpj=cpfcnpj)
+            inserir_contato(
+                nome=nome,
+                tipo="Cliente",
+                telefone=telefone,
+                email=email,
+                preferencia="Ambos",
+                cpfcnpj=cpfcnpj,
+                endereco=endereco,
+                cep=cep,
+                cidade=cidade,
+                estado=estado,
+                loja=loja_ent,
+            )
     except Exception as e:
         logger.warning(f"Erro ao sincronizar contato do cliente: {e}")
 

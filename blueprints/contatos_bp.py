@@ -11,7 +11,8 @@ from services.auth import (
     buscar_vendedores_externos,
 )
 from services.contacts_db import (
-    listar_contatos, buscar_contato, inserir_contato,
+    listar_contatos, buscar_contato, buscar_contato_com_lojas,
+    contato_pertence_as_lojas, inserir_contato,
     atualizar_contato, excluir_contato,
     listar_templates, salvar_template, excluir_template,
     importar_vendedores_existentes,
@@ -25,6 +26,27 @@ TIPOS_CONTATO = ["Cliente", "Vendedor", "Consultor", "Entrega Técnica", "Outro"
 PREFS_CONTATO = ["WhatsApp", "Email", "Ambos"]
 
 
+def _lojas_escopo_contatos(user: dict | None = None) -> list[str] | None:
+    """Retorna lista de lojas autorizadas em UPPER (ou None para acesso global)."""
+    u = user if user is not None else (get_current_user() or {})
+    nivel = (u.get("nivel") or session.get("nivel") or "").strip()
+    if nivel in ("admin", "admin-operacional"):
+        return None
+    if nivel == "entrega-tecnica":
+        loja_u = (u.get("loja") or session.get("loja") or "").strip().upper()
+        return [loja_u] if loja_u else []
+    lojas_u = u.get("lojas")
+    if lojas_u is None:
+        return None if nivel in ("consultor", "acessorio") else []
+    return [str(l).strip().upper() for l in lojas_u if str(l or "").strip()]
+
+
+def _ctx_escopo_contatos() -> tuple[dict, str, list[str] | None]:
+    user = get_current_user() or {}
+    nivel = (user.get("nivel") or session.get("nivel") or "").strip()
+    return user, nivel, _lojas_escopo_contatos(user)
+
+
 @contatos_bp.get("/")
 @perm_required("gerenciar_contatos")
 def lista():
@@ -36,17 +58,18 @@ def lista():
 @contatos_bp.get("/api/buscar")
 @login_required
 def api_buscar():
-    """Busca leve de contatos — acessível a todos os usuários logados."""
+    """Busca leve de contatos — acessível a usuários logados dentro do seu escopo de lojas."""
     q = (request.args.get("q") or "").strip()
     if len(q) < 2:
         return jsonify([])
-        
-    contatos = listar_contatos(termo=q)
+
+    _, _, lojas_escopo = _ctx_escopo_contatos()
+    contatos = listar_contatos(termo=q, lojas=lojas_escopo)
     nomes_existentes = {c["nome"].strip().upper() for c in contatos}
 
     usuarios_list = []
     try:
-        for u in buscar_usuarios_para_autocomplete(q):
+        for u in buscar_usuarios_para_autocomplete(q, lojas=lojas_escopo):
             if u["nome"].strip().upper() not in nomes_existentes:
                 usuarios_list.append(u)
     except Exception as e:
@@ -60,21 +83,24 @@ def api_buscar():
 def api_listar():
     tipo  = request.args.get("tipo")
     termo = request.args.get("q")
-    contatos = listar_contatos(tipo, termo)
-    
+    _, _, lojas_escopo = _ctx_escopo_contatos()
+    loja_q = (request.args.get("loja") or "").strip().upper()
+    lojas_filtro = [loja_q] if (lojas_escopo is None and loja_q) else lojas_escopo
+    contatos = listar_contatos(tipo, termo, lojas=lojas_filtro)
+
     # Busca nomes de todos os usuários com nível 'vendedor' para identificar órfãos
     nomes_usuarios = set()
     try:
         nomes_usuarios = listar_nomes_vendedores_usuarios()
     except Exception as e:
         logger.warning(f"Erro ao listar nomes de usuários para detecção de órfãos: {e}")
-        
+
     for c in contatos:
         if c["tipo"] == "Vendedor":
             c["tem_usuario"] = c["nome"].upper() in nomes_usuarios
         else:
             c["tem_usuario"] = True
-            
+
     return jsonify(contatos)
 
 
@@ -92,25 +118,26 @@ def api_lojas():
 @perm_required("gerenciar_contatos")
 def api_criar_usuario(id):
     """Cria rapidamente um usuário Vendedor a partir de um contato do tipo Vendedor."""
-    c = buscar_contato(id)
+    user, nivel_criador, lojas_escopo = _ctx_escopo_contatos()
+    c = buscar_contato_com_lojas(id)
     if not c or c["tipo"] != "Vendedor":
         return jsonify({"ok": False, "msg": "Contato não encontrado ou não é do tipo Vendedor."}), 404
-        
+    if not contato_pertence_as_lojas(c, lojas_escopo):
+        return jsonify({"ok": False, "msg": "Sem permissão para acessar contato de outra loja."}), 403
+
     dados = request.get_json() or {}
     login = (dados.get("login") or "").strip()
     senha = (dados.get("senha") or "").strip()
     loja  = (dados.get("loja") or "").strip()
-    
+
     if not login or not senha:
         return jsonify({"ok": False, "msg": "Preencha login e senha."}), 400
-        
+
     # Validar lógica do cargo logado:
     # Se for entrega-tecnica, herda a loja da sessão.
     # Se for admin/admin-operacional, usa a loja do payload.
-    user = get_current_user() or {}
-    nivel_criador = user.get("nivel") or session.get("nivel", "")
     id_criador = user.get("id") or session.get("usuario_id")
-    
+
     if nivel_criador == "entrega-tecnica":
         loja = user.get("loja") or session.get("loja", "")
         gerente_ids = [id_criador]
@@ -119,7 +146,7 @@ def api_criar_usuario(id):
         gerente_ids = g_loja if g_loja else [id_criador]
     else:
         return jsonify({"ok": False, "msg": "Apenas Administrador e Entrega Técnica podem criar usuários."}), 403
-        
+
     from services.auth import criar_usuario
     ok, msg = criar_usuario(
         nome=c["nome"],
@@ -136,19 +163,30 @@ def api_criar_usuario(id):
 @contatos_bp.get("/api/<int:id>")
 @perm_required("gerenciar_contatos")
 def api_get(id):
-    c = buscar_contato(id)
+    _, _, lojas_escopo = _ctx_escopo_contatos()
+    c = buscar_contato_com_lojas(id)
     if not c:
         return jsonify({"ok": False, "msg": "Não encontrado"}), 404
+    if not contato_pertence_as_lojas(c, lojas_escopo):
+        return jsonify({"ok": False, "msg": "Sem permissão para acessar contato de outra loja."}), 403
     return jsonify(c)
 
 
 @contatos_bp.post("/api/")
 @perm_required("gerenciar_contatos")
 def api_criar():
-    d = request.get_json()
+    d = request.get_json() or {}
+    _, nivel, lojas_escopo = _ctx_escopo_contatos()
+    if nivel == "entrega-tecnica":
+        tipo = "Cliente"
+        loja = lojas_escopo[0] if lojas_escopo else ""
+    else:
+        tipo = d.get("tipo", "Outro")
+        loja = (d.get("loja") or "").strip().upper()
+
     id_ = inserir_contato(
         nome=d.get("nome", ""),
-        tipo=d.get("tipo", "Outro"),
+        tipo=tipo,
         telefone=d.get("telefone", ""),
         email=d.get("email", ""),
         preferencia=d.get("preferencia", "Ambos"),
@@ -158,6 +196,7 @@ def api_criar():
         cep=d.get("cep", ""),
         cidade=d.get("cidade", ""),
         estado=d.get("estado", ""),
+        loja=loja,
     )
     return jsonify({"ok": True, "id": id_})
 
@@ -165,11 +204,25 @@ def api_criar():
 @contatos_bp.put("/api/<int:id>")
 @perm_required("gerenciar_contatos")
 def api_editar(id):
-    d = request.get_json()
+    _, nivel, lojas_escopo = _ctx_escopo_contatos()
+    c = buscar_contato_com_lojas(id)
+    if not c:
+        return jsonify({"ok": False, "msg": "Contato não encontrado."}), 404
+    if not contato_pertence_as_lojas(c, lojas_escopo):
+        return jsonify({"ok": False, "msg": "Sem permissão para editar contato de outra loja."}), 403
+
+    d = request.get_json() or {}
+    if nivel == "entrega-tecnica":
+        tipo = c["tipo"]
+        loja = c.get("loja") or (lojas_escopo[0] if lojas_escopo else "")
+    else:
+        tipo = d.get("tipo", c["tipo"])
+        loja = d.get("loja") if "loja" in d else None
+
     atualizar_contato(
         id,
         nome=d.get("nome", ""),
-        tipo=d.get("tipo", "Outro"),
+        tipo=tipo,
         telefone=d.get("telefone", ""),
         email=d.get("email", ""),
         preferencia=d.get("preferencia", "Ambos"),
@@ -179,6 +232,7 @@ def api_editar(id):
         cep=d.get("cep", ""),
         cidade=d.get("cidade", ""),
         estado=d.get("estado", ""),
+        loja=loja,
     )
     return jsonify({"ok": True})
 
@@ -186,6 +240,20 @@ def api_editar(id):
 @contatos_bp.delete("/api/<int:id>")
 @perm_required("gerenciar_contatos")
 def api_excluir(id):
+    _, _, lojas_escopo = _ctx_escopo_contatos()
+    c = buscar_contato_com_lojas(id)
+    if not c:
+        return jsonify({"ok": False, "msg": "Contato não encontrado."}), 404
+    if not contato_pertence_as_lojas(c, lojas_escopo):
+        return jsonify({"ok": False, "msg": "Sem permissão para excluir contato de outra loja."}), 403
+    if lojas_escopo is not None:
+        outras_lojas = set(c.get("lojas") or []) - set(lojas_escopo)
+        if outras_lojas:
+            return jsonify({
+                "ok": False,
+                "msg": "Este contato também está vinculado a outra loja e só pode ser excluído por um administrador.",
+            }), 409
+
     excluir_contato(id)
     return jsonify({"ok": True})
 
@@ -255,24 +323,32 @@ def api_importar_vendedor_externo():
                     return jsonify({"ok": False, "msg": "O CPF é obrigatório para realizar a importação."}), 400
                 
                 # Sincroniza informações com a tabela contatos
-                from services.contacts_db import listar_contatos, atualizar_contato, inserir_contato
                 existentes = listar_contatos(tipo="Vendedor", termo=nome)
                 exatos = [c for c in existentes if c["nome"].upper() == nome.upper()]
                 cpf_final = cpf_atual or cpf
+                loja_sync = (loja_vendedor or user.get("loja") or session.get("loja") or "").strip().upper()
                 if exatos:
                     c = exatos[0]
                     atualizar_contato(
-                        c["id"], c["nome"], "Vendedor",
-                        c["telefone"], c["email"],
-                        c["preferencia"], c["observacoes"],
-                        cpf_final, c["endereco"], c["cep"],
-                        c["cidade"], c["estado"]
+                        c["id"],
+                        nome=c["nome"],
+                        tipo="Vendedor",
+                        telefone=c["telefone"],
+                        email=c["email"],
+                        preferencia=c["preferencia"],
+                        observacoes=c["observacoes"],
+                        cpfcnpj=cpf_final,
+                        endereco=c["endereco"],
+                        cep=c["cep"],
+                        cidade=c["cidade"],
+                        estado=c["estado"],
+                        loja=(loja_sync if loja_sync and not c.get("loja") else None),
                     )
                 else:
                     inserir_contato(
                         nome=nome, tipo="Vendedor", telefone="", email="",
                         preferencia="Ambos", observacoes="Sincronizado automaticamente do sistema",
-                        cpfcnpj=cpf_final
+                        cpfcnpj=cpf_final, loja=loja_sync,
                     )
                 
                 if nivel_criador in ("admin", "admin-operacional"):
@@ -324,11 +400,11 @@ def api_importar_vendedor_externo():
                 if exists:
                     return jsonify({"ok": False, "msg": f"Este CPF já pertence ao usuário cadastrado '{exists[1]}'."}), 400
             
-            from services.contacts_db import inserir_contato
+            loja_cad = (user.get("loja") or session.get("loja") or "").strip().upper()
             inserir_contato(
                 nome=nome, tipo="Vendedor", telefone=telefone, email=email,
                 preferencia="Ambos", observacoes="Cadastrado via importação de outra loja",
-                cpfcnpj=cpf
+                cpfcnpj=cpf, loja=loja_cad,
             )
             
             import re

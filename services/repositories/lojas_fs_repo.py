@@ -282,7 +282,10 @@ def diagnosticar_impacto_loja(loja: str) -> dict:
     tem_forms = bool(str(cfg_loja.get("forms_url") or "").strip())
     tem_smtp = bool(
         str(cfg_loja.get("smtp_host") or "").strip()
-        and str(cfg_loja.get("smtp_user") or "").strip()
+        and (
+            str(cfg_loja.get("smtp_user") or "").strip()
+            or str(cfg_loja.get("smtp_security") or "").strip() == "Nenhuma"
+        )
     )
 
     usuarios_ativos_lista: list[dict] = []
